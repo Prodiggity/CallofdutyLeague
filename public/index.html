@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Home · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main>
+    <section class="hero">
+      <h1>Compete. Climb. Win.</h1>
+      <p>The home for amateur Call of Duty players. Build your team, bring your squad together, and get ready for leagues and tournaments.</p>
+      <div class="row" style="justify-content:center" id="cta">
+        <a class="button" href="/signup">Create an account</a>
+        <a class="button secondary" href="/login">Log in</a>
+      </div>
+    </section>
+    <div class="card">
+      <h2>How it works</h2>
+      <ol class="muted">
+        <li>Create your player account with a username and password.</li>
+        <li>Start a team and become its captain, or accept an invite from another captain.</li>
+        <li>Invite players by username, or share your team's join link in Discord.</li>
+      </ol>
+    </div>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    getMe().then((me) => {
+      renderNav(me);
+      if (me) document.getElementById("cta").replaceChildren(el("a", { class: "button", href: "/dashboard" }, "Go to your dashboard"));
+    });
+  </script>
+</body>
+</html>

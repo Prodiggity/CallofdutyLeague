@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main>
+    <h1 id="welcome">Dashboard</h1>
+    <p class="muted">Your teams and invites.</p>
+
+    <div class="card" id="invites-card" hidden>
+      <h2>Team invites</h2>
+      <ul class="list" id="invites"></ul>
+      <p class="error" id="invite-error" role="alert"></p>
+    </div>
+
+    <div class="card">
+      <h2>Your teams</h2>
+      <ul class="list" id="teams"></ul>
+      <p class="muted" id="no-teams" hidden>You're not on a team yet. Create one below, or ask a captain to invite you.</p>
+    </div>
+
+    <div class="card">
+      <h2>Create a team</h2>
+      <form id="create-team" novalidate>
+        <div class="field">
+          <label for="team-name">Team name</label>
+          <input id="team-name" name="name" required minlength="3" maxlength="30">
+        </div>
+        <div class="field">
+          <label for="team-tag">Tag (2 to 5 letters or numbers, e.g. NOX)</label>
+          <input id="team-tag" name="tag" required minlength="2" maxlength="5">
+        </div>
+        <button type="submit">Create team</button>
+        <p class="error" role="alert"></p>
+      </form>
+    </div>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    async function render() {
+      const me = await requireLogin();
+      renderNav(me);
+      document.getElementById("welcome").textContent = `Welcome, ${me.user.username}`;
+
+      const invitesCard = document.getElementById("invites-card");
+      invitesCard.hidden = me.invites.length === 0;
+      document.getElementById("invites").replaceChildren(
+        ...me.invites.map((inv) =>
+          el("li", {},
+            el("div", {}, el("span", { class: "tag" }, inv.team_tag), el("strong", {}, inv.team_name),
+              el("div", { class: "muted" }, `Invited by ${inv.invited_by} on ${formatDate(inv.created_at)}`)),
+            el("div", { class: "row" },
+              el("button", { class: "small", onclick: () => respond(inv.id, "accept") }, "Accept"),
+              el("button", { class: "small secondary", onclick: () => respond(inv.id, "decline") }, "Decline")),
+          )),
+      );
+
+      document.getElementById("no-teams").hidden = me.teams.length > 0;
+      document.getElementById("teams").replaceChildren(
+        ...me.teams.map((t) =>
+          el("li", {},
+            el("div", {}, el("span", { class: "tag" }, t.tag), el("a", { href: `/team?id=${t.id}` }, t.name),
+              t.is_captain ? el("span", { class: "badge" }, "Captain") : null),
+            el("span", { class: "muted" }, `${t.member_count} player${t.member_count === 1 ? "" : "s"}`),
+          )),
+      );
+    }
+
+    async function respond(id, action) {
+      const box = document.getElementById("invite-error");
+      box.textContent = "";
+      try {
+        await api(`/invites/${id}/${action}`, { method: "POST", body: {} });
+        await render();
+      } catch (err) {
+        box.textContent = err.message;
+      }
+    }
+
+    handleForm(document.getElementById("create-team"), async ({ name, tag }) => {
+      const { team } = await api("/teams", { method: "POST", body: { name, tag } });
+      location.href = `/team?id=${team.id}`;
+    });
+
+    render();
+  </script>
+</body>
+</html>

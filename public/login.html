@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Log in · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main>
+    <div class="card narrow">
+      <h1>Log in</h1>
+      <form id="login" novalidate>
+        <div class="field">
+          <label for="login-name">Username or email</label>
+          <input id="login-name" name="login" autocomplete="username" required>
+        </div>
+        <div class="field">
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required>
+        </div>
+        <button type="submit">Log in</button>
+        <p class="error" role="alert"></p>
+      </form>
+      <p class="muted">New here? <a id="signup-link" href="/signup">Create an account</a></p>
+    </div>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    renderNav(null);
+    document.getElementById("signup-link").href = "/signup" + location.search;
+    handleForm(document.getElementById("login"), async ({ login, password }) => {
+      await api("/auth/login", { method: "POST", body: { login, password } });
+      location.href = safeNext();
+    });
+  </script>
+</body>
+</html>
