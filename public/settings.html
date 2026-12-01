@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Settings · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main>
+    <p><a href="/dashboard">&larr; Back to dashboard</a></p>
+    <h1>Settings</h1>
+    <p class="muted" id="email-line"></p>
+
+    <div class="card">
+      <h2>Profile</h2>
+      <div class="row" style="margin-bottom:12px">
+        <span id="avatar"></span>
+        <button class="small secondary" id="upload-avatar" type="button">Upload profile picture</button>
+        <button class="small secondary" id="remove-avatar" type="button" hidden>Remove picture</button>
+      </div>
+      <p class="error" id="avatar-error" role="alert"></p>
+      <p class="muted" id="username-help"></p>
+      <form id="change-username" class="row" novalidate>
+        <input name="username" placeholder="New username" aria-label="New username" required minlength="3" maxlength="20">
+        <button type="submit">Change username</button>
+      </form>
+      <p class="error" id="username-error" role="alert"></p>
+      <p class="notice" id="username-notice"></p>
+    </div>
+
+    <div class="card">
+      <h2>Delete your account</h2>
+      <p class="muted" id="delete-help">This removes your account for good and can't be undone. Teams you own pass to your longest-serving teammate (a team with no one else on it is removed), and any events you host are handed to the site owner.</p>
+      <form id="delete-account" class="row" novalidate>
+        <input name="password" type="password" autocomplete="current-password" placeholder="Type your password to confirm" aria-label="Password" required>
+        <button class="danger" type="submit">Delete my account</button>
+      </form>
+      <p class="error" id="delete-error" role="alert"></p>
+    </div>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    async function render() {
+      const me = await requireLogin();
+      renderNav(me);
+      document.getElementById("email-line").textContent = `Signed in as ${me.user.username} (${me.user.email}).`;
+      if (me.user.is_owner) {
+        document.getElementById("delete-help").textContent = "You're the site owner, so your account can't be deleted.";
+        document.getElementById("delete-account").hidden = true;
+      }
+      document.getElementById("avatar").replaceChildren(picture("user", me.user.id, me.avatar_at, me.user.username, 64));
+      document.getElementById("remove-avatar").hidden = !me.avatar_at;
+
+      const uc = me.username_change;
+      const form = document.getElementById("change-username");
+      form.hidden = !!uc.next_allowed_at;
+      document.getElementById("username-help").textContent = uc.next_allowed_at
+        ? `Your username is ${me.user.username}. You can change it again on ${formatDate(uc.next_allowed_at)}.`
+        : `Your username is ${me.user.username}. You can change it once every ${uc.every_days} days, as long as the new name isn't taken.`;
+    }
+
+    async function avatarAction(fn) {
+      const box = document.getElementById("avatar-error");
+      box.textContent = "";
+      try { await fn(); await render(); } catch (err) { box.textContent = err.message; }
+    }
+    document.getElementById("upload-avatar").addEventListener("click", () => avatarAction(() => pickAndUpload("/me/avatar")));
+    document.getElementById("remove-avatar").addEventListener("click", () => avatarAction(() => api("/me/avatar", { method: "DELETE" })));
+
+    const usernameForm = document.getElementById("change-username");
+    usernameForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errorBox = document.getElementById("username-error");
+      const notice = document.getElementById("username-notice");
+      errorBox.textContent = notice.textContent = "";
+      const username = usernameForm.username.value.trim();
+      if (!confirm(`Change your username to ${username}? You won't be able to change it again for 30 days.`)) return;
+      try {
+        await api("/auth/username", { method: "POST", body: { username } });
+        usernameForm.reset();
+        notice.textContent = `Done. You're now ${username}.`;
+        await render();
+      } catch (err) {
+        errorBox.textContent = err.message;
+      }
+    });
+
+
+    const deleteForm = document.getElementById("delete-account");
+    deleteForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const box = document.getElementById("delete-error");
+      box.textContent = "";
+      if (!deleteForm.password.value) { box.textContent = "Type your password to confirm."; return; }
+      if (!confirm("Delete your account for good? This can't be undone.")) return;
+      try {
+        await api("/auth/delete-account", { method: "POST", body: { password: deleteForm.password.value } });
+        location.href = "/";
+      } catch (err) {
+        box.textContent = err.message;
+      }
+    });
+
+    render();
+  </script>
+</body>
+</html>

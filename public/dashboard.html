@@ -12,7 +12,13 @@
     <nav></nav>
   </header>
   <main>
-    <h1 id="welcome">Dashboard</h1>
+    <div class="page-head">
+      <h1 id="welcome">Dashboard</h1>
+      <a class="gear" href="/settings" title="Settings" aria-label="Account settings">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M19.14 12.94a7.07 7.07 0 0 0 .05-.94 7.07 7.07 0 0 0-.05-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.03 7.03 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.8a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.48a.5.5 0 0 0 .12.64l2.03 1.58a7.07 7.07 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54c.05.24.26.42.49.42h3.8c.24 0 .45-.18.49-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg>
+        <span>Settings</span>
+      </a>
+    </div>
     <p class="muted">Your teams and invites.</p>
 
     <div class="card" id="invites-card" hidden>
@@ -55,22 +61,6 @@
       </form>
     </div>
 
-    <div class="card">
-      <h2>Your account</h2>
-      <div class="row" style="margin-bottom:12px">
-        <span id="avatar"></span>
-        <button class="small secondary" id="upload-avatar" type="button">Upload profile picture</button>
-        <button class="small secondary" id="remove-avatar" type="button" hidden>Remove picture</button>
-      </div>
-      <p class="error" id="avatar-error" role="alert"></p>
-      <p class="muted" id="username-help"></p>
-      <form id="change-username" class="row" novalidate>
-        <input name="username" placeholder="New username" aria-label="New username" required minlength="3" maxlength="20">
-        <button type="submit">Change username</button>
-      </form>
-      <p class="error" id="username-error" role="alert"></p>
-      <p class="notice" id="username-notice"></p>
-    </div>
   </main>
   <script src="/app.js"></script>
   <script>
@@ -79,15 +69,7 @@
       renderNav(me);
       document.getElementById("welcome").textContent = `Welcome, ${me.user.username}`;
 
-      document.getElementById("avatar").replaceChildren(picture("user", me.user.id, me.avatar_at, me.user.username, 64));
-      document.getElementById("remove-avatar").hidden = !me.avatar_at;
 
-      const uc = me.username_change;
-      const form = document.getElementById("change-username");
-      form.hidden = !!uc.next_allowed_at;
-      document.getElementById("username-help").textContent = uc.next_allowed_at
-        ? `Your username is ${me.user.username}. You can change it again on ${formatDate(uc.next_allowed_at)}.`
-        : `Your username is ${me.user.username}. You can change it once every ${uc.every_days} days, as long as the new name isn't taken.`;
 
       const invitesCard = document.getElementById("invites-card");
       invitesCard.hidden = me.invites.length === 0;
@@ -158,32 +140,6 @@
     handleForm(document.getElementById("create-team"), async ({ name, tag }) => {
       const { team } = await api("/teams", { method: "POST", body: { name, tag } });
       location.href = `/team?id=${team.id}`;
-    });
-
-    async function avatarAction(fn) {
-      const box = document.getElementById("avatar-error");
-      box.textContent = "";
-      try { await fn(); await render(); } catch (err) { box.textContent = err.message; }
-    }
-    document.getElementById("upload-avatar").addEventListener("click", () => avatarAction(() => pickAndUpload("/me/avatar")));
-    document.getElementById("remove-avatar").addEventListener("click", () => avatarAction(() => api("/me/avatar", { method: "DELETE" })));
-
-    const usernameForm = document.getElementById("change-username");
-    usernameForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const errorBox = document.getElementById("username-error");
-      const notice = document.getElementById("username-notice");
-      errorBox.textContent = notice.textContent = "";
-      const username = usernameForm.username.value.trim();
-      if (!confirm(`Change your username to ${username}? You won't be able to change it again for 30 days.`)) return;
-      try {
-        await api("/auth/username", { method: "POST", body: { username } });
-        usernameForm.reset();
-        notice.textContent = `Done. You're now ${username}.`;
-        await render();
-      } catch (err) {
-        errorBox.textContent = err.message;
-      }
     });
 
     render();

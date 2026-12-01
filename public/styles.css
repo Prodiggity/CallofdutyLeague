@@ -183,3 +183,11 @@ tr.manage-row td { white-space: normal; background: var(--panel-2); }
 .who { display: inline-flex; align-items: center; }
 .badge.alt { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
 .lineup select { width: auto; }
+.page-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.page-head h1 { margin: 0; }
+.gear { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); text-decoration: none; padding: 6px 10px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+.gear:hover { color: var(--text); }
+.gear svg { transition: transform 0.3s; }
+.gear:hover svg { transform: rotate(45deg); }
+@media (max-width: 480px) { .gear span { display: none; } }
