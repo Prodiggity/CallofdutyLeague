@@ -8,7 +8,10 @@ A hub where amateur Call of Duty players sign up, build teams, and compete in le
 - **Teams:** create a team (you become captain), invite players by username, share a join link, accept/decline invites, remove players, hand over captaincy, leave or disband a team. Teams hold up to 10 players.
 - **Usernames:** players can change their username once every 30 days, as long as the new name isn't taken.
 - **Leagues & tournaments** (`/events`): anyone can browse. Admins and approved hosts create events. Team captains sign their teams up.
-  The organizer starts the event (seeds are drawn at random), then enters each match score as maps won.
+  The organizer starts the event (seeds are drawn at random).
+  - *Scores:* the captains of the two teams in a match report its score (maps won); only they can. One captain reports, the other confirms.
+    If the second captain reports a different score, the match is flagged as disputed for the host. The host or an admin can set, correct or clear any score.
+    Captains see the matches waiting on them on their dashboard.
   - *League:* every team plays every other team once, in weekly rounds. Table ranks by wins, then map difference, then maps won.
   - *Tournament:* single elimination. Byes go to the top seeds when the team count isn't 2, 4, 8, 16, 32 or 64. Winners advance automatically.
   - A team can't be disbanded while it is playing in an event.
