@@ -289,19 +289,19 @@ events.get("/events/:id", async (c) => {
     db.prepare("SELECT username FROM users WHERE id = ?").bind(event.organizer_id).first<{ username: string }>(),
     db
       .prepare(
-        `SELECT t.id, t.name, t.tag, et.seed, et.registered_at,
+        `SELECT t.id, t.name, t.tag, t.logo_at, et.seed, et.registered_at,
                 (SELECT COUNT(*) FROM team_members m WHERE m.team_id = t.id) AS member_count
            FROM event_teams et JOIN teams t ON t.id = et.team_id
           WHERE et.event_id = ?
           ORDER BY COALESCE(et.seed, 9999), et.registered_at`,
       )
       .bind(event.id)
-      .all<{ id: number; name: string; tag: string; seed: number | null; registered_at: number; member_count: number }>(),
+      .all<{ id: number; name: string; tag: string; logo_at: number | null; seed: number | null; registered_at: number; member_count: number }>(),
     db.prepare("SELECT * FROM matches WHERE event_id = ? ORDER BY round, slot").bind(event.id).all<MatchRow>(),
     user
       ? db
-          .prepare("SELECT id, name, tag FROM teams WHERE captain_id = ? ORDER BY name")
-          .bind(user.id)
+          .prepare("SELECT id, name, tag FROM teams WHERE owner_id = ? OR captain_id = ? ORDER BY name")
+          .bind(user.id, user.id)
           .all<{ id: number; name: string; tag: string }>()
       : Promise.resolve({ results: [] as { id: number; name: string; tag: string }[] }),
   ]);
@@ -336,10 +336,14 @@ events.post("/events/:id/teams", requireUser, async (c) => {
   const teamId = Number(body.teamId);
   const db = c.env.DB;
   const team = Number.isInteger(teamId)
-    ? await db.prepare("SELECT id, name, captain_id FROM teams WHERE id = ?").bind(teamId).first<{ id: number; name: string; captain_id: number }>()
+    ? await db
+        .prepare("SELECT id, name, owner_id, captain_id FROM teams WHERE id = ?")
+        .bind(teamId)
+        .first<{ id: number; name: string; owner_id: number; captain_id: number }>()
     : null;
   if (!team) return fail(c, 404, "Team not found.");
-  if (team.captain_id !== user.id) return fail(c, 403, "Only the team captain can sign the team up.");
+  if (team.owner_id !== user.id && team.captain_id !== user.id)
+    return fail(c, 403, "Only the team owner or captain can sign the team up.");
 
   const count = await db.prepare("SELECT COUNT(*) AS n FROM event_teams WHERE event_id = ?").bind(event.id).first<{ n: number }>();
   if ((count?.n ?? 0) >= event.max_teams) return fail(c, 409, "This event is full.");
@@ -359,9 +363,12 @@ events.delete("/events/:id/teams/:teamId", requireUser, async (c) => {
   const teamId = idParam(c, "teamId");
   if (!event || !teamId) return fail(c, 404, "Event not found.");
   if (event.status !== "registration") return fail(c, 409, "Teams can't leave once the event has started.");
-  const team = await c.env.DB.prepare("SELECT captain_id FROM teams WHERE id = ?").bind(teamId).first<{ captain_id: number }>();
-  if (!(await canManage(c, user, event)) && team?.captain_id !== user.id)
-    return fail(c, 403, "Only the team captain or the event organizer can do that.");
+  const team = await c.env.DB.prepare("SELECT owner_id, captain_id FROM teams WHERE id = ?")
+    .bind(teamId)
+    .first<{ owner_id: number; captain_id: number }>();
+  const leads = team && (team.owner_id === user.id || team.captain_id === user.id);
+  if (!(await canManage(c, user, event)) && !leads)
+    return fail(c, 403, "Only the team owner or captain, or the event host, can do that.");
   const r = await c.env.DB.prepare("DELETE FROM event_teams WHERE event_id = ? AND team_id = ?").bind(event.id, teamId).run();
   if (!r.meta.changes) return fail(c, 404, "That team isn't signed up.");
   return c.json({ ok: true });
@@ -529,10 +536,10 @@ events.post(
 
     const db = c.env.DB;
     const captainRows = await db
-      .prepare("SELECT id FROM teams WHERE captain_id = ? AND id IN (?, ?)")
-      .bind(user.id, match.team1_id, match.team2_id)
+      .prepare("SELECT id FROM teams WHERE (owner_id = ? OR captain_id = ?) AND id IN (?, ?)")
+      .bind(user.id, user.id, match.team1_id, match.team2_id)
       .all<{ id: number }>();
-    if (!captainRows.results.length) return fail(c, 403, "Only the captains of the two teams in this match can report its score.");
+    if (!captainRows.results.length) return fail(c, 403, "Only the owners and captains of the two teams in this match can report its score.");
     const myTeam = captainRows.results[0].id;
 
     const [s1, s2] = checkScore(event, await readJson(c));
@@ -671,13 +678,13 @@ export async function matchesToReport(db: D1Database, userId: number) {
               m.report_team_id, m.disputed
          FROM matches m
          JOIN events e ON e.id = m.event_id AND e.status = 'in_progress'
-         JOIN teams mine ON mine.captain_id = ? AND mine.id IN (m.team1_id, m.team2_id)
+         JOIN teams mine ON (mine.owner_id = ? OR mine.captain_id = ?) AND mine.id IN (m.team1_id, m.team2_id)
          JOIN teams opp ON opp.id IN (m.team1_id, m.team2_id) AND opp.id != mine.id
         WHERE m.status = 'pending' AND m.is_bye = 0
         ORDER BY e.id, m.round, m.slot
         LIMIT 50`,
     )
-    .bind(userId)
+    .bind(userId, userId)
     .all<{ id: number; round: number; event_id: number; event_name: string; kind: string; my_team_id: number; my_team: string; opponent: string; report_team_id: number | null; disputed: number }>();
   return r.results.map((m) => ({
     ...m,

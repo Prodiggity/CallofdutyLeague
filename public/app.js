@@ -111,3 +111,38 @@ function formatDateTime(ms) {
 
 const EVENT_STATUS = { registration: "Sign-ups open", in_progress: "In progress", completed: "Finished" };
 const EVENT_KIND = { league: "League", tournament: "Tournament" };
+
+/** A round profile picture or team logo, or initials when there isn't one. */
+function picture(kind, id, at, name, size = 32) {
+  const style = `width:${size}px;height:${size}px;font-size:${Math.round(size * 0.42)}px`;
+  if (at) return el("img", { class: `pic ${kind}`, src: `/api/images/${kind}/${id}?v=${at}`, alt: "", style, loading: "lazy" });
+  const initials = String(name || "?").replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase() || "?";
+  return el("span", { class: `pic ${kind} empty`, style, "aria-hidden": "true" }, initials);
+}
+
+/** Lets the user pick a picture, shrinks it to a 256x256 square in the browser, and uploads it. */
+function pickAndUpload(path) {
+  return new Promise((resolve, reject) => {
+    const input = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/gif" });
+    input.addEventListener("change", async () => {
+      const file = input.files && input.files[0];
+      if (!file) return resolve(false);
+      try {
+        const bmp = await createImageBitmap(file);
+        const side = Math.min(bmp.width, bmp.height);
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 256;
+        canvas.getContext("2d").drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, 256, 256);
+        let blob = await new Promise((r) => canvas.toBlob(r, "image/webp", 0.85));
+        if (!blob || blob.type !== "image/webp") blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.85));
+        const res = await fetch(`/api${path}`, { method: "PUT", body: blob, headers: { "Content-Type": blob.type }, credentials: "same-origin" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Upload failed.");
+        resolve(true);
+      } catch (err) {
+        reject(err.message === "The source image could not be decoded." ? new Error("That file isn't a picture we can read.") : err);
+      }
+    });
+    input.click();
+  });
+}

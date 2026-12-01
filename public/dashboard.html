@@ -29,14 +29,14 @@
 
     <div class="card" id="report-card" hidden>
       <h2>Match scores to report</h2>
-      <p class="muted">As captain, report your team's score after each match. The other captain confirms it.</p>
+      <p class="muted">As your team's owner or captain, report the score after each match. The other team confirms it.</p>
       <ul class="list" id="to-report"></ul>
     </div>
 
     <div class="card">
       <h2>Your teams</h2>
       <ul class="list" id="teams"></ul>
-      <p class="muted" id="no-teams" hidden>You're not on a team yet. Create one below, or ask a captain to invite you.</p>
+      <p class="muted" id="no-teams" hidden>You're not on a team yet. Create one below, or ask a team owner to invite you.</p>
     </div>
 
     <div class="card">
@@ -57,6 +57,12 @@
 
     <div class="card">
       <h2>Your account</h2>
+      <div class="row" style="margin-bottom:12px">
+        <span id="avatar"></span>
+        <button class="small secondary" id="upload-avatar" type="button">Upload profile picture</button>
+        <button class="small secondary" id="remove-avatar" type="button" hidden>Remove picture</button>
+      </div>
+      <p class="error" id="avatar-error" role="alert"></p>
       <p class="muted" id="username-help"></p>
       <form id="change-username" class="row" novalidate>
         <input name="username" placeholder="New username" aria-label="New username" required minlength="3" maxlength="20">
@@ -72,6 +78,9 @@
       const me = await requireLogin();
       renderNav(me);
       document.getElementById("welcome").textContent = `Welcome, ${me.user.username}`;
+
+      document.getElementById("avatar").replaceChildren(picture("user", me.user.id, me.avatar_at, me.user.username, 64));
+      document.getElementById("remove-avatar").hidden = !me.avatar_at;
 
       const uc = me.username_change;
       const form = document.getElementById("change-username");
@@ -97,7 +106,7 @@
 
       const toReport = me.matches_to_report;
       document.getElementById("report-card").hidden = toReport.length === 0;
-      const stateText = { report: "Report the score", confirm: "Confirm their score", waiting: "Waiting for the other captain", disputed: "Disputed, the host will settle it" };
+      const stateText = { report: "Report the score", confirm: "Confirm their score", waiting: "Waiting for the other team", disputed: "Disputed, the host will settle it" };
       document.getElementById("to-report").replaceChildren(...toReport.map((m) =>
         el("li", {},
           el("div", {}, el("strong", {}, `${m.my_team} vs ${m.opponent}`),
@@ -108,8 +117,11 @@
       document.getElementById("teams").replaceChildren(
         ...me.teams.map((t) =>
           el("li", {},
-            el("div", {}, el("span", { class: "tag" }, t.tag), el("a", { href: `/team?id=${t.id}` }, t.name),
-              t.is_captain ? el("span", { class: "badge" }, "Captain") : null),
+            el("div", { class: "who" }, picture("team", t.id, t.logo_at, t.tag, 32),
+              el("span", { class: "tag" }, t.tag), el("a", { href: `/team?id=${t.id}` }, t.name),
+              t.is_owner ? el("span", { class: "badge" }, "Owner") : null,
+              t.is_captain ? el("span", { class: "badge" }, "Captain") : null,
+              t.is_coach ? el("span", { class: "badge alt" }, "Coach") : null),
             el("span", { class: "muted" }, `${t.member_count} player${t.member_count === 1 ? "" : "s"}`),
           )),
       );
@@ -147,6 +159,14 @@
       const { team } = await api("/teams", { method: "POST", body: { name, tag } });
       location.href = `/team?id=${team.id}`;
     });
+
+    async function avatarAction(fn) {
+      const box = document.getElementById("avatar-error");
+      box.textContent = "";
+      try { await fn(); await render(); } catch (err) { box.textContent = err.message; }
+    }
+    document.getElementById("upload-avatar").addEventListener("click", () => avatarAction(() => pickAndUpload("/me/avatar")));
+    document.getElementById("remove-avatar").addEventListener("click", () => avatarAction(() => api("/me/avatar", { method: "DELETE" })));
 
     const usernameForm = document.getElementById("change-username");
     usernameForm.addEventListener("submit", async (e) => {

@@ -13,16 +13,51 @@
   </header>
   <main>
     <p><a href="/dashboard">&larr; Back to dashboard</a></p>
-    <h1 id="team-title">Team</h1>
+    <div class="row" style="align-items:center;gap:4px">
+      <span id="logo"></span>
+      <h1 id="team-title" style="margin:0">Team</h1>
+    </div>
     <p class="muted" id="team-sub"></p>
+    <div class="row" id="logo-tools" hidden>
+      <button class="small secondary" id="upload-logo" type="button">Upload team logo</button>
+      <button class="small secondary" id="remove-logo" type="button" hidden>Remove logo</button>
+    </div>
     <p class="error" id="page-error" role="alert"></p>
+    <p class="notice" id="page-notice"></p>
 
     <div class="card">
-      <h2>Roster</h2>
-      <ul class="list" id="members"></ul>
+      <h2>Active roster</h2>
+      <h3 class="muted" style="font-size:0.9rem;margin:0 0 4px">Starters</h3>
+      <ul class="list" id="starters"></ul>
+      <h3 class="muted" style="font-size:0.9rem;margin:14px 0 4px">Substitutes</h3>
+      <ul class="list" id="subs"></ul>
     </div>
 
-    <div id="captain-tools" hidden>
+    <div class="card" id="bench-card">
+      <h2>Rest of the team</h2>
+      <ul class="list" id="bench"></ul>
+    </div>
+
+    <div id="owner-tools" hidden>
+      <div class="card lineup">
+        <h2>Set the roster</h2>
+        <p class="muted" id="lineup-help"></p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Player</th><th>Roster</th></tr></thead>
+            <tbody id="lineup"></tbody>
+          </table>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <label for="captain" style="margin:0">Captain</label>
+          <select id="captain"></select>
+          <label for="coach" style="margin:0">Coach</label>
+          <select id="coach"></select>
+          <button id="save-lineup" type="button">Save roster</button>
+        </div>
+        <p class="error" id="lineup-error" role="alert"></p>
+      </div>
+
       <div class="card">
         <h2>Invite a player</h2>
         <p class="muted">They'll see the invite on their dashboard and can accept or decline.</p>
@@ -61,16 +96,65 @@
   <script>
     const teamId = new URLSearchParams(location.search).get("id");
     const pageError = document.getElementById("page-error");
+    const pageNotice = document.getElementById("page-notice");
+    let data;
 
-    async function act(fn) {
-      pageError.textContent = "";
-      try { await fn(); await render(); } catch (err) { pageError.textContent = err.message; }
+    async function act(fn, notice) {
+      pageError.textContent = pageNotice.textContent = "";
+      try { await fn(); await render(); if (notice) pageNotice.textContent = notice; } catch (err) { pageError.textContent = err.message; }
+    }
+
+    function badges(m) {
+      return [
+        m.is_owner ? el("span", { class: "badge" }, "Owner") : null,
+        m.is_captain ? el("span", { class: "badge" }, "Captain") : null,
+        m.is_coach ? el("span", { class: "badge alt" }, "Coach") : null,
+      ];
+    }
+
+    function memberItem(m) {
+      const { team, viewer } = data;
+      return el("li", {},
+        el("div", { class: "who" }, picture("user", m.id, m.avatar_at, m.username, 36),
+          el("div", {}, el("strong", {}, m.username), ...badges(m),
+            el("div", { class: "muted" }, `Joined ${formatDate(m.joined_at)}`))),
+        viewer.is_owner && !m.is_owner
+          ? el("div", { class: "row" },
+              el("button", { class: "small secondary", onclick: () => {
+                if (confirm(`Hand the team to ${m.username}? They become the owner and you become a regular player.`))
+                  act(() => api(`/teams/${team.id}/owner`, { method: "POST", body: { userId: m.id } }), `${m.username} now owns the team.`);
+              } }, "Make owner"),
+              el("button", { class: "small danger", onclick: () => {
+                if (confirm(`Remove ${m.username} from the team?`))
+                  act(() => api(`/teams/${team.id}/members/${m.id}`, { method: "DELETE" }));
+              } }, "Remove"))
+          : null);
+    }
+
+    function fill(id, list, empty) {
+      document.getElementById(id).replaceChildren(...(list.length ? list.map(memberItem) : [el("li", { class: "muted" }, empty)]));
+    }
+
+    function renderLineup() {
+      const { team, members } = data;
+      document.getElementById("lineup-help").textContent =
+        `Pick up to ${team.starters} starters and ${team.max_subs} substitutes. You can put yourself on the roster too. ` +
+        "The captain must be on the active roster. The captain and coach must be different players.";
+      document.getElementById("lineup").replaceChildren(...members.map((m) =>
+        el("tr", {},
+          el("td", {}, el("span", { class: "who" }, picture("user", m.id, m.avatar_at, m.username, 28), m.username)),
+          el("td", {}, el("select", { "data-id": m.id, "aria-label": `Roster spot for ${m.username}` },
+            ...[["", "Not on roster"], ["starter", "Starter"], ["sub", "Substitute"]].map(([v, l]) =>
+              el("option", { value: v, selected: (m.roster_role || "") === v }, l)))))));
+      document.getElementById("captain").replaceChildren(...members.map((m) =>
+        el("option", { value: m.id, selected: m.id === team.captain_id }, m.username)));
+      document.getElementById("coach").replaceChildren(el("option", { value: "" }, "No coach"), ...members.map((m) =>
+        el("option", { value: m.id, selected: m.id === team.coach_id }, m.username)));
     }
 
     async function render() {
       const me = await requireLogin();
       renderNav(me);
-      let data;
       try {
         data = await api(`/teams/${encodeURIComponent(teamId)}`);
       } catch (err) {
@@ -79,33 +163,25 @@
       }
       const { team, members, pending_invites, viewer } = data;
       document.title = `${team.name} · CoD Amateur League`;
+      document.getElementById("logo").replaceChildren(picture("team", team.id, team.logo_at, team.tag, 56));
       document.getElementById("team-title").replaceChildren(el("span", { class: "tag" }, team.tag), team.name);
+      const owner = members.find((m) => m.is_owner);
       document.getElementById("team-sub").textContent =
-        `${members.length} of ${team.max_size} players · created ${formatDate(team.created_at)}`;
+        `${members.length} of ${team.max_size} players · owned by ${owner ? owner.username : "?"} · created ${formatDate(team.created_at)}`;
 
-      document.getElementById("members").replaceChildren(
-        ...members.map((m) =>
-          el("li", {},
-            el("div", {}, el("strong", {}, m.username), m.is_captain ? el("span", { class: "badge" }, "Captain") : null,
-              el("div", { class: "muted" }, `Joined ${formatDate(m.joined_at)}`)),
-            viewer.is_captain && !m.is_captain
-              ? el("div", { class: "row" },
-                  el("button", { class: "small secondary", onclick: () => {
-                    if (confirm(`Make ${m.username} the captain? You'll become a regular player.`))
-                      act(() => api(`/teams/${team.id}/captain`, { method: "POST", body: { userId: m.id } }));
-                  } }, "Make captain"),
-                  el("button", { class: "small danger", onclick: () => {
-                    if (confirm(`Remove ${m.username} from the team?`))
-                      act(() => api(`/teams/${team.id}/members/${m.id}`, { method: "DELETE" }));
-                  } }, "Remove"))
-              : null,
-          )),
-      );
+      fill("starters", members.filter((m) => m.roster_role === "starter"), "No starters picked yet.");
+      fill("subs", members.filter((m) => m.roster_role === "sub"), "No substitutes picked yet.");
+      const bench = members.filter((m) => !m.roster_role);
+      document.getElementById("bench-card").hidden = bench.length === 0;
+      fill("bench", bench, "");
 
-      document.getElementById("captain-tools").hidden = !viewer.is_captain;
-      document.getElementById("leave-card").hidden = viewer.is_captain || !viewer.is_member;
+      document.getElementById("logo-tools").hidden = !viewer.is_owner;
+      document.getElementById("remove-logo").hidden = !team.logo_at;
+      document.getElementById("owner-tools").hidden = !viewer.is_owner;
+      document.getElementById("leave-card").hidden = viewer.is_owner || !viewer.is_member;
 
-      if (viewer.is_captain) {
+      if (viewer.is_owner) {
+        renderLineup();
         document.getElementById("share-link").value = `${location.origin}/join?code=${team.join_code}`;
         document.getElementById("no-pending").hidden = pending_invites.length > 0;
         document.getElementById("pending").replaceChildren(
@@ -118,6 +194,28 @@
         );
       }
     }
+
+    document.getElementById("save-lineup").addEventListener("click", async () => {
+      const box = document.getElementById("lineup-error");
+      box.textContent = "";
+      const picks = [...document.querySelectorAll("#lineup select")].map((s) => [Number(s.dataset.id), s.value]);
+      const body = {
+        starters: picks.filter(([, v]) => v === "starter").map(([id]) => id),
+        subs: picks.filter(([, v]) => v === "sub").map(([id]) => id),
+        captainId: Number(document.getElementById("captain").value),
+        coachId: document.getElementById("coach").value || null,
+      };
+      try {
+        await api(`/teams/${encodeURIComponent(teamId)}/lineup`, { method: "PUT", body });
+        await render();
+        pageNotice.textContent = "Roster saved.";
+      } catch (err) { box.textContent = err.message; }
+    });
+
+    document.getElementById("upload-logo").addEventListener("click", () =>
+      act(async () => { await pickAndUpload(`/teams/${encodeURIComponent(teamId)}/logo`); }));
+    document.getElementById("remove-logo").addEventListener("click", () =>
+      act(() => api(`/teams/${encodeURIComponent(teamId)}/logo`, { method: "DELETE" })));
 
     const inviteForm = document.getElementById("invite-form");
     inviteForm.addEventListener("submit", async (e) => {

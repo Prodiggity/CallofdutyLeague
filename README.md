@@ -5,7 +5,12 @@ A hub where amateur Call of Duty players sign up, build teams, and compete in le
 ## What's here so far
 
 - **Accounts:** sign up with a username, email and password; log in with username or email; log out.
-- **Teams:** create a team (you become captain), invite players by username, share a join link, accept/decline invites, remove players, hand over captaincy, leave or disband a team. Teams hold up to 10 players.
+- **Teams:** whoever creates a team is its **owner**. The owner invites players (by username or share link), removes players, hands the team
+  to someone else, uploads the team logo, disbands the team, and sets the **active roster**: 4 starters and up to 2 substitutes (the owner
+  can include themselves). The owner also picks the **captain** (must be on the active roster) and an optional **coach** (a different player).
+  The owner and the captain can sign the team up for events and report its match scores. Teams hold up to 10 players.
+- **Pictures:** players can upload a profile picture and owners a team logo. The browser crops and shrinks them to 256x256 before upload,
+  and they're stored in D1 (`images` table, PNG/JPEG/WebP only, max 300 KB), so no extra storage service is needed.
 - **Usernames:** players can change their username once every 30 days, as long as the new name isn't taken.
 - **Leagues & tournaments** (`/events`): anyone can browse. Admins and approved hosts create events. Team captains sign their teams up.
   The organizer starts the event (seeds are drawn at random).

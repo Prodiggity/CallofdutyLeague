@@ -7,8 +7,11 @@ import { activeEventsForTeam, matchesToReport } from "./events";
 import type { AppEnv } from "./types";
 import { fail, readJson } from "./util";
 
-/** Largest roster a team can have (a CoD 4v4 lineup plus subs). */
+/** Largest number of players on a team (active roster plus everyone else). */
 export const MAX_TEAM_SIZE = 10;
+/** Active roster: starters plus up to this many substitutes. */
+export const STARTERS = 4;
+export const MAX_SUBS = 2;
 
 const TEAM_NAME_RE = /^[A-Za-z0-9 _.'-]{3,30}$/;
 const TEAM_TAG_RE = /^[A-Za-z0-9]{2,5}$/;
@@ -17,7 +20,10 @@ interface TeamRow {
   id: number;
   name: string;
   tag: string;
+  owner_id: number;
   captain_id: number;
+  coach_id: number | null;
+  logo_at: number | null;
   join_code: string;
   created_at: number;
 }
@@ -70,13 +76,13 @@ teams.get("/me", async (c) => {
   const [myTeams, invites] = await Promise.all([
     db
       .prepare(
-        `SELECT t.id, t.name, t.tag, t.captain_id = ? AS is_captain,
+        `SELECT t.id, t.name, t.tag, t.logo_at, t.owner_id = ? AS is_owner, t.captain_id = ? AS is_captain, t.coach_id = ? AS is_coach,
                 (SELECT COUNT(*) FROM team_members m2 WHERE m2.team_id = t.id) AS member_count
            FROM team_members m JOIN teams t ON t.id = m.team_id
           WHERE m.user_id = ?
           ORDER BY t.name`,
       )
-      .bind(user.id, user.id)
+      .bind(user.id, user.id, user.id, user.id)
       .all(),
     db
       .prepare(
@@ -94,8 +100,9 @@ teams.get("/me", async (c) => {
     user: { ...user, can_host: user.is_admin || user.can_host },
     matches_to_report: await matchesToReport(db, user.id),
     unread_notifications: await unreadCount(db, user.id),
+    avatar_at: (await db.prepare("SELECT avatar_at FROM users WHERE id = ?").bind(user.id).first<{ avatar_at: number | null }>())?.avatar_at ?? null,
     username_change: { every_days: USERNAME_CHANGE_DAYS, next_allowed_at: await nextUsernameChange(db, user.id) },
-    teams: myTeams.results.map((t) => ({ ...t, is_captain: !!t.is_captain })),
+    teams: myTeams.results.map((t) => ({ ...t, is_owner: !!t.is_owner, is_captain: !!t.is_captain, is_coach: !!t.is_coach })),
     invites: invites.results,
   });
 });
@@ -118,8 +125,8 @@ teams.post("/teams", async (c) => {
   let teamId: number;
   try {
     const row = await db
-      .prepare("INSERT INTO teams (name, tag, captain_id, join_code, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id")
-      .bind(name, tag, user.id, newJoinCode(), now)
+      .prepare("INSERT INTO teams (name, tag, owner_id, captain_id, join_code, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id")
+      .bind(name, tag, user.id, user.id, newJoinCode(), now)
       .first<{ id: number }>();
     teamId = row!.id;
   } catch {
@@ -139,18 +146,18 @@ teams.get("/teams/:id", async (c) => {
   const db = c.env.DB;
   const members = await db
     .prepare(
-      `SELECT u.id, u.username, m.joined_at, u.id = ? AS is_captain
+      `SELECT u.id, u.username, u.avatar_at, m.joined_at, m.roster_role
          FROM team_members m JOIN users u ON u.id = m.user_id
         WHERE m.team_id = ?
-        ORDER BY is_captain DESC, m.joined_at`,
+        ORDER BY CASE m.roster_role WHEN 'starter' THEN 0 WHEN 'sub' THEN 1 ELSE 2 END, m.joined_at`,
     )
-    .bind(team.captain_id, team.id)
-    .all();
-  const isCaptain = team.captain_id === user.id;
+    .bind(team.id)
+    .all<{ id: number; username: string; avatar_at: number | null; joined_at: number; roster_role: string | null }>();
+  const isOwner = team.owner_id === user.id;
   const amMember = members.results.some((m) => m.id === user.id);
 
   let pendingInvites: unknown[] = [];
-  if (isCaptain) {
+  if (isOwner) {
     const r = await db
       .prepare(
         `SELECT i.id, u.username, i.created_at FROM team_invites i JOIN users u ON u.id = i.user_id
@@ -167,23 +174,49 @@ teams.get("/teams/:id", async (c) => {
       name: team.name,
       tag: team.tag,
       created_at: team.created_at,
+      logo_at: team.logo_at,
+      owner_id: team.owner_id,
+      captain_id: team.captain_id,
+      coach_id: team.coach_id,
       max_size: MAX_TEAM_SIZE,
-      // Only the captain sees the join code, so only they can hand out the share link.
-      join_code: isCaptain ? team.join_code : undefined,
+      starters: STARTERS,
+      max_subs: MAX_SUBS,
+      // Only the owner sees the join code, so only they can hand out the share link.
+      join_code: isOwner ? team.join_code : undefined,
     },
-    members: members.results.map((m) => ({ ...m, is_captain: !!m.is_captain })),
+    members: members.results.map((m) => ({
+      ...m,
+      is_owner: m.id === team.owner_id,
+      is_captain: m.id === team.captain_id,
+      is_coach: m.id === team.coach_id,
+    })),
     pending_invites: pendingInvites,
-    viewer: { is_captain: isCaptain, is_member: amMember },
+    viewer: { is_owner: isOwner, is_captain: team.captain_id === user.id, is_member: amMember },
   });
 });
 
-// ---- Captain invites a player by username ----
-teams.post("/teams/:id/invites", async (c) => {
-  const user = c.get("user")!;
+/** Loads the team in the URL and checks the logged-in player owns it. */
+async function ownedTeam(c: Context<AppEnv>, action: string): Promise<TeamRow | Response> {
   const teamId = idParam(c, "id");
   const team = teamId ? await getTeam(c, teamId) : null;
   if (!team) return fail(c, 404, "Team not found.");
-  if (team.captain_id !== user.id) return fail(c, 403, "Only the team captain can invite players.");
+  if (team.owner_id !== c.get("user")!.id) return fail(c, 403, `Only the team owner can ${action}.`);
+  return team;
+}
+
+/** When a player leaves: the captain title goes back to the owner, and the coach title is cleared. */
+function clearTitles(db: D1Database, team: TeamRow, userId: number) {
+  const out: D1PreparedStatement[] = [];
+  if (team.captain_id === userId) out.push(db.prepare("UPDATE teams SET captain_id = owner_id WHERE id = ?").bind(team.id));
+  if (team.coach_id === userId) out.push(db.prepare("UPDATE teams SET coach_id = NULL WHERE id = ?").bind(team.id));
+  return out;
+}
+
+// ---- Owner invites a player by username ----
+teams.post("/teams/:id/invites", async (c) => {
+  const user = c.get("user")!;
+  const team = await ownedTeam(c, "invite players");
+  if (team instanceof Response) return team;
 
   const body = await readJson(c);
   const username = String(body.username ?? "").trim();
@@ -206,14 +239,12 @@ teams.post("/teams/:id/invites", async (c) => {
   }
 });
 
-// ---- Captain cancels an invite ----
+// ---- Owner cancels an invite ----
 teams.delete("/teams/:id/invites/:inviteId", async (c) => {
-  const user = c.get("user")!;
-  const teamId = idParam(c, "id");
+  const team = await ownedTeam(c, "cancel invites");
+  if (team instanceof Response) return team;
   const inviteId = idParam(c, "inviteId");
-  const team = teamId ? await getTeam(c, teamId) : null;
-  if (!team || !inviteId) return fail(c, 404, "Invite not found.");
-  if (team.captain_id !== user.id) return fail(c, 403, "Only the team captain can cancel invites.");
+  if (!inviteId) return fail(c, 404, "Invite not found.");
   const r = await c.env.DB.prepare(
     "UPDATE team_invites SET status = 'cancelled' WHERE id = ? AND team_id = ? AND status = 'pending'",
   )
@@ -244,17 +275,20 @@ teams.post("/invites/:id/:action{accept|decline}", async (c) => {
   return c.json({ ok: true, team_id: invite.team_id });
 });
 
-// ---- Captain removes a player ----
+// ---- Owner removes a player ----
 teams.delete("/teams/:id/members/:userId", async (c) => {
   const user = c.get("user")!;
-  const teamId = idParam(c, "id");
+  const team = await ownedTeam(c, "remove players");
+  if (team instanceof Response) return team;
   const targetId = idParam(c, "userId");
-  const team = teamId ? await getTeam(c, teamId) : null;
-  if (!team || !targetId) return fail(c, 404, "Player not found on this team.");
-  if (team.captain_id !== user.id) return fail(c, 403, "Only the team captain can remove players.");
-  if (targetId === user.id) return fail(c, 400, "Captains can't remove themselves. Make someone else captain first, or disband the team.");
-  const r = await c.env.DB.prepare("DELETE FROM team_members WHERE team_id = ? AND user_id = ?").bind(team.id, targetId).run();
-  if (!r.meta.changes) return fail(c, 404, "Player not found on this team.");
+  if (!targetId) return fail(c, 404, "Player not found on this team.");
+  if (targetId === user.id) return fail(c, 400, "Owners can't remove themselves. Hand the team to someone else first, or disband it.");
+  const db = c.env.DB;
+  if (!(await isMember(c, team.id, targetId))) return fail(c, 404, "Player not found on this team.");
+  await db.batch([
+    db.prepare("DELETE FROM team_members WHERE team_id = ? AND user_id = ?").bind(team.id, targetId),
+    ...clearTitles(db, team, targetId),
+  ]);
   return c.json({ ok: true });
 });
 
@@ -264,53 +298,81 @@ teams.post("/teams/:id/leave", async (c) => {
   const teamId = idParam(c, "id");
   const team = teamId ? await getTeam(c, teamId) : null;
   if (!team) return fail(c, 404, "Team not found.");
-  if (team.captain_id === user.id)
-    return fail(c, 400, "Captains can't leave their team. Make someone else captain first, or disband the team.");
-  const r = await c.env.DB.prepare("DELETE FROM team_members WHERE team_id = ? AND user_id = ?").bind(team.id, user.id).run();
-  if (!r.meta.changes) return fail(c, 400, "You're not on this team.");
+  if (team.owner_id === user.id)
+    return fail(c, 400, "Owners can't leave their team. Hand the team to someone else first, or disband it.");
+  const db = c.env.DB;
+  if (!(await isMember(c, team.id, user.id))) return fail(c, 400, "You're not on this team.");
+  await db.batch([
+    db.prepare("DELETE FROM team_members WHERE team_id = ? AND user_id = ?").bind(team.id, user.id),
+    ...clearTitles(db, team, user.id),
+  ]);
   return c.json({ ok: true });
 });
 
-// ---- Captain hands captaincy to another player ----
-teams.post("/teams/:id/captain", async (c) => {
-  const user = c.get("user")!;
-  const teamId = idParam(c, "id");
-  const team = teamId ? await getTeam(c, teamId) : null;
-  if (!team) return fail(c, 404, "Team not found.");
-  if (team.captain_id !== user.id) return fail(c, 403, "Only the team captain can do that.");
+// ---- Owner sets the active roster, captain and coach in one go ----
+teams.put("/teams/:id/lineup", async (c) => {
+  const team = await ownedTeam(c, "set the roster");
+  if (team instanceof Response) return team;
   const body = await readJson(c);
-  const newCaptain = Number(body.userId);
-  if (!Number.isInteger(newCaptain) || !(await isMember(c, team.id, newCaptain)))
-    return fail(c, 400, "The new captain must already be on the team.");
-  await c.env.DB.prepare("UPDATE teams SET captain_id = ? WHERE id = ?").bind(newCaptain, team.id).run();
+  const ids = (v: unknown) => (Array.isArray(v) ? [...new Set(v.map(Number).filter((n) => Number.isInteger(n)))] : []);
+  const starters = ids(body.starters);
+  const subs = ids(body.subs);
+  const captainId = Number(body.captainId);
+  const coachId = body.coachId === null || body.coachId === undefined || body.coachId === "" ? null : Number(body.coachId);
+
+  const db = c.env.DB;
+  const rows = await db.prepare("SELECT user_id FROM team_members WHERE team_id = ?").bind(team.id).all<{ user_id: number }>();
+  const members = new Set(rows.results.map((r) => r.user_id));
+  if (starters.length > STARTERS) return fail(c, 400, `The active roster can have at most ${STARTERS} starters.`);
+  if (subs.length > MAX_SUBS) return fail(c, 400, `The active roster can have at most ${MAX_SUBS} substitutes.`);
+  if ([...starters, ...subs].some((id) => !members.has(id))) return fail(c, 400, "Everyone on the active roster must be on the team.");
+  if (starters.some((id) => subs.includes(id))) return fail(c, 400, "A player can't be both a starter and a substitute.");
+  if (!members.has(captainId)) return fail(c, 400, "Choose a captain from the team.");
+  if (!starters.includes(captainId) && !subs.includes(captainId)) return fail(c, 400, "The captain must be on the active roster.");
+  if (coachId !== null && !members.has(coachId)) return fail(c, 400, "Choose a coach from the team.");
+  if (coachId !== null && coachId === captainId) return fail(c, 400, "The captain and the coach must be different players.");
+
+  await db.batch([
+    db.prepare("UPDATE team_members SET roster_role = NULL WHERE team_id = ?").bind(team.id),
+    ...starters.map((id) => db.prepare("UPDATE team_members SET roster_role = 'starter' WHERE team_id = ? AND user_id = ?").bind(team.id, id)),
+    ...subs.map((id) => db.prepare("UPDATE team_members SET roster_role = 'sub' WHERE team_id = ? AND user_id = ?").bind(team.id, id)),
+    db.prepare("UPDATE teams SET captain_id = ?, coach_id = ? WHERE id = ?").bind(captainId, coachId, team.id),
+  ]);
   return c.json({ ok: true });
 });
 
-// ---- Captain makes a new share link (the old one stops working) ----
+// ---- Owner hands the team to another player ----
+teams.post("/teams/:id/owner", async (c) => {
+  const team = await ownedTeam(c, "do that");
+  if (team instanceof Response) return team;
+  const body = await readJson(c);
+  const newOwner = Number(body.userId);
+  if (!Number.isInteger(newOwner) || !(await isMember(c, team.id, newOwner)))
+    return fail(c, 400, "The new owner must already be on the team.");
+  await c.env.DB.prepare("UPDATE teams SET owner_id = ? WHERE id = ?").bind(newOwner, team.id).run();
+  return c.json({ ok: true });
+});
+
+// ---- Owner makes a new share link (the old one stops working) ----
 teams.post("/teams/:id/join-code", async (c) => {
-  const user = c.get("user")!;
-  const teamId = idParam(c, "id");
-  const team = teamId ? await getTeam(c, teamId) : null;
-  if (!team) return fail(c, 404, "Team not found.");
-  if (team.captain_id !== user.id) return fail(c, 403, "Only the team captain can do that.");
+  const team = await ownedTeam(c, "do that");
+  if (team instanceof Response) return team;
   const code = newJoinCode();
   await c.env.DB.prepare("UPDATE teams SET join_code = ? WHERE id = ?").bind(code, team.id).run();
   return c.json({ join_code: code });
 });
 
-// ---- Captain disbands the team ----
+// ---- Owner disbands the team ----
 teams.delete("/teams/:id", async (c) => {
-  const user = c.get("user")!;
-  const teamId = idParam(c, "id");
-  const team = teamId ? await getTeam(c, teamId) : null;
-  if (!team) return fail(c, 404, "Team not found.");
-  if (team.captain_id !== user.id) return fail(c, 403, "Only the team captain can disband the team.");
+  const team = await ownedTeam(c, "disband the team");
+  if (team instanceof Response) return team;
   const db = c.env.DB;
   const active = await activeEventsForTeam(db, team.id);
   if (active.length) return fail(c, 409, `This team is playing in ${active.join(", ")}. Wait until it finishes to disband.`);
   await db.batch([
     db.prepare("DELETE FROM team_invites WHERE team_id = ?").bind(team.id),
     db.prepare("DELETE FROM team_members WHERE team_id = ?").bind(team.id),
+    db.prepare("DELETE FROM images WHERE kind = 'team' AND ref_id = ?").bind(team.id),
     db.prepare("DELETE FROM teams WHERE id = ?").bind(team.id),
   ]);
   return c.json({ ok: true });
@@ -326,7 +388,7 @@ async function teamByCode(c: Context<AppEnv>) {
 teams.get("/join/:code", async (c) => {
   const user = c.get("user")!;
   const team = await teamByCode(c);
-  if (!team) return fail(c, 404, "This invite link is invalid or has been replaced by the captain.");
+  if (!team) return fail(c, 404, "This invite link is invalid or has been replaced by the team owner.");
   return c.json({
     team: { id: team.id, name: team.name, tag: team.tag, member_count: await memberCount(c, team.id), max_size: MAX_TEAM_SIZE },
     already_member: await isMember(c, team.id, user.id),
@@ -336,7 +398,7 @@ teams.get("/join/:code", async (c) => {
 teams.post("/join/:code", async (c) => {
   const user = c.get("user")!;
   const team = await teamByCode(c);
-  if (!team) return fail(c, 404, "This invite link is invalid or has been replaced by the captain.");
+  if (!team) return fail(c, 404, "This invite link is invalid or has been replaced by the team owner.");
   if (await isMember(c, team.id, user.id)) return c.json({ ok: true, team_id: team.id });
   if ((await memberCount(c, team.id)) >= MAX_TEAM_SIZE) return fail(c, 409, "That team is already full.");
   await addMember(c, team.id, user.id);

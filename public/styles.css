@@ -177,3 +177,9 @@ tr.manage-row td { white-space: normal; background: var(--panel-2); }
 .manage { display: flex; flex-direction: column; gap: 10px; padding: 6px 0; }
 .manage .row input:not([type=checkbox]) { flex: 1 1 160px; }
 .manage .row input[type=checkbox] { flex: 0 0 auto; }
+.pic { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; border-radius: 50%; object-fit: cover;
+  background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); font-weight: 700; vertical-align: middle; margin-right: 8px; }
+.pic.team { border-radius: 8px; }
+.who { display: inline-flex; align-items: center; }
+.badge.alt { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+.lineup select { width: auto; }
