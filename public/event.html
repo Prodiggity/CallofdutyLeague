@@ -149,7 +149,10 @@
       }
 
       // Host or admin: enter, correct or clear any result.
-      if (viewer.can_manage) {
+      const involved = viewer.member_team_ids.includes(m.team1_id) || viewer.member_team_ids.includes(m.team2_id);
+      if (viewer.can_manage && involved) {
+        box.append(el("div", { class: "actions host muted" }, "You play in this match, so another host or event admin sets its final score."));
+      } else if (viewer.can_manage) {
         const [a, b, val] = scoreInputs(m.score1 ?? m.report_score1, m.score2 ?? m.report_score2);
         box.append(el("div", { class: "actions host" }, el("span", { class: "muted" }, "Host:"), a, "–", b,
           el("button", { class: "small", type: "button", onclick: () =>
@@ -291,7 +294,7 @@
         registration: "When everyone's in, start the event. Seeds are drawn at random and the " +
           (event.kind === "league" ? "full schedule" : "bracket") + " is created. Teams can't join or leave after that.",
         in_progress: "The two captains in each match report the score and confirm each other's report. " +
-          "You can set or correct any score yourself, and you settle any disputes." +
+          "You can set or correct scores and settle disputes, except in matches your own team plays. Add a neutral event admin for those." +
           (event.kind === "tournament" ? " Winners move on through the bracket automatically." : " The table updates automatically."),
         completed: "This event is finished. You can still correct a score if needed.",
       }[event.status];

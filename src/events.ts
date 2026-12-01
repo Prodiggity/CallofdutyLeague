@@ -278,6 +278,9 @@ events.get("/events/:id", async (c) => {
   if (!event) return fail(c, 404, "Event not found.");
   const db = c.env.DB;
 
+  const memberOf = user
+    ? await db.prepare("SELECT team_id FROM team_members WHERE user_id = ?").bind(user.id).all<{ team_id: number }>()
+    : { results: [] as { team_id: number }[] };
   const admins = await db
     .prepare("SELECT u.id, u.username FROM event_admins a JOIN users u ON u.id = a.user_id WHERE a.event_id = ? ORDER BY a.added_at")
     .bind(event.id)
@@ -317,6 +320,7 @@ events.get("/events/:id", async (c) => {
       logged_in: !!user,
       can_manage: await canManage(c, user, event),
       is_owner: isOwner(user, event),
+      member_team_ids: memberOf.results.map((r) => r.team_id),
       captain_teams: myTeams.results.map((t) => ({ ...t, registered: registered.has(t.id) })),
     },
   });
@@ -486,6 +490,16 @@ function handle(fn: (c: Context<AppEnv>) => Promise<Response>) {
   };
 }
 
+/** Settling scores must be neutral: nobody on either team in the match can set or clear its result. */
+async function checkNeutral(c: Context<AppEnv>, match: MatchRow) {
+  const user = c.get("user")!;
+  const r = await c.env.DB.prepare("SELECT 1 AS x FROM team_members WHERE user_id = ? AND team_id IN (?, ?)")
+    .bind(user.id, match.team1_id ?? 0, match.team2_id ?? 0)
+    .first();
+  if (r)
+    throw new ResultError(403, "You play for one of these teams, so a neutral host or event admin has to set this score.");
+}
+
 // Host or admin enters (or corrects) a result. This also settles any captain reports or dispute.
 events.post(
   "/matches/:id/result",
@@ -494,6 +508,7 @@ events.post(
     const { match, event } = await loadMatch(c);
     if (!(await canManage(c, c.get("user"), event))) return fail(c, 403, "Only the host or an event admin can enter results directly.");
     checkPlayable(event, match);
+    await checkNeutral(c, match);
     const [s1, s2] = checkScore(event, await readJson(c));
     await applyResult(c, event, match, s1, s2);
     return c.json({ ok: true });
@@ -612,6 +627,7 @@ events.delete(
   handle(async (c) => {
     const { match, event } = await loadMatch(c);
     if (!(await canManage(c, c.get("user"), event))) return fail(c, 403, "Only the host or an event admin can clear results.");
+    await checkNeutral(c, match);
     const db = c.env.DB;
     const now = Date.now();
     if (match.status !== "completed") {
