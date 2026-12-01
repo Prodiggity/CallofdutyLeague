@@ -23,7 +23,7 @@ You need Node.js 20+ and a Cloudflare account.
 ```sh
 npm install
 npx wrangler login                 # opens a browser to sign in to Cloudflare
-npx wrangler d1 create cod-league  # creates the database and prints a database_id
+npx wrangler d1 create cod-amateur-league-db  # creates the database and prints a database_id
 ```
 
 Paste the printed `database_id` into `wrangler.toml` (replace `REPLACE_WITH_YOUR_D1_DATABASE_ID`), then:
@@ -42,3 +42,9 @@ npm install
 npm run db:migrate:local
 npm run dev                        # then open http://localhost:8787
 ```
+
+## Sharing a Cloudflare account with other apps
+
+This site deploys as its own Worker named `cod-amateur-league` with its own database `cod-amateur-league-db`.
+`wrangler.toml` sets no routes or custom domains, so it only answers at `cod-amateur-league.<your-subdomain>.workers.dev`
+and can't take over another app's address. A deploy only replaces a Worker with the exact same name.
