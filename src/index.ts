@@ -5,6 +5,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { auth, loadUser, requireUser } from "./auth";
 import { admin } from "./admin";
 import { events } from "./events";
+import { notifications } from "./notifications";
 import { teams } from "./teams";
 import type { AppEnv } from "./types";
 
@@ -22,6 +23,7 @@ api.route("/", events);
 
 api.use("*", requireUser);
 api.route("/", teams);
+api.route("/", notifications);
 api.route("/admin", admin);
 
 api.all("*", (c) => c.json({ error: "Not found." }, 404));

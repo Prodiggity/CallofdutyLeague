@@ -12,6 +12,10 @@ A hub where amateur Call of Duty players sign up, build teams, and compete in le
   - *Scores:* the captains of the two teams in a match report its score (maps won); only they can. One captain reports, the other confirms.
     If the second captain reports a different score, the match is flagged as disputed for the host. The host or an admin can set, correct or clear any score.
     Captains see the matches waiting on them on their dashboard.
+  - *Event admins:* the host can add players as admins for one event. They can start it, remove teams, set scores and settle disputes
+    for that event only, and can't host events themselves. Only the host (or a site admin) can delete the event or change its admins.
+  - *Alerts* (`/notifications`): when captains disagree on a score, the host and that event's admins get an alert. Site admins
+    are not alerted unless they host or help run that event.
   - *League:* every team plays every other team once, in weekly rounds. Table ranks by wins, then map difference, then maps won.
   - *Tournament:* single elimination. Byes go to the top seeds when the team count isn't 2, 4, 8, 16, 32 or 64. Winners advance automatically.
   - A team can't be disbanded while it is playing in an event.

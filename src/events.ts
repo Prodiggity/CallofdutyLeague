@@ -64,8 +64,20 @@ function canCreate(user: User | null) {
   return !!user && (user.is_admin || user.can_host);
 }
 
-function canManage(user: User | null, event: EventRow) {
+/** The host (organizer) or a site admin: can delete the event and choose its event admins. */
+function isOwner(user: User | null, event: EventRow) {
   return !!user && (event.organizer_id === user.id || user.is_admin);
+}
+
+async function isEventAdmin(c: Context<AppEnv>, user: User | null, event: EventRow) {
+  if (!user) return false;
+  const r = await c.env.DB.prepare("SELECT 1 AS x FROM event_admins WHERE event_id = ? AND user_id = ?").bind(event.id, user.id).first();
+  return !!r;
+}
+
+/** Host, site admin, or one of this event's admins: can start it, remove teams and set or settle scores. */
+async function canManage(c: Context<AppEnv>, user: User | null, event: EventRow) {
+  return isOwner(user, event) || (await isEventAdmin(c, user, event));
 }
 
 // ---- Helpers ----
@@ -266,6 +278,10 @@ events.get("/events/:id", async (c) => {
   if (!event) return fail(c, 404, "Event not found.");
   const db = c.env.DB;
 
+  const admins = await db
+    .prepare("SELECT u.id, u.username FROM event_admins a JOIN users u ON u.id = a.user_id WHERE a.event_id = ? ORDER BY a.added_at")
+    .bind(event.id)
+    .all<{ id: number; username: string }>();
   const [organizer, teamRows, matchRows, myTeams] = await Promise.all([
     db.prepare("SELECT username FROM users WHERE id = ?").bind(event.organizer_id).first<{ username: string }>(),
     db
@@ -293,12 +309,14 @@ events.get("/events/:id", async (c) => {
 
   return c.json({
     event: { ...event, organizer: organizer?.username ?? "unknown" },
+    event_admins: admins.results,
     teams,
     matches: matches.map((m) => ({ ...m, is_bye: !!m.is_bye, disputed: !!m.disputed })),
     standings: event.kind === "league" && event.status !== "registration" ? computeStandings([...registered], matches) : null,
     viewer: {
       logged_in: !!user,
-      can_manage: canManage(user, event),
+      can_manage: await canManage(c, user, event),
+      is_owner: isOwner(user, event),
       captain_teams: myTeams.results.map((t) => ({ ...t, registered: registered.has(t.id) })),
     },
   });
@@ -338,7 +356,7 @@ events.delete("/events/:id/teams/:teamId", requireUser, async (c) => {
   if (!event || !teamId) return fail(c, 404, "Event not found.");
   if (event.status !== "registration") return fail(c, 409, "Teams can't leave once the event has started.");
   const team = await c.env.DB.prepare("SELECT captain_id FROM teams WHERE id = ?").bind(teamId).first<{ captain_id: number }>();
-  if (!canManage(user, event) && team?.captain_id !== user.id)
+  if (!(await canManage(c, user, event)) && team?.captain_id !== user.id)
     return fail(c, 403, "Only the team captain or the event organizer can do that.");
   const r = await c.env.DB.prepare("DELETE FROM event_teams WHERE event_id = ? AND team_id = ?").bind(event.id, teamId).run();
   if (!r.meta.changes) return fail(c, 404, "That team isn't signed up.");
@@ -350,7 +368,7 @@ events.post("/events/:id/start", requireUser, async (c) => {
   const user = c.get("user")!;
   const event = await getEvent(c, idParam(c, "id"));
   if (!event) return fail(c, 404, "Event not found.");
-  if (!canManage(user, event)) return fail(c, 403, "Only the organizer can start the event.");
+  if (!(await canManage(c, user, event))) return fail(c, 403, "Only the host or an event admin can start the event.");
   if (event.status !== "registration") return fail(c, 409, "This event has already started.");
   const db = c.env.DB;
   const rows = await db.prepare("SELECT team_id FROM event_teams WHERE event_id = ?").bind(event.id).all<{ team_id: number }>();
@@ -474,7 +492,7 @@ events.post(
   requireUser,
   handle(async (c) => {
     const { match, event } = await loadMatch(c);
-    if (!canManage(c.get("user"), event)) return fail(c, 403, "Only the host can enter results directly.");
+    if (!(await canManage(c, c.get("user"), event))) return fail(c, 403, "Only the host or an event admin can enter results directly.");
     checkPlayable(event, match);
     const [s1, s2] = checkScore(event, await readJson(c));
     await applyResult(c, event, match, s1, s2);
@@ -526,9 +544,66 @@ events.post(
       .prepare("UPDATE matches SET counter_score1 = ?, counter_score2 = ?, disputed = 1, updated_at = ? WHERE id = ?")
       .bind(s1, s2, now, match.id)
       .run();
+    if (!match.disputed) await notifyDispute(c, event, match);
     return c.json({ ok: true, state: "disputed" });
   }),
 );
+
+/** Tells the host and the event's admins that a match score is disputed. */
+async function notifyDispute(c: Context<AppEnv>, event: EventRow, match: MatchRow) {
+  const db = c.env.DB;
+  const names = await db
+    .prepare("SELECT GROUP_CONCAT(name, ' vs ') AS v FROM (SELECT name FROM teams WHERE id IN (?, ?) ORDER BY id = ? DESC)")
+    .bind(match.team1_id, match.team2_id, match.team1_id)
+    .first<{ v: string | null }>();
+  const where = event.kind === "league" ? `week ${match.round}` : `round ${match.round}`;
+  const message = `Disputed score in ${event.name} (${where}): ${names?.v ?? "a match"}. The captains reported different results.`;
+  const link = `/event?id=${event.id}`;
+  const now = Date.now();
+  await db
+    .prepare(
+      `INSERT INTO notifications (user_id, event_id, message, link, created_at)
+       SELECT id, ?, ?, ?, ? FROM (SELECT ? AS id UNION SELECT user_id FROM event_admins WHERE event_id = ?)`,
+    )
+    .bind(event.id, message, link, now, event.organizer_id, event.id)
+    .run();
+}
+
+// ---- Event admins: the host picks players to help run this one event ----
+events.post("/events/:id/admins", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!isOwner(user, event)) return fail(c, 403, "Only the host can choose event admins.");
+  const username = String((await readJson(c)).username ?? "").trim();
+  if (!username) return fail(c, 400, "Enter the username of the player to add.");
+  const db = c.env.DB;
+  const target = await db.prepare("SELECT id, username FROM users WHERE username = ?").bind(username).first<{ id: number; username: string }>();
+  if (!target) return fail(c, 404, `No player named "${username}" was found.`);
+  if (target.id === event.organizer_id) return fail(c, 400, "The host already runs this event.");
+  const r = await db
+    .prepare("INSERT OR IGNORE INTO event_admins (event_id, user_id, added_by, added_at) VALUES (?, ?, ?, ?)")
+    .bind(event.id, target.id, user.id, Date.now())
+    .run();
+  if (!r.meta.changes) return fail(c, 409, `${target.username} is already an admin for this event.`);
+  await db
+    .prepare("INSERT INTO notifications (user_id, event_id, message, link, created_at) VALUES (?, ?, ?, ?, ?)")
+    .bind(target.id, event.id, `You're now an admin for ${event.name}. You can set scores and settle disputes there.`, `/event?id=${event.id}`, Date.now())
+    .run();
+  return c.json({ ok: true }, 201);
+});
+
+events.delete("/events/:id/admins/:userId", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  const targetId = idParam(c, "userId");
+  if (!event || !targetId) return fail(c, 404, "Event not found.");
+  // The host can remove anyone; an event admin can step down themselves.
+  if (!isOwner(user, event) && targetId !== user.id) return fail(c, 403, "Only the host can remove event admins.");
+  const r = await c.env.DB.prepare("DELETE FROM event_admins WHERE event_id = ? AND user_id = ?").bind(event.id, targetId).run();
+  if (!r.meta.changes) return fail(c, 404, "That player isn't an admin for this event.");
+  return c.json({ ok: true });
+});
 
 // Host or admin clears a result or the captains' reports (e.g. entered by mistake).
 events.delete(
@@ -536,7 +611,7 @@ events.delete(
   requireUser,
   handle(async (c) => {
     const { match, event } = await loadMatch(c);
-    if (!canManage(c.get("user"), event)) return fail(c, 403, "Only the host can clear results.");
+    if (!(await canManage(c, c.get("user"), event))) return fail(c, 403, "Only the host or an event admin can clear results.");
     const db = c.env.DB;
     const now = Date.now();
     if (match.status !== "completed") {
@@ -617,10 +692,12 @@ events.delete("/events/:id", requireUser, async (c) => {
   const user = c.get("user")!;
   const event = await getEvent(c, idParam(c, "id"));
   if (!event) return fail(c, 404, "Event not found.");
-  if (!canManage(user, event)) return fail(c, 403, "Only the organizer can delete this event.");
+  if (!isOwner(user, event)) return fail(c, 403, "Only the host can delete this event.");
   const db = c.env.DB;
   await db.batch([
     db.prepare("DELETE FROM matches WHERE event_id = ?").bind(event.id),
+    db.prepare("DELETE FROM event_admins WHERE event_id = ?").bind(event.id),
+    db.prepare("DELETE FROM notifications WHERE event_id = ?").bind(event.id),
     db.prepare("DELETE FROM event_teams WHERE event_id = ?").bind(event.id),
     db.prepare("DELETE FROM events WHERE id = ?").bind(event.id),
   ]);

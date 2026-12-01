@@ -26,13 +26,25 @@
     </div>
 
     <div class="card" id="manage-card" hidden>
-      <h2>Organizer tools</h2>
+      <h2>Host tools</h2>
       <p class="muted" id="manage-help"></p>
       <p class="error" id="disputes"></p>
       <div class="row">
         <button id="start" type="button" hidden>Close sign-ups and start</button>
         <button id="delete" class="danger" type="button">Delete event</button>
       </div>
+    </div>
+
+    <div class="card" id="admins-card" hidden>
+      <h2>Event admins</h2>
+      <p class="muted">Event admins help run this event only. They can start it, remove teams, set scores and settle disputes, and they get an alert when captains disagree on a score. They can't host their own events.</p>
+      <ul class="list" id="admins"></ul>
+      <p class="muted" id="no-admins">No event admins yet.</p>
+      <form id="admin-form" class="row" novalidate hidden>
+        <input name="username" placeholder="Player's username" aria-label="Username to make event admin" required>
+        <button type="submit">Add event admin</button>
+      </form>
+      <p class="error" id="admin-error" role="alert"></p>
     </div>
 
     <div class="card" id="standings-card" hidden>
@@ -257,6 +269,20 @@
             : null)));
 
       document.getElementById("manage-card").hidden = !viewer.can_manage;
+      document.getElementById("delete").hidden = !viewer.is_owner;
+      const admins = data.event_admins;
+      document.getElementById("admins-card").hidden = !viewer.can_manage && admins.length === 0;
+      document.getElementById("admin-form").hidden = !viewer.is_owner;
+      document.getElementById("no-admins").hidden = admins.length > 0;
+      const myId = me ? me.user.id : null;
+      document.getElementById("admins").replaceChildren(...admins.map((a) =>
+        el("li", {}, el("strong", {}, a.username),
+          viewer.is_owner || a.id === myId
+            ? el("button", { class: "small secondary", type: "button", onclick: () => {
+                if (confirm(a.id === myId ? "Step down as event admin?" : `Remove ${a.username} as an event admin?`))
+                  act(() => api(`/events/${event.id}/admins/${a.id}`, { method: "DELETE" }));
+              } }, a.id === myId ? "Step down" : "Remove")
+            : null)));
       const disputes = data.matches.filter((m) => m.disputed && m.status === "pending").length;
       document.getElementById("disputes").textContent = disputes
         ? `${disputes} match${disputes === 1 ? " needs" : "es need"} you to settle a disputed score.` : "";
@@ -270,6 +296,18 @@
         completed: "This event is finished. You can still correct a score if needed.",
       }[event.status];
     }
+
+    const adminForm = document.getElementById("admin-form");
+    adminForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const box = document.getElementById("admin-error");
+      box.textContent = "";
+      try {
+        await api(`/events/${encodeURIComponent(eventId)}/admins`, { method: "POST", body: { username: adminForm.username.value.trim() } });
+        adminForm.reset();
+        await render();
+      } catch (err) { box.textContent = err.message; }
+    });
 
     document.getElementById("start").addEventListener("click", () => {
       if (confirm("Close sign-ups and start? Teams can't join or leave after this."))

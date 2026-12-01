@@ -86,6 +86,7 @@ function renderNav(me) {
   if (me) {
     nav.append(
       el("a", { href: "/dashboard" }, "Dashboard"),
+      el("a", { href: "/notifications" }, "Alerts", me.unread_notifications ? el("span", { class: "badge" }, String(me.unread_notifications)) : null),
       ...(me.user.is_admin ? [el("a", { href: "/admin" }, "Admin")] : []),
       el("span", { class: "muted" }, me.user.username),
       el("button", {
