@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Join a team · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main>
+    <div class="card narrow" id="join-card">
+      <h1>Join a team</h1>
+      <p class="muted" id="join-info">Loading…</p>
+      <button id="join-btn" hidden>Join team</button>
+      <p class="error" id="join-error" role="alert"></p>
+    </div>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    (async () => {
+      const me = await requireLogin();
+      renderNav(me);
+      const code = new URLSearchParams(location.search).get("code") || "";
+      const info = document.getElementById("join-info");
+      const btn = document.getElementById("join-btn");
+      const errorBox = document.getElementById("join-error");
+      try {
+        const { team, already_member } = await api(`/join/${encodeURIComponent(code)}`);
+        if (already_member) {
+          info.replaceChildren("You're already on ", el("a", { href: `/team?id=${team.id}` }, team.name), ".");
+          return;
+        }
+        info.replaceChildren(
+          "You've been invited to join ", el("span", { class: "tag" }, team.tag), el("strong", {}, team.name),
+          ` (${team.member_count} of ${team.max_size} players).`,
+        );
+        btn.hidden = false;
+        btn.addEventListener("click", async () => {
+          btn.disabled = true;
+          errorBox.textContent = "";
+          try {
+            const res = await api(`/join/${encodeURIComponent(code)}`, { method: "POST", body: {} });
+            location.href = `/team?id=${res.team_id}`;
+          } catch (err) {
+            errorBox.textContent = err.message;
+            btn.disabled = false;
+          }
+        });
+      } catch (err) {
+        info.textContent = "";
+        errorBox.textContent = err.message;
+      }
+    })();
+  </script>
+</body>
+</html>

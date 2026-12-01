@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Team · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main>
+    <p><a href="/dashboard">&larr; Back to dashboard</a></p>
+    <h1 id="team-title">Team</h1>
+    <p class="muted" id="team-sub"></p>
+    <p class="error" id="page-error" role="alert"></p>
+
+    <div class="card">
+      <h2>Roster</h2>
+      <ul class="list" id="members"></ul>
+    </div>
+
+    <div id="captain-tools" hidden>
+      <div class="card">
+        <h2>Invite a player</h2>
+        <p class="muted">They'll see the invite on their dashboard and can accept or decline.</p>
+        <form id="invite-form" class="row" novalidate>
+          <input name="username" placeholder="Their username" aria-label="Username to invite" required>
+          <button type="submit">Send invite</button>
+        </form>
+        <p class="error" id="invite-error" role="alert"></p>
+        <p class="notice" id="invite-notice"></p>
+        <h3>Waiting for a reply</h3>
+        <ul class="list" id="pending"></ul>
+        <p class="muted" id="no-pending">No open invites.</p>
+      </div>
+
+      <div class="card">
+        <h2>Share link</h2>
+        <p class="muted">Anyone with this link can join the team after logging in. Post it in your Discord, or make a new one to stop the old link working.</p>
+        <div class="share">
+          <input id="share-link" readonly aria-label="Team join link">
+          <button class="secondary" id="copy-link" type="button">Copy</button>
+          <button class="secondary" id="reset-link" type="button">Make new link</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Danger zone</h2>
+        <button class="danger" id="disband" type="button">Disband team</button>
+      </div>
+    </div>
+
+    <div class="card" id="leave-card" hidden>
+      <button class="danger" id="leave" type="button">Leave team</button>
+    </div>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    const teamId = new URLSearchParams(location.search).get("id");
+    const pageError = document.getElementById("page-error");
+
+    async function act(fn) {
+      pageError.textContent = "";
+      try { await fn(); await render(); } catch (err) { pageError.textContent = err.message; }
+    }
+
+    async function render() {
+      const me = await requireLogin();
+      renderNav(me);
+      let data;
+      try {
+        data = await api(`/teams/${encodeURIComponent(teamId)}`);
+      } catch (err) {
+        pageError.textContent = err.message;
+        return;
+      }
+      const { team, members, pending_invites, viewer } = data;
+      document.title = `${team.name} · CoD Amateur League`;
+      document.getElementById("team-title").replaceChildren(el("span", { class: "tag" }, team.tag), team.name);
+      document.getElementById("team-sub").textContent =
+        `${members.length} of ${team.max_size} players · created ${formatDate(team.created_at)}`;
+
+      document.getElementById("members").replaceChildren(
+        ...members.map((m) =>
+          el("li", {},
+            el("div", {}, el("strong", {}, m.username), m.is_captain ? el("span", { class: "badge" }, "Captain") : null,
+              el("div", { class: "muted" }, `Joined ${formatDate(m.joined_at)}`)),
+            viewer.is_captain && !m.is_captain
+              ? el("div", { class: "row" },
+                  el("button", { class: "small secondary", onclick: () => {
+                    if (confirm(`Make ${m.username} the captain? You'll become a regular player.`))
+                      act(() => api(`/teams/${team.id}/captain`, { method: "POST", body: { userId: m.id } }));
+                  } }, "Make captain"),
+                  el("button", { class: "small danger", onclick: () => {
+                    if (confirm(`Remove ${m.username} from the team?`))
+                      act(() => api(`/teams/${team.id}/members/${m.id}`, { method: "DELETE" }));
+                  } }, "Remove"))
+              : null,
+          )),
+      );
+
+      document.getElementById("captain-tools").hidden = !viewer.is_captain;
+      document.getElementById("leave-card").hidden = viewer.is_captain || !viewer.is_member;
+
+      if (viewer.is_captain) {
+        document.getElementById("share-link").value = `${location.origin}/join?code=${team.join_code}`;
+        document.getElementById("no-pending").hidden = pending_invites.length > 0;
+        document.getElementById("pending").replaceChildren(
+          ...pending_invites.map((inv) =>
+            el("li", {},
+              el("span", {}, el("strong", {}, inv.username), el("span", { class: "muted" }, ` · sent ${formatDate(inv.created_at)}`)),
+              el("button", { class: "small secondary", onclick: () =>
+                act(() => api(`/teams/${team.id}/invites/${inv.id}`, { method: "DELETE" })) }, "Cancel"),
+            )),
+        );
+      }
+    }
+
+    const inviteForm = document.getElementById("invite-form");
+    inviteForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errorBox = document.getElementById("invite-error");
+      const notice = document.getElementById("invite-notice");
+      errorBox.textContent = notice.textContent = "";
+      const username = inviteForm.username.value.trim();
+      try {
+        const { invite } = await api(`/teams/${encodeURIComponent(teamId)}/invites`, { method: "POST", body: { username } });
+        inviteForm.reset();
+        notice.textContent = `Invite sent to ${invite.username}.`;
+        await render();
+      } catch (err) {
+        errorBox.textContent = err.message;
+      }
+    });
+
+    document.getElementById("copy-link").addEventListener("click", async (e) => {
+      const input = document.getElementById("share-link");
+      try { await navigator.clipboard.writeText(input.value); } catch { input.select(); document.execCommand("copy"); }
+      e.target.textContent = "Copied!";
+      setTimeout(() => (e.target.textContent = "Copy"), 1500);
+    });
+    document.getElementById("reset-link").addEventListener("click", () => {
+      if (confirm("Make a new link? The current link will stop working."))
+        act(() => api(`/teams/${encodeURIComponent(teamId)}/join-code`, { method: "POST", body: {} }));
+    });
+    document.getElementById("disband").addEventListener("click", async () => {
+      if (!confirm("Disband this team for everyone? This can't be undone.")) return;
+      try {
+        await api(`/teams/${encodeURIComponent(teamId)}`, { method: "DELETE" });
+        location.href = "/dashboard";
+      } catch (err) { pageError.textContent = err.message; }
+    });
+    document.getElementById("leave").addEventListener("click", async () => {
+      if (!confirm("Leave this team?")) return;
+      try {
+        await api(`/teams/${encodeURIComponent(teamId)}/leave`, { method: "POST", body: {} });
+        location.href = "/dashboard";
+      } catch (err) { pageError.textContent = err.message; }
+    });
+
+    render();
+  </script>
+</body>
+</html>

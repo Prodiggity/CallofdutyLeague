@@ -1,0 +1,104 @@
+// Shared helpers for every page.
+
+/** Call the site's API. Throws an Error with a friendly message if the request fails. */
+async function api(path, { method = "GET", body } = {}) {
+  const res = await fetch(`/api${path}`, {
+    method,
+    headers: body !== undefined ? { "Content-Type": "application/json" } : {},
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    credentials: "same-origin",
+  });
+  let data = {};
+  try { data = await res.json(); } catch { /* empty body */ }
+  if (!res.ok) {
+    const err = new Error(data.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+/** Build an element: el("li", { class: "x" }, "text", child). Text is always inserted safely. */
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v === true ? "" : v);
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+/** Wire a <form> to a submit handler that shows errors in the form's .error element. */
+function handleForm(form, onSubmit) {
+  const errorBox = form.querySelector(".error");
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const button = form.querySelector("button[type=submit]");
+    if (errorBox) errorBox.textContent = "";
+    if (button) button.disabled = true;
+    try {
+      await onSubmit(Object.fromEntries(new FormData(form)));
+    } catch (err) {
+      if (errorBox) errorBox.textContent = err.message;
+    } finally {
+      if (button) button.disabled = false;
+    }
+  });
+}
+
+/** Returns the logged-in user's data, or null when logged out. */
+async function getMe() {
+  try {
+    return await api("/me");
+  } catch (err) {
+    if (err.status === 401) return null;
+    throw err;
+  }
+}
+
+/** Sends logged-out visitors to the login page, then back here afterwards. */
+async function requireLogin() {
+  const me = await getMe();
+  if (!me) {
+    location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
+    return new Promise(() => {}); // stop the page while redirecting
+  }
+  return me;
+}
+
+/** Only allow redirects to pages on this site. */
+function safeNext(fallback = "/dashboard") {
+  const next = new URLSearchParams(location.search).get("next");
+  return next && next.startsWith("/") && !next.startsWith("//") ? next : fallback;
+}
+
+/** Fill in the top navigation depending on whether someone is logged in. */
+function renderNav(me) {
+  const nav = document.querySelector("header.site nav");
+  if (!nav) return;
+  nav.replaceChildren();
+  if (me) {
+    nav.append(
+      el("a", { href: "/dashboard" }, "Dashboard"),
+      el("span", { class: "muted" }, me.user.username),
+      el("button", {
+        class: "secondary small",
+        onclick: async () => {
+          await api("/auth/logout", { method: "POST", body: {} });
+          location.href = "/";
+        },
+      }, "Log out"),
+    );
+  } else {
+    nav.append(el("a", { href: "/login" }, "Log in"), el("a", { class: "button small", href: "/signup" }, "Sign up"));
+  }
+}
+
+function formatDate(ms) {
+  return new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
