@@ -2,7 +2,8 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { nextUsernameChange, USERNAME_CHANGE_DAYS } from "./auth";
 import { randomToken } from "./crypto";
-import { activeEventsForTeam } from "./events";
+import { unreadCount } from "./notifications";
+import { activeEventsForTeam, matchesToReport } from "./events";
 import type { AppEnv } from "./types";
 import { fail, readJson } from "./util";
 
@@ -91,6 +92,8 @@ teams.get("/me", async (c) => {
   ]);
   return c.json({
     user: { ...user, can_host: user.is_admin || user.can_host },
+    matches_to_report: await matchesToReport(db, user.id),
+    unread_notifications: await unreadCount(db, user.id),
     username_change: { every_days: USERNAME_CHANGE_DAYS, next_allowed_at: await nextUsernameChange(db, user.id) },
     teams: myTeams.results.map((t) => ({ ...t, is_captain: !!t.is_captain })),
     invites: invites.results,

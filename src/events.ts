@@ -44,6 +44,13 @@ interface MatchRow {
   winner_id: number | null;
   is_bye: number;
   status: "pending" | "completed";
+  report_team_id: number | null;
+  report_score1: number | null;
+  report_score2: number | null;
+  report_at: number | null;
+  counter_score1: number | null;
+  counter_score2: number | null;
+  disputed: number;
 }
 
 export const events = new Hono<AppEnv>();
@@ -57,8 +64,20 @@ function canCreate(user: User | null) {
   return !!user && (user.is_admin || user.can_host);
 }
 
-function canManage(user: User | null, event: EventRow) {
+/** The host (organizer) or a site admin: can delete the event and choose its event admins. */
+function isOwner(user: User | null, event: EventRow) {
   return !!user && (event.organizer_id === user.id || user.is_admin);
+}
+
+async function isEventAdmin(c: Context<AppEnv>, user: User | null, event: EventRow) {
+  if (!user) return false;
+  const r = await c.env.DB.prepare("SELECT 1 AS x FROM event_admins WHERE event_id = ? AND user_id = ?").bind(event.id, user.id).first();
+  return !!r;
+}
+
+/** Host, site admin, or one of this event's admins: can start it, remove teams and set or settle scores. */
+async function canManage(c: Context<AppEnv>, user: User | null, event: EventRow) {
+  return isOwner(user, event) || (await isEventAdmin(c, user, event));
 }
 
 // ---- Helpers ----
@@ -259,6 +278,13 @@ events.get("/events/:id", async (c) => {
   if (!event) return fail(c, 404, "Event not found.");
   const db = c.env.DB;
 
+  const memberOf = user
+    ? await db.prepare("SELECT team_id FROM team_members WHERE user_id = ?").bind(user.id).all<{ team_id: number }>()
+    : { results: [] as { team_id: number }[] };
+  const admins = await db
+    .prepare("SELECT u.id, u.username FROM event_admins a JOIN users u ON u.id = a.user_id WHERE a.event_id = ? ORDER BY a.added_at")
+    .bind(event.id)
+    .all<{ id: number; username: string }>();
   const [organizer, teamRows, matchRows, myTeams] = await Promise.all([
     db.prepare("SELECT username FROM users WHERE id = ?").bind(event.organizer_id).first<{ username: string }>(),
     db
@@ -286,12 +312,15 @@ events.get("/events/:id", async (c) => {
 
   return c.json({
     event: { ...event, organizer: organizer?.username ?? "unknown" },
+    event_admins: admins.results,
     teams,
-    matches: matches.map((m) => ({ ...m, is_bye: !!m.is_bye })),
+    matches: matches.map((m) => ({ ...m, is_bye: !!m.is_bye, disputed: !!m.disputed })),
     standings: event.kind === "league" && event.status !== "registration" ? computeStandings([...registered], matches) : null,
     viewer: {
       logged_in: !!user,
-      can_manage: canManage(user, event),
+      can_manage: await canManage(c, user, event),
+      is_owner: isOwner(user, event),
+      member_team_ids: memberOf.results.map((r) => r.team_id),
       captain_teams: myTeams.results.map((t) => ({ ...t, registered: registered.has(t.id) })),
     },
   });
@@ -331,7 +360,7 @@ events.delete("/events/:id/teams/:teamId", requireUser, async (c) => {
   if (!event || !teamId) return fail(c, 404, "Event not found.");
   if (event.status !== "registration") return fail(c, 409, "Teams can't leave once the event has started.");
   const team = await c.env.DB.prepare("SELECT captain_id FROM teams WHERE id = ?").bind(teamId).first<{ captain_id: number }>();
-  if (!canManage(user, event) && team?.captain_id !== user.id)
+  if (!(await canManage(c, user, event)) && team?.captain_id !== user.id)
     return fail(c, 403, "Only the team captain or the event organizer can do that.");
   const r = await c.env.DB.prepare("DELETE FROM event_teams WHERE event_id = ? AND team_id = ?").bind(event.id, teamId).run();
   if (!r.meta.changes) return fail(c, 404, "That team isn't signed up.");
@@ -343,7 +372,7 @@ events.post("/events/:id/start", requireUser, async (c) => {
   const user = c.get("user")!;
   const event = await getEvent(c, idParam(c, "id"));
   if (!event) return fail(c, 404, "Event not found.");
-  if (!canManage(user, event)) return fail(c, 403, "Only the organizer can start the event.");
+  if (!(await canManage(c, user, event))) return fail(c, 403, "Only the host or an event admin can start the event.");
   if (event.status !== "registration") return fail(c, 409, "This event has already started.");
   const db = c.env.DB;
   const rows = await db.prepare("SELECT team_id FROM event_teams WHERE event_id = ?").bind(event.id).all<{ team_id: number }>();
@@ -377,39 +406,58 @@ events.post("/events/:id/start", requireUser, async (c) => {
   return c.json({ ok: true });
 });
 
-// ---- Organizer enters (or corrects) a match result ----
-events.post("/matches/:id/result", requireUser, async (c) => {
-  const user = c.get("user")!;
+// ---- Match results ----
+// Captains of the two teams in a match report its score. The first report waits for the other
+// captain to confirm it; if they report a different score instead, the match is flagged as
+// disputed. The host (organizer) or an admin can enter, correct or clear any result.
+
+const CLEAR_REPORT = "report_team_id = NULL, report_score1 = NULL, report_score2 = NULL, report_at = NULL, counter_score1 = NULL, counter_score2 = NULL, disputed = 0";
+
+class ResultError extends Error {
+  constructor(public status: 400 | 403 | 404 | 409, message: string) {
+    super(message);
+  }
+}
+
+async function loadMatch(c: Context<AppEnv>) {
   const matchId = idParam(c, "id");
   const db = c.env.DB;
   const match = matchId ? await db.prepare("SELECT * FROM matches WHERE id = ?").bind(matchId).first<MatchRow>() : null;
-  if (!match) return fail(c, 404, "Match not found.");
+  if (!match) throw new ResultError(404, "Match not found.");
   const event = await getEvent(c, match.event_id);
-  if (!event) return fail(c, 404, "Event not found.");
-  if (!canManage(user, event)) return fail(c, 403, "Only the organizer can enter results.");
-  if (event.status === "registration") return fail(c, 409, "The event hasn't started yet.");
-  if (match.is_bye) return fail(c, 400, "This is a bye. There's no score to enter.");
-  if (match.team1_id === null || match.team2_id === null) return fail(c, 400, "Both teams aren't known yet for this match.");
+  if (!event) throw new ResultError(404, "Event not found.");
+  return { match, event };
+}
 
-  const body = await readJson(c);
+/** Checks a score is a valid finished series for this event, e.g. 2-1 in a best of 3. */
+function checkScore(event: EventRow, body: Record<string, unknown>) {
   const s1 = Number(body.score1);
   const s2 = Number(body.score2);
-  const maxScore = event.best_of;
   const toWin = Math.ceil(event.best_of / 2);
-  if (![s1, s2].every((s) => Number.isInteger(s) && s >= 0 && s <= maxScore))
-    return fail(c, 400, `Scores must be whole numbers from 0 to ${maxScore}.`);
-  if (s1 === s2) return fail(c, 400, "Matches can't end in a tie. Enter the maps each team won.");
+  if (![s1, s2].every((s) => Number.isInteger(s) && s >= 0 && s <= event.best_of))
+    throw new ResultError(400, `Scores must be whole numbers from 0 to ${event.best_of}.`);
+  if (s1 === s2) throw new ResultError(400, "Matches can't end in a tie. Enter the maps each team won.");
   if (Math.max(s1, s2) !== toWin || s1 + s2 > event.best_of)
-    return fail(c, 400, `This is a best of ${event.best_of}, so the winner needs exactly ${toWin} map${toWin === 1 ? "" : "s"}.`);
+    throw new ResultError(400, `This is a best of ${event.best_of}, so the winner needs exactly ${toWin} map${toWin === 1 ? "" : "s"}.`);
+  return [s1, s2] as const;
+}
+
+function checkPlayable(event: EventRow, match: MatchRow) {
+  if (event.status === "registration") throw new ResultError(409, "The event hasn't started yet.");
+  if (match.is_bye) throw new ResultError(400, "This is a bye. There's no score to enter.");
+  if (match.team1_id === null || match.team2_id === null) throw new ResultError(400, "Both teams aren't known yet for this match.");
+}
+
+/** Records the final score, moves the winner on (tournaments) and updates the event status. */
+async function applyResult(c: Context<AppEnv>, event: EventRow, match: MatchRow, s1: number, s2: number) {
+  const db = c.env.DB;
   const winner = s1 > s2 ? match.team1_id : match.team2_id;
   const now = Date.now();
-
   const statements = [
     db
-      .prepare("UPDATE matches SET score1 = ?, score2 = ?, winner_id = ?, status = 'completed', updated_at = ? WHERE id = ?")
+      .prepare(`UPDATE matches SET score1 = ?, score2 = ?, winner_id = ?, status = 'completed', updated_at = ?, ${CLEAR_REPORT} WHERE id = ?`)
       .bind(s1, s2, winner, now, match.id),
   ];
-
   if (event.kind === "tournament") {
     const next = await db
       .prepare("SELECT * FROM matches WHERE event_id = ? AND round = ? AND slot = ?")
@@ -417,7 +465,7 @@ events.post("/matches/:id/result", requireUser, async (c) => {
       .first<MatchRow>();
     if (next) {
       if (next.status === "completed" && winner !== match.winner_id)
-        return fail(c, 409, "The winner has already played their next match. Clear that result first.");
+        throw new ResultError(409, "The winner has already played their next match. Clear that result first.");
       const column = match.slot % 2 === 0 ? "team1_id" : "team2_id";
       statements.push(db.prepare(`UPDATE matches SET ${column} = ?, updated_at = ? WHERE id = ?`).bind(winner, now, next.id));
     } else {
@@ -429,45 +477,215 @@ events.post("/matches/:id/result", requireUser, async (c) => {
     await db.batch(statements);
     await refreshLeagueStatus(c, event);
   }
+}
+
+function handle(fn: (c: Context<AppEnv>) => Promise<Response>) {
+  return async (c: Context<AppEnv>) => {
+    try {
+      return await fn(c);
+    } catch (err) {
+      if (err instanceof ResultError) return fail(c, err.status, err.message);
+      throw err;
+    }
+  };
+}
+
+/** Settling scores must be neutral: nobody on either team in the match can set or clear its result. */
+async function checkNeutral(c: Context<AppEnv>, match: MatchRow) {
+  const user = c.get("user")!;
+  const r = await c.env.DB.prepare("SELECT 1 AS x FROM team_members WHERE user_id = ? AND team_id IN (?, ?)")
+    .bind(user.id, match.team1_id ?? 0, match.team2_id ?? 0)
+    .first();
+  if (r)
+    throw new ResultError(403, "You play for one of these teams, so a neutral host or event admin has to set this score.");
+}
+
+// Host or admin enters (or corrects) a result. This also settles any captain reports or dispute.
+events.post(
+  "/matches/:id/result",
+  requireUser,
+  handle(async (c) => {
+    const { match, event } = await loadMatch(c);
+    if (!(await canManage(c, c.get("user"), event))) return fail(c, 403, "Only the host or an event admin can enter results directly.");
+    checkPlayable(event, match);
+    await checkNeutral(c, match);
+    const [s1, s2] = checkScore(event, await readJson(c));
+    await applyResult(c, event, match, s1, s2);
+    return c.json({ ok: true });
+  }),
+);
+
+// A captain of one of the two teams reports the score. If the other captain already reported the
+// same score, the result is final. A different score flags the match as disputed for the host.
+events.post(
+  "/matches/:id/report",
+  requireUser,
+  handle(async (c) => {
+    const user = c.get("user")!;
+    const { match, event } = await loadMatch(c);
+    checkPlayable(event, match);
+    if (event.status !== "in_progress") return fail(c, 409, "This event is finished. Ask the host to fix any scores.");
+    if (match.status === "completed") return fail(c, 409, "This match already has a final score. Ask the host if it's wrong.");
+
+    const db = c.env.DB;
+    const captainRows = await db
+      .prepare("SELECT id FROM teams WHERE captain_id = ? AND id IN (?, ?)")
+      .bind(user.id, match.team1_id, match.team2_id)
+      .all<{ id: number }>();
+    if (!captainRows.results.length) return fail(c, 403, "Only the captains of the two teams in this match can report its score.");
+    const myTeam = captainRows.results[0].id;
+
+    const [s1, s2] = checkScore(event, await readJson(c));
+    const now = Date.now();
+
+    if (match.report_team_id === null || match.report_team_id === myTeam || captainRows.results.length === 2) {
+      // First report, or the same captain changing their own report: wait for the other captain.
+      await db
+        .prepare(
+          `UPDATE matches SET ${CLEAR_REPORT}, report_team_id = ?, report_score1 = ?, report_score2 = ?, report_at = ?, updated_at = ?
+            WHERE id = ? AND status = 'pending'`,
+        )
+        .bind(myTeam, s1, s2, now, now, match.id)
+        .run();
+      return c.json({ ok: true, state: "waiting" });
+    }
+
+    // The other captain already reported.
+    if (match.report_score1 === s1 && match.report_score2 === s2) {
+      await applyResult(c, event, match, s1, s2);
+      return c.json({ ok: true, state: "confirmed" });
+    }
+    await db
+      .prepare("UPDATE matches SET counter_score1 = ?, counter_score2 = ?, disputed = 1, updated_at = ? WHERE id = ?")
+      .bind(s1, s2, now, match.id)
+      .run();
+    if (!match.disputed) await notifyDispute(c, event, match);
+    return c.json({ ok: true, state: "disputed" });
+  }),
+);
+
+/** Tells the host and the event's admins that a match score is disputed. */
+async function notifyDispute(c: Context<AppEnv>, event: EventRow, match: MatchRow) {
+  const db = c.env.DB;
+  const names = await db
+    .prepare("SELECT GROUP_CONCAT(name, ' vs ') AS v FROM (SELECT name FROM teams WHERE id IN (?, ?) ORDER BY id = ? DESC)")
+    .bind(match.team1_id, match.team2_id, match.team1_id)
+    .first<{ v: string | null }>();
+  const where = event.kind === "league" ? `week ${match.round}` : `round ${match.round}`;
+  const message = `Disputed score in ${event.name} (${where}): ${names?.v ?? "a match"}. The captains reported different results.`;
+  const link = `/event?id=${event.id}`;
+  const now = Date.now();
+  await db
+    .prepare(
+      `INSERT INTO notifications (user_id, event_id, message, link, created_at)
+       SELECT id, ?, ?, ?, ? FROM (SELECT ? AS id UNION SELECT user_id FROM event_admins WHERE event_id = ?)`,
+    )
+    .bind(event.id, message, link, now, event.organizer_id, event.id)
+    .run();
+}
+
+// ---- Event admins: the host picks players to help run this one event ----
+events.post("/events/:id/admins", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!isOwner(user, event)) return fail(c, 403, "Only the host can choose event admins.");
+  const username = String((await readJson(c)).username ?? "").trim();
+  if (!username) return fail(c, 400, "Enter the username of the player to add.");
+  const db = c.env.DB;
+  const target = await db.prepare("SELECT id, username FROM users WHERE username = ?").bind(username).first<{ id: number; username: string }>();
+  if (!target) return fail(c, 404, `No player named "${username}" was found.`);
+  if (target.id === event.organizer_id) return fail(c, 400, "The host already runs this event.");
+  const r = await db
+    .prepare("INSERT OR IGNORE INTO event_admins (event_id, user_id, added_by, added_at) VALUES (?, ?, ?, ?)")
+    .bind(event.id, target.id, user.id, Date.now())
+    .run();
+  if (!r.meta.changes) return fail(c, 409, `${target.username} is already an admin for this event.`);
+  await db
+    .prepare("INSERT INTO notifications (user_id, event_id, message, link, created_at) VALUES (?, ?, ?, ?, ?)")
+    .bind(target.id, event.id, `You're now an admin for ${event.name}. You can set scores and settle disputes there.`, `/event?id=${event.id}`, Date.now())
+    .run();
+  return c.json({ ok: true }, 201);
+});
+
+events.delete("/events/:id/admins/:userId", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  const targetId = idParam(c, "userId");
+  if (!event || !targetId) return fail(c, 404, "Event not found.");
+  // The host can remove anyone; an event admin can step down themselves.
+  if (!isOwner(user, event) && targetId !== user.id) return fail(c, 403, "Only the host can remove event admins.");
+  const r = await c.env.DB.prepare("DELETE FROM event_admins WHERE event_id = ? AND user_id = ?").bind(event.id, targetId).run();
+  if (!r.meta.changes) return fail(c, 404, "That player isn't an admin for this event.");
   return c.json({ ok: true });
 });
 
-// ---- Organizer clears a result (e.g. entered by mistake) ----
-events.delete("/matches/:id/result", requireUser, async (c) => {
-  const user = c.get("user")!;
-  const matchId = idParam(c, "id");
-  const db = c.env.DB;
-  const match = matchId ? await db.prepare("SELECT * FROM matches WHERE id = ?").bind(matchId).first<MatchRow>() : null;
-  if (!match) return fail(c, 404, "Match not found.");
-  const event = await getEvent(c, match.event_id);
-  if (!event) return fail(c, 404, "Event not found.");
-  if (!canManage(user, event)) return fail(c, 403, "Only the organizer can clear results.");
-  if (match.is_bye || match.status !== "completed") return fail(c, 400, "There's no result to clear.");
-  const now = Date.now();
-  const statements = [
-    db
-      .prepare("UPDATE matches SET score1 = NULL, score2 = NULL, winner_id = NULL, status = 'pending', updated_at = ? WHERE id = ?")
-      .bind(now, match.id),
-  ];
-  if (event.kind === "tournament") {
-    const next = await db
-      .prepare("SELECT * FROM matches WHERE event_id = ? AND round = ? AND slot = ?")
-      .bind(event.id, match.round + 1, Math.floor(match.slot / 2))
-      .first<MatchRow>();
-    if (next) {
-      if (next.status === "completed") return fail(c, 409, "The winner has already played their next match. Clear that result first.");
-      const column = match.slot % 2 === 0 ? "team1_id" : "team2_id";
-      statements.push(db.prepare(`UPDATE matches SET ${column} = NULL, updated_at = ? WHERE id = ?`).bind(now, next.id));
-    } else {
-      statements.push(db.prepare("UPDATE events SET status = 'in_progress', champion_id = NULL WHERE id = ?").bind(event.id));
+// Host or admin clears a result or the captains' reports (e.g. entered by mistake).
+events.delete(
+  "/matches/:id/result",
+  requireUser,
+  handle(async (c) => {
+    const { match, event } = await loadMatch(c);
+    if (!(await canManage(c, c.get("user"), event))) return fail(c, 403, "Only the host or an event admin can clear results.");
+    await checkNeutral(c, match);
+    const db = c.env.DB;
+    const now = Date.now();
+    if (match.status !== "completed") {
+      if (match.report_team_id === null) return fail(c, 400, "There's no result to clear.");
+      await db.prepare(`UPDATE matches SET ${CLEAR_REPORT}, updated_at = ? WHERE id = ?`).bind(now, match.id).run();
+      return c.json({ ok: true });
     }
-    await db.batch(statements);
-  } else {
-    await db.batch(statements);
-    await refreshLeagueStatus(c, event);
-  }
-  return c.json({ ok: true });
-});
+    if (match.is_bye) return fail(c, 400, "There's no result to clear.");
+    const statements = [
+      db
+        .prepare(`UPDATE matches SET score1 = NULL, score2 = NULL, winner_id = NULL, status = 'pending', updated_at = ?, ${CLEAR_REPORT} WHERE id = ?`)
+        .bind(now, match.id),
+    ];
+    if (event.kind === "tournament") {
+      const next = await db
+        .prepare("SELECT * FROM matches WHERE event_id = ? AND round = ? AND slot = ?")
+        .bind(event.id, match.round + 1, Math.floor(match.slot / 2))
+        .first<MatchRow>();
+      if (next) {
+        if (next.status === "completed") return fail(c, 409, "The winner has already played their next match. Clear that result first.");
+        const column = match.slot % 2 === 0 ? "team1_id" : "team2_id";
+        statements.push(db.prepare(`UPDATE matches SET ${column} = NULL, updated_at = ? WHERE id = ?`).bind(now, next.id));
+      } else {
+        statements.push(db.prepare("UPDATE events SET status = 'in_progress', champion_id = NULL WHERE id = ?").bind(event.id));
+      }
+      await db.batch(statements);
+    } else {
+      await db.batch(statements);
+      await refreshLeagueStatus(c, event);
+    }
+    return c.json({ ok: true });
+  }),
+);
+
+/** Matches the user's teams (as captain) still need to report or confirm, for the dashboard. */
+export async function matchesToReport(db: D1Database, userId: number) {
+  const r = await db
+    .prepare(
+      `SELECT m.id, m.round, e.id AS event_id, e.name AS event_name, e.kind,
+              mine.id AS my_team_id, mine.name AS my_team, opp.name AS opponent,
+              m.report_team_id, m.disputed
+         FROM matches m
+         JOIN events e ON e.id = m.event_id AND e.status = 'in_progress'
+         JOIN teams mine ON mine.captain_id = ? AND mine.id IN (m.team1_id, m.team2_id)
+         JOIN teams opp ON opp.id IN (m.team1_id, m.team2_id) AND opp.id != mine.id
+        WHERE m.status = 'pending' AND m.is_bye = 0
+        ORDER BY e.id, m.round, m.slot
+        LIMIT 50`,
+    )
+    .bind(userId)
+    .all<{ id: number; round: number; event_id: number; event_name: string; kind: string; my_team_id: number; my_team: string; opponent: string; report_team_id: number | null; disputed: number }>();
+  return r.results.map((m) => ({
+    ...m,
+    disputed: !!m.disputed,
+    state: m.disputed ? "disputed" : m.report_team_id === null ? "report" : m.report_team_id === m.my_team_id ? "waiting" : "confirm",
+  }));
+}
+
 
 /** A league finishes when every match has a result; the top of the table is champion. */
 async function refreshLeagueStatus(c: Context<AppEnv>, event: EventRow) {
@@ -490,10 +708,12 @@ events.delete("/events/:id", requireUser, async (c) => {
   const user = c.get("user")!;
   const event = await getEvent(c, idParam(c, "id"));
   if (!event) return fail(c, 404, "Event not found.");
-  if (!canManage(user, event)) return fail(c, 403, "Only the organizer can delete this event.");
+  if (!isOwner(user, event)) return fail(c, 403, "Only the host can delete this event.");
   const db = c.env.DB;
   await db.batch([
     db.prepare("DELETE FROM matches WHERE event_id = ?").bind(event.id),
+    db.prepare("DELETE FROM event_admins WHERE event_id = ?").bind(event.id),
+    db.prepare("DELETE FROM notifications WHERE event_id = ?").bind(event.id),
     db.prepare("DELETE FROM event_teams WHERE event_id = ?").bind(event.id),
     db.prepare("DELETE FROM events WHERE id = ?").bind(event.id),
   ]);

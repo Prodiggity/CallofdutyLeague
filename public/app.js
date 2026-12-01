@@ -85,8 +85,8 @@ function renderNav(me) {
   nav.append(el("a", { href: "/events" }, "Leagues & Tournaments"));
   if (me) {
     nav.append(
-      el("a", { href: "/dashboard" }, "Dashboard"),
-      me.user.is_admin ? el("a", { href: "/admin" }, "Admin") : null,
+      el("a", { href: "/dashboard" }, me.unread_notifications ? `Dashboard (${me.unread_notifications})` : "Dashboard"),
+      ...(me.user.is_admin ? [el("a", { href: "/admin" }, "Admin")] : []),
       el("span", { class: "muted" }, me.user.username),
       el("button", {
         class: "secondary small",

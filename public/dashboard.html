@@ -22,6 +22,18 @@
     </div>
 
     <div class="card">
+      <h2>Notifications</h2>
+      <ul class="list" id="notifications"></ul>
+      <p class="muted" id="no-notifications" hidden>No notifications yet. You'll hear here about score disputes in events you host or help run.</p>
+    </div>
+
+    <div class="card" id="report-card" hidden>
+      <h2>Match scores to report</h2>
+      <p class="muted">As captain, report your team's score after each match. The other captain confirms it.</p>
+      <ul class="list" id="to-report"></ul>
+    </div>
+
+    <div class="card">
       <h2>Your teams</h2>
       <ul class="list" id="teams"></ul>
       <p class="muted" id="no-teams" hidden>You're not on a team yet. Create one below, or ask a captain to invite you.</p>
@@ -81,6 +93,17 @@
           )),
       );
 
+      await renderNotifications(me);
+
+      const toReport = me.matches_to_report;
+      document.getElementById("report-card").hidden = toReport.length === 0;
+      const stateText = { report: "Report the score", confirm: "Confirm their score", waiting: "Waiting for the other captain", disputed: "Disputed, the host will settle it" };
+      document.getElementById("to-report").replaceChildren(...toReport.map((m) =>
+        el("li", {},
+          el("div", {}, el("strong", {}, `${m.my_team} vs ${m.opponent}`),
+            el("div", { class: "muted" }, `${m.event_name} · ${m.kind === "league" ? "Week" : "Round"} ${m.round}`)),
+          el("a", { class: m.state === "report" || m.state === "confirm" ? "button small" : "button small secondary", href: `/event?id=${m.event_id}` }, stateText[m.state]))));
+
       document.getElementById("no-teams").hidden = me.teams.length > 0;
       document.getElementById("teams").replaceChildren(
         ...me.teams.map((t) =>
@@ -90,6 +113,23 @@
             el("span", { class: "muted" }, `${t.member_count} player${t.member_count === 1 ? "" : "s"}`),
           )),
       );
+    }
+
+    async function renderNotifications(me) {
+      const { notifications } = await api("/notifications");
+      document.getElementById("no-notifications").hidden = notifications.length > 0;
+      document.getElementById("notifications").replaceChildren(...notifications.slice(0, 20).map((n) =>
+        el("li", {},
+          el("div", {},
+            n.read_at ? null : el("span", { class: "badge", style: "margin:0 6px 0 0" }, "New"),
+            n.message,
+            el("div", { class: "muted" }, formatDateTime(n.created_at))),
+          n.link ? el("a", { class: "button small secondary", href: n.link }, "Open") : null)));
+      // Seeing them here marks them read, so the count next to Dashboard clears.
+      if (notifications.some((n) => !n.read_at)) {
+        await api("/notifications/read", { method: "POST", body: {} });
+        renderNav({ ...me, unread_notifications: 0 });
+      }
     }
 
     async function respond(id, action) {
