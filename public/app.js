@@ -82,9 +82,11 @@ function renderNav(me) {
   const nav = document.querySelector("header.site nav");
   if (!nav) return;
   nav.replaceChildren();
+  nav.append(el("a", { href: "/events" }, "Leagues & Tournaments"));
   if (me) {
     nav.append(
       el("a", { href: "/dashboard" }, "Dashboard"),
+      me.user.is_admin ? el("a", { href: "/admin" }, "Admin") : null,
       el("span", { class: "muted" }, me.user.username),
       el("button", {
         class: "secondary small",
@@ -102,3 +104,10 @@ function renderNav(me) {
 function formatDate(ms) {
   return new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
+
+function formatDateTime(ms) {
+  return new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+const EVENT_STATUS = { registration: "Sign-ups open", in_progress: "In progress", completed: "Finished" };
+const EVENT_KIND = { league: "League", tournament: "Tournament" };

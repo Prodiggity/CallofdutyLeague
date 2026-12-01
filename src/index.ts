@@ -3,6 +3,8 @@ import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { auth, loadUser, requireUser } from "./auth";
+import { admin } from "./admin";
+import { events } from "./events";
 import { teams } from "./teams";
 import type { AppEnv } from "./types";
 
@@ -15,9 +17,12 @@ api.use("*", secureHeaders());
 api.use("*", loadUser);
 
 api.route("/auth", auth);
+// Leagues and tournaments can be browsed without logging in; changes need a login.
+api.route("/", events);
 
 api.use("*", requireUser);
 api.route("/", teams);
+api.route("/admin", admin);
 
 api.all("*", (c) => c.json({ error: "Not found." }, 404));
 api.onError((err, c) => {

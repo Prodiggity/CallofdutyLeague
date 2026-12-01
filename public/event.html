@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Event · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main>
+    <p><a href="/events">&larr; All leagues &amp; tournaments</a></p>
+    <h1 id="title">Event</h1>
+    <p class="muted" id="sub"></p>
+    <p id="champion" class="champion" hidden></p>
+    <p id="description"></p>
+    <p class="error" id="page-error" role="alert"></p>
+
+    <div class="card" id="signup-card" hidden>
+      <h2>Sign up your team</h2>
+      <div id="signup-body"></div>
+    </div>
+
+    <div class="card" id="manage-card" hidden>
+      <h2>Organizer tools</h2>
+      <p class="muted" id="manage-help"></p>
+      <div class="row">
+        <button id="start" type="button" hidden>Close sign-ups and start</button>
+        <button id="delete" class="danger" type="button">Delete event</button>
+      </div>
+    </div>
+
+    <div class="card" id="standings-card" hidden>
+      <h2>Standings</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>#</th><th>Team</th><th class="num">Played</th><th class="num">W</th><th class="num">L</th><th class="num">Maps</th><th class="num">+/-</th></tr></thead>
+          <tbody id="standings"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card" id="matches-card" hidden>
+      <h2 id="matches-title">Matches</h2>
+      <div id="matches"></div>
+    </div>
+
+    <div class="card">
+      <h2 id="teams-title">Teams</h2>
+      <ul class="list" id="teams"></ul>
+      <p class="muted" id="no-teams" hidden>No teams have signed up yet.</p>
+    </div>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    const eventId = new URLSearchParams(location.search).get("id");
+    const pageError = document.getElementById("page-error");
+    let data;
+
+    async function act(fn) {
+      pageError.textContent = "";
+      try { await fn(); await render(); } catch (err) { pageError.textContent = err.message; }
+    }
+
+    function roundName(round, total) {
+      if (round === total) return "Final";
+      if (round === total - 1) return "Semifinals";
+      if (round === total - 2) return "Quarterfinals";
+      return `Round ${round}`;
+    }
+
+    function teamLabel(id) {
+      if (id === null) return null;
+      const t = data.teams.find((x) => x.id === id);
+      return t ? [el("span", { class: "tag" }, t.tag), t.name] : ["Disbanded team"];
+    }
+
+    function matchBox(m) {
+      const { event, viewer } = data;
+      const side = (teamId, score) => {
+        const label = teamLabel(teamId);
+        const cls = label === null ? "side tbd" : m.winner_id !== null && m.winner_id === teamId ? "side won" : "side";
+        return el("div", { class: cls },
+          el("span", {}, label === null ? (m.is_bye ? "Bye" : "To be decided") : label),
+          el("span", {}, m.status === "completed" && !m.is_bye ? String(score) : ""));
+      };
+      const box = el("div", { class: "match" }, side(m.team1_id, m.score1), side(m.team2_id, m.score2));
+      if (viewer.can_manage && !m.is_bye && m.team1_id !== null && m.team2_id !== null && event.status !== "registration") {
+        const s1 = el("input", { type: "number", min: 0, max: event.best_of, value: m.score1 ?? "", "aria-label": "First team maps won" });
+        const s2 = el("input", { type: "number", min: 0, max: event.best_of, value: m.score2 ?? "", "aria-label": "Second team maps won" });
+        box.append(el("div", { class: "actions" }, s1, "–", s2,
+          el("button", { class: "small", type: "button", onclick: () =>
+            act(() => api(`/matches/${m.id}/result`, { method: "POST", body: { score1: Number(s1.value), score2: Number(s2.value) } })) },
+            m.status === "completed" ? "Update" : "Save"),
+          m.status === "completed"
+            ? el("button", { class: "small secondary", type: "button", onclick: () =>
+                act(() => api(`/matches/${m.id}/result`, { method: "DELETE" })) }, "Clear")
+            : null));
+      }
+      return box;
+    }
+
+    function renderMatches() {
+      const { event, matches } = data;
+      const wrap = document.getElementById("matches");
+      document.getElementById("matches-card").hidden = matches.length === 0;
+      if (!matches.length) return;
+      const rounds = [...new Set(matches.map((m) => m.round))];
+      if (event.kind === "tournament") {
+        document.getElementById("matches-title").textContent = "Bracket";
+        const total = Math.max(...rounds);
+        wrap.replaceChildren(el("div", { class: "bracket" },
+          ...rounds.map((r) => el("div", { class: "round" },
+            el("h3", {}, roundName(r, total)),
+            ...matches.filter((m) => m.round === r).map(matchBox)))));
+      } else {
+        document.getElementById("matches-title").textContent = "Schedule";
+        wrap.replaceChildren(...rounds.map((r) =>
+          el("div", { style: "margin-bottom:16px" },
+            el("h3", {}, `Week ${r}`),
+            el("div", { class: "grid-2", style: "gap:8px 14px" }, ...matches.filter((m) => m.round === r).map(matchBox)))));
+      }
+    }
+
+    function renderStandings() {
+      const card = document.getElementById("standings-card");
+      card.hidden = !data.standings;
+      if (!data.standings) return;
+      document.getElementById("standings").replaceChildren(...data.standings.map((s, i) => {
+        const diff = s.maps_won - s.maps_lost;
+        return el("tr", {},
+          el("td", {}, String(i + 1)), el("td", {}, teamLabel(s.team_id)),
+          el("td", { class: "num" }, String(s.played)), el("td", { class: "num" }, String(s.wins)),
+          el("td", { class: "num" }, String(s.losses)), el("td", { class: "num" }, `${s.maps_won}-${s.maps_lost}`),
+          el("td", { class: "num" }, diff > 0 ? `+${diff}` : String(diff)));
+      }));
+    }
+
+    function renderSignup() {
+      const { event, teams, viewer } = data;
+      const card = document.getElementById("signup-card");
+      const body = document.getElementById("signup-body");
+      card.hidden = event.status !== "registration";
+      if (card.hidden) return;
+      const full = teams.length >= event.max_teams;
+      if (!viewer.logged_in) {
+        body.replaceChildren(el("p", {}, el("a", { href: `/login?next=${encodeURIComponent(location.pathname + location.search)}` }, "Log in"),
+          " to sign up your team. Only team captains can sign a team up."));
+        return;
+      }
+      const available = viewer.captain_teams.filter((t) => !t.registered);
+      const mine = viewer.captain_teams.filter((t) => t.registered);
+      const parts = [];
+      if (mine.length) parts.push(el("p", { class: "notice" }, `Signed up: ${mine.map((t) => t.name).join(", ")}`));
+      if (!viewer.captain_teams.length) {
+        parts.push(el("p", { class: "muted" }, "Only team captains can sign up. ", el("a", { href: "/dashboard" }, "Create a team"), " first, or ask your captain."));
+      } else if (full) {
+        parts.push(el("p", { class: "muted" }, "This event is full."));
+      } else if (available.length) {
+        const select = el("select", { "aria-label": "Team to sign up" }, ...available.map((t) => el("option", { value: t.id }, `[${t.tag}] ${t.name}`)));
+        parts.push(el("div", { class: "row" }, select,
+          el("button", { type: "button", onclick: () =>
+            act(() => api(`/events/${event.id}/teams`, { method: "POST", body: { teamId: Number(select.value) } })) }, "Sign up")));
+      }
+      body.replaceChildren(...parts);
+    }
+
+    async function render() {
+      const me = await getMe();
+      renderNav(me);
+      try {
+        data = await api(`/events/${encodeURIComponent(eventId)}`);
+      } catch (err) {
+        pageError.textContent = err.message;
+        return;
+      }
+      const { event, teams, viewer } = data;
+      document.title = `${event.name} · CoD Amateur League`;
+      const statusClass = { registration: "pill open", in_progress: "pill live", completed: "pill" }[event.status];
+      document.getElementById("title").replaceChildren(event.name, el("span", { class: statusClass }, EVENT_STATUS[event.status]));
+      document.getElementById("sub").textContent = [EVENT_KIND[event.kind], event.game, `best of ${event.best_of}`,
+        event.starts_at ? `starts ${formatDateTime(event.starts_at)}` : null, `hosted by ${event.organizer}`].filter(Boolean).join(" · ");
+      document.getElementById("description").textContent = event.description;
+
+      const champ = document.getElementById("champion");
+      champ.hidden = !event.champion_id;
+      if (event.champion_id) champ.replaceChildren("🏆 Champion: ", ...(teamLabel(event.champion_id) || []));
+
+      renderSignup();
+      renderStandings();
+      renderMatches();
+
+      document.getElementById("teams-title").textContent = `Teams (${teams.length}/${event.max_teams})`;
+      document.getElementById("no-teams").hidden = teams.length > 0;
+      const captainOf = new Set(viewer.captain_teams.map((t) => t.id));
+      document.getElementById("teams").replaceChildren(...teams.map((t) =>
+        el("li", {},
+          el("div", {}, el("span", { class: "tag" }, t.tag), el("a", { href: `/team?id=${t.id}` }, t.name),
+            t.seed ? el("span", { class: "pill" }, `Seed ${t.seed}`) : null,
+            el("div", { class: "muted" }, `${t.member_count} player${t.member_count === 1 ? "" : "s"}`)),
+          event.status === "registration" && (viewer.can_manage || captainOf.has(t.id))
+            ? el("button", { class: "small secondary", type: "button", onclick: () => {
+                if (confirm(`Take ${t.name} out of this event?`))
+                  act(() => api(`/events/${event.id}/teams/${t.id}`, { method: "DELETE" }));
+              } }, captainOf.has(t.id) ? "Withdraw" : "Remove")
+            : null)));
+
+      document.getElementById("manage-card").hidden = !viewer.can_manage;
+      document.getElementById("start").hidden = event.status !== "registration";
+      document.getElementById("manage-help").textContent = {
+        registration: "When everyone's in, start the event. Seeds are drawn at random and the " +
+          (event.kind === "league" ? "full schedule" : "bracket") + " is created. Teams can't join or leave after that.",
+        in_progress: "Enter each match's score (maps won) as it's played." +
+          (event.kind === "tournament" ? " Winners move on through the bracket automatically." : " The table updates automatically."),
+        completed: "This event is finished. You can still correct a score if needed.",
+      }[event.status];
+    }
+
+    document.getElementById("start").addEventListener("click", () => {
+      if (confirm("Close sign-ups and start? Teams can't join or leave after this."))
+        act(() => api(`/events/${encodeURIComponent(eventId)}/start`, { method: "POST", body: {} }));
+    });
+    document.getElementById("delete").addEventListener("click", async () => {
+      if (!confirm("Delete this event and all its results for everyone? This can't be undone.")) return;
+      try {
+        await api(`/events/${encodeURIComponent(eventId)}`, { method: "DELETE" });
+        location.href = "/events";
+      } catch (err) { pageError.textContent = err.message; }
+    });
+
+    render();
+  </script>
+</body>
+</html>

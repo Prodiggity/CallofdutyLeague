@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
+import { nextUsernameChange, USERNAME_CHANGE_DAYS } from "./auth";
 import { randomToken } from "./crypto";
+import { activeEventsForTeam } from "./events";
 import type { AppEnv } from "./types";
 import { fail, readJson } from "./util";
 
@@ -88,7 +90,8 @@ teams.get("/me", async (c) => {
       .all(),
   ]);
   return c.json({
-    user,
+    user: { ...user, can_host: user.is_admin || user.can_host },
+    username_change: { every_days: USERNAME_CHANGE_DAYS, next_allowed_at: await nextUsernameChange(db, user.id) },
     teams: myTeams.results.map((t) => ({ ...t, is_captain: !!t.is_captain })),
     invites: invites.results,
   });
@@ -300,6 +303,8 @@ teams.delete("/teams/:id", async (c) => {
   if (!team) return fail(c, 404, "Team not found.");
   if (team.captain_id !== user.id) return fail(c, 403, "Only the team captain can disband the team.");
   const db = c.env.DB;
+  const active = await activeEventsForTeam(db, team.id);
+  if (active.length) return fail(c, 409, `This team is playing in ${active.join(", ")}. Wait until it finishes to disband.`);
   await db.batch([
     db.prepare("DELETE FROM team_invites WHERE team_id = ?").bind(team.id),
     db.prepare("DELETE FROM team_members WHERE team_id = ?").bind(team.id),
