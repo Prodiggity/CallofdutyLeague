@@ -92,7 +92,7 @@
     function teamLabel(id) {
       if (id === null) return null;
       const t = data.teams.find((x) => x.id === id);
-      return t ? [el("span", { class: "tag" }, t.tag), t.name] : ["Disbanded team"];
+      return t ? [picture("team", t.id, t.logo_at, t.tag, 22), el("span", { class: "tag" }, t.tag), t.name] : ["Disbanded team"];
     }
 
     function matchBox(m) {
@@ -211,7 +211,7 @@
       const full = teams.length >= event.max_teams;
       if (!viewer.logged_in) {
         body.replaceChildren(el("p", {}, el("a", { href: `/login?next=${encodeURIComponent(location.pathname + location.search)}` }, "Log in"),
-          " to sign up your team. Only team captains can sign a team up."));
+          " to sign up your team. Only a team's owner or captain can sign it up."));
         return;
       }
       const available = viewer.captain_teams.filter((t) => !t.registered);
@@ -219,7 +219,7 @@
       const parts = [];
       if (mine.length) parts.push(el("p", { class: "notice" }, `Signed up: ${mine.map((t) => t.name).join(", ")}`));
       if (!viewer.captain_teams.length) {
-        parts.push(el("p", { class: "muted" }, "Only team captains can sign up. ", el("a", { href: "/dashboard" }, "Create a team"), " first, or ask your captain."));
+        parts.push(el("p", { class: "muted" }, "Only a team's owner or captain can sign it up. ", el("a", { href: "/dashboard" }, "Create a team"), " first, or ask your captain."));
       } else if (full) {
         parts.push(el("p", { class: "muted" }, "This event is full."));
       } else if (available.length) {
@@ -261,9 +261,9 @@
       const captainOf = new Set(viewer.captain_teams.map((t) => t.id));
       document.getElementById("teams").replaceChildren(...teams.map((t) =>
         el("li", {},
-          el("div", {}, el("span", { class: "tag" }, t.tag), el("a", { href: `/team?id=${t.id}` }, t.name),
+          el("div", { class: "who" }, picture("team", t.id, t.logo_at, t.tag, 32), el("span", { class: "tag" }, t.tag), el("a", { href: `/team?id=${t.id}` }, t.name),
             t.seed ? el("span", { class: "pill" }, `Seed ${t.seed}`) : null,
-            el("div", { class: "muted" }, `${t.member_count} player${t.member_count === 1 ? "" : "s"}`)),
+            el("span", { class: "muted", style: "margin-left:8px" }, `${t.member_count} player${t.member_count === 1 ? "" : "s"}`)),
           event.status === "registration" && (viewer.can_manage || captainOf.has(t.id))
             ? el("button", { class: "small secondary", type: "button", onclick: () => {
                 if (confirm(`Take ${t.name} out of this event?`))
@@ -293,7 +293,7 @@
       document.getElementById("manage-help").textContent = {
         registration: "When everyone's in, start the event. Seeds are drawn at random and the " +
           (event.kind === "league" ? "full schedule" : "bracket") + " is created. Teams can't join or leave after that.",
-        in_progress: "The two captains in each match report the score and confirm each other's report. " +
+        in_progress: "The two teams in each match (owner or captain) report the score and confirm each other's report. " +
           "You can set or correct scores and settle disputes, except in matches your own team plays. Add a neutral event admin for those." +
           (event.kind === "tournament" ? " Winners move on through the bracket automatically." : " The table updates automatically."),
         completed: "This event is finished. You can still correct a score if needed.",

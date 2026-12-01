@@ -113,7 +113,7 @@
         el("label", { style: "display:flex;gap:6px;align-items:center;margin:0;color:inherit" }, alsoBan, `Also ban ${u.email} from signing up again`),
         el("button", { class: "small danger", type: "button", onclick: () => {
           const extra = alsoBan.checked ? ` Their email ${u.email} will also be banned.` : "";
-          if (confirm(`Delete ${u.username}'s account for good? This can't be undone.${extra} Teams they captain go to their longest-serving teammate, and events they host are handed to you.`))
+          if (confirm(`Delete ${u.username}'s account for good? This can't be undone.${extra} Teams they own go to their longest-serving teammate, and events they host are handed to you.`))
             act(() => api(`/admin/users/${u.id}${alsoBan.checked ? "?ban_email=1" : ""}`, { method: "DELETE" }),
               `${u.username} was deleted.${alsoBan.checked ? " Their email is banned." : ""}`);
         } }, "Delete player")));

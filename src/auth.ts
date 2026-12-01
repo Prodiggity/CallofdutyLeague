@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { Context, MiddlewareHandler } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import { deleteAccount } from "./accounts";
 import { DUMMY_HASH, hashPassword, randomToken, sha256Hex, verifyPassword } from "./crypto";
 import type { AppEnv } from "./types";
 import { readJson, fail } from "./util";
@@ -198,4 +199,23 @@ auth.post("/username", requireUser, async (c) => {
     return fail(c, 409, "That username is taken.");
   }
   return c.json({ ok: true, username });
+});
+
+// ---- Delete your own account (password required) ----
+auth.post("/delete-account", requireUser, async (c) => {
+  const user = c.get("user")!;
+  if (user.is_owner) return fail(c, 403, "The site owner's account can't be deleted.");
+  const body = await readJson(c);
+  const password = String(body.password ?? "");
+  const db = c.env.DB;
+  const row = await db.prepare("SELECT password_hash FROM users WHERE id = ?").bind(user.id).first<{ password_hash: string }>();
+  if (!row || !(await verifyPassword(password.slice(0, MAX_PASSWORD), row.password_hash)))
+    return fail(c, 401, "That password isn't right.");
+  // Events they host are handed to the site owner.
+  const owner = await db.prepare("SELECT id FROM users WHERE is_owner = 1 ORDER BY id LIMIT 1").first<{ id: number }>();
+  if (!owner) return fail(c, 500, "Something went wrong. Please try again.");
+  const problem = await deleteAccount(db, user, owner.id);
+  if (problem) return fail(c, 409, problem.replace(`${user.username} is`, "You're"));
+  deleteCookie(c, SESSION_COOKIE, { path: "/" });
+  return c.json({ ok: true });
 });
