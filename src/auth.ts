@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { Context, MiddlewareHandler } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { DUMMY_HASH, hashPassword, randomToken, sha256Hex, verifyPassword } from "./crypto";
-import type { AppEnv, User } from "./types";
+import type { AppEnv } from "./types";
 import { readJson, fail } from "./util";
 
 export const SESSION_COOKIE = "session";
@@ -18,6 +18,13 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD = 8;
 const MAX_PASSWORD = 200;
 
+/** Ban end time used for permanent bans (year 9999). */
+export const PERMANENT_BAN = 253402300799000;
+
+export function isBanned(bannedUntil: number | null | undefined) {
+  return !!bannedUntil && bannedUntil > Date.now();
+}
+
 /** Looks up the session cookie and puts the logged-in user (or null) on the request. */
 export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.set("user", null);
@@ -25,14 +32,21 @@ export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (token) {
     const id = await sha256Hex(token);
     const row = await c.env.DB.prepare(
-      `SELECT u.id, u.username, u.email, u.is_admin, u.can_host, u.username_changed_at, s.expires_at
+      `SELECT u.id, u.username, u.email, u.is_admin, u.is_owner, u.can_host, u.banned_until, s.expires_at
          FROM sessions s JOIN users u ON u.id = s.user_id
         WHERE s.id = ?`,
     )
       .bind(id)
-      .first<{ id: number; username: string; email: string; is_admin: number; can_host: number; expires_at: number }>();
-    if (row && row.expires_at > Date.now()) {
-      c.set("user", { id: row.id, username: row.username, email: row.email, is_admin: !!row.is_admin, can_host: !!row.can_host });
+      .first<{ id: number; username: string; email: string; is_admin: number; is_owner: number; can_host: number; banned_until: number | null; expires_at: number }>();
+    if (row && row.expires_at > Date.now() && !isBanned(row.banned_until)) {
+      c.set("user", {
+        id: row.id,
+        username: row.username,
+        email: row.email,
+        is_admin: !!row.is_admin,
+        is_owner: !!row.is_owner,
+        can_host: !!row.can_host,
+      });
     } else if (row) {
       await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(id).run();
     }
@@ -76,6 +90,9 @@ auth.post("/signup", async (c) => {
   if (password.length < MIN_PASSWORD) return fail(c, 400, `Password must be at least ${MIN_PASSWORD} characters.`);
   if (password.length > MAX_PASSWORD) return fail(c, 400, "Password is too long.");
 
+  const emailBanned = await c.env.DB.prepare("SELECT 1 AS x FROM banned_emails WHERE email = ?").bind(email).first();
+  if (emailBanned) return fail(c, 403, "This email address can't be used to sign up.");
+
   const taken = await c.env.DB.prepare("SELECT username, email FROM users WHERE username = ? OR email = ?")
     .bind(username, email)
     .first<{ username: string; email: string }>();
@@ -118,9 +135,9 @@ auth.post("/login", async (c) => {
     return fail(c, 429, "Too many failed attempts. Please wait 15 minutes and try again.");
 
   const user = await db
-    .prepare("SELECT id, username, email, password_hash FROM users WHERE username = ? OR email = ?")
+    .prepare("SELECT id, username, email, password_hash, banned_until, ban_reason FROM users WHERE username = ? OR email = ?")
     .bind(login, login.toLowerCase())
-    .first<User & { password_hash: string }>();
+    .first<{ id: number; username: string; email: string; password_hash: string; banned_until: number | null; ban_reason: string | null }>();
 
   const ok = await verifyPassword(password.slice(0, MAX_PASSWORD), user?.password_hash ?? DUMMY_HASH);
   if (!user || !ok) {
@@ -129,6 +146,11 @@ auth.post("/login", async (c) => {
       db.prepare("DELETE FROM login_attempts WHERE attempted_at < ?").bind(now - FAILED_LOGIN_WINDOW_MS),
     ]);
     return fail(c, 401, "Wrong username/email or password.");
+  }
+
+  if (isBanned(user.banned_until)) {
+    const until = user.banned_until! >= PERMANENT_BAN ? "permanently" : `until ${new Date(user.banned_until!).toUTCString().slice(0, 22)} UTC`;
+    return fail(c, 403, `This account is banned ${until}.${user.ban_reason ? ` Reason: ${user.ban_reason}` : ""}`);
   }
 
   await db.prepare("DELETE FROM sessions WHERE user_id = ? AND expires_at < ?").bind(user.id, now).run();

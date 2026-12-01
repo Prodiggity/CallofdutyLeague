@@ -19,8 +19,13 @@ A hub where amateur Call of Duty players sign up, build teams, and compete in le
   - *League:* every team plays every other team once, in weekly rounds. Table ranks by wins, then map difference, then maps won.
   - *Tournament:* single elimination. Byes go to the top seeds when the team count isn't 2, 4, 8, 16, 32 or 64. Winners advance automatically.
   - A team can't be disbanded while it is playing in an event.
-- **Admin page** (`/admin`): admins see every player and switch on "Can host" for whoever should be able to run events.
-  Admin status is stored on the account (`users.is_admin`), so it survives username changes. The `0002` migration makes the `Prodiggity` account the first admin.
+- **Admin page** (`/admin`): admins see every player, switch on "Can host", ban players (1 day to permanent, with a reason, and lift bans),
+  delete players (optionally also banning their email), and keep a list of banned emails that can't sign up (remove one to undo).
+  - The **owner** (`users.is_owner`, the original `Prodiggity` account) is the only one who can make or remove admins, and nobody can ban,
+    delete, demote or email-ban the owner. Only the owner can ban or delete another admin. Change `ADMINS_MANAGED_BY` in `src/admin.ts` to let any admin manage admins.
+  - Deleting a player: teams they captain pass to their longest-serving teammate (or are removed if empty); events they host pass to the admin who deleted them.
+    Blocked if they're the only player on a team that is mid-event (ban them instead).
+  - Admin and owner status belong to the account, so they survive username changes.
 
 ## How it's built
 

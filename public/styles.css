@@ -171,3 +171,9 @@ td.num, th.num { text-align: right; }
 .match.disputed { border-color: var(--danger); }
 .match .report { font-size: 0.85rem; margin: 6px 0 0; min-height: 0; }
 .match .actions.host { border-top: 1px dashed var(--border); padding-top: 6px; }
+main.wide { max-width: 1100px; }
+.pill.banned { color: var(--danger); border-color: var(--danger); }
+tr.manage-row td { white-space: normal; background: var(--panel-2); }
+.manage { display: flex; flex-direction: column; gap: 10px; padding: 6px 0; }
+.manage .row input:not([type=checkbox]) { flex: 1 1 160px; }
+.manage .row input[type=checkbox] { flex: 0 0 auto; }

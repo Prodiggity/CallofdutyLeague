@@ -11,10 +11,11 @@
     <a class="brand" href="/">CoD <span>Amateur</span> League</a>
     <nav></nav>
   </header>
-  <main>
+  <main class="wide">
     <h1>Admin</h1>
-    <p class="muted">Every player on the site. Turn on "Can host" to let a player create leagues and tournaments.</p>
+    <p class="muted">Every player on the site. Turn on "Can host" to let a player create leagues and tournaments. Use Manage to change admins, ban or delete a player.</p>
     <p class="error" id="page-error" role="alert"></p>
+    <p class="notice" id="page-notice"></p>
     <div class="card">
       <div class="row" style="margin-bottom:12px">
         <input id="search" placeholder="Search by username or email" aria-label="Search players">
@@ -22,24 +23,112 @@
       <p class="muted" id="count"></p>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Player</th><th>Email</th><th>Joined</th><th class="num">Teams</th><th class="num">Events hosted</th><th>Can host</th></tr></thead>
+          <thead><tr><th>Player</th><th>Email</th><th>Joined</th><th class="num">Teams</th><th class="num">Hosted</th><th>Can host</th><th></th></tr></thead>
           <tbody id="users"></tbody>
         </table>
       </div>
+    </div>
+
+    <div class="card">
+      <h2>Banned emails</h2>
+      <p class="muted">These email addresses can't be used to sign up. Remove one to undo the ban.</p>
+      <form id="email-ban" class="row" novalidate>
+        <input name="email" type="email" placeholder="Email address" aria-label="Email to ban" required>
+        <input name="reason" placeholder="Reason (optional)" aria-label="Reason" maxlength="200">
+        <button type="submit">Ban email</button>
+      </form>
+      <p class="error" id="email-error" role="alert"></p>
+      <ul class="list" id="emails"></ul>
+      <p class="muted" id="no-emails">No banned emails.</p>
     </div>
   </main>
   <script src="/app.js"></script>
   <script>
     const pageError = document.getElementById("page-error");
-    let users = [];
+    const pageNotice = document.getElementById("page-notice");
+    let data = { users: [], banned_emails: [], viewer: {} };
+    let open = null; // id of the player whose Manage panel is open
+
+    async function act(fn, notice) {
+      pageError.textContent = pageNotice.textContent = "";
+      try { await fn(); await load(); if (notice) pageNotice.textContent = notice; } catch (err) { pageError.textContent = err.message; }
+    }
+
+    function banText(u) {
+      if (!u.banned_until) return null;
+      return u.permanent_ban ? "Banned permanently" : `Banned until ${formatDateTime(u.banned_until)}`;
+    }
+
+    function managePanel(u) {
+      const v = data.viewer;
+      const parts = [];
+      if (u.is_owner) return el("p", { class: "muted" }, "This is the site owner's account. Nobody can ban, delete or demote it.");
+      if (u.id === v.id) return el("p", { class: "muted" }, "This is your own account.");
+      const protectedAdmin = u.is_admin && !v.can_manage_admins;
+
+      if (v.can_manage_admins) {
+        parts.push(el("div", { class: "row" },
+          el("strong", {}, "Admin:"),
+          u.is_admin
+            ? el("button", { class: "small secondary", type: "button", onclick: () => {
+                if (confirm(`Remove admin access from ${u.username}?`))
+                  act(() => api(`/admin/users/${u.id}/admin`, { method: "POST", body: { is_admin: false } }), `${u.username} is no longer an admin.`);
+              } }, "Remove admin")
+            : el("button", { class: "small", type: "button", onclick: () => {
+                if (confirm(`Make ${u.username} an admin? They'll be able to see every player, approve hosts, ban and delete players, and ban emails.`))
+                  act(() => api(`/admin/users/${u.id}/admin`, { method: "POST", body: { is_admin: true } }), `${u.username} is now an admin.`);
+              } }, "Make admin")));
+      }
+
+      if (protectedAdmin) {
+        parts.push(el("p", { class: "muted" }, "Only the site owner can ban or delete another admin."));
+        return el("div", { class: "manage" }, ...parts);
+      }
+
+      // Ban
+      if (u.banned_until) {
+        parts.push(el("div", { class: "row" }, el("strong", {}, "Ban:"),
+          el("span", { class: "muted" }, `${banText(u)}${u.ban_reason ? ` (${u.ban_reason})` : ""}`),
+          el("button", { class: "small secondary", type: "button", onclick: () =>
+            act(() => api(`/admin/users/${u.id}/ban`, { method: "DELETE" }), `${u.username}'s ban was lifted.`) }, "Lift ban")));
+      } else {
+        const len = el("select", { "aria-label": "Ban length", style: "width:auto" },
+          ...[["1", "1 day"], ["3", "3 days"], ["7", "1 week"], ["14", "2 weeks"], ["30", "30 days"], ["90", "90 days"], ["365", "1 year"], ["permanent", "Permanent"], ["custom", "Custom number of days"]]
+            .map(([value, label]) => el("option", { value }, label)));
+        const custom = el("input", { type: "number", min: 1, max: 3650, placeholder: "Days", "aria-label": "Custom ban length in days", style: "width:90px;flex:0 0 auto", hidden: true });
+        len.addEventListener("change", () => (custom.hidden = len.value !== "custom"));
+        const reason = el("input", { placeholder: "Reason (optional)", "aria-label": "Ban reason", maxlength: 200 });
+        parts.push(el("div", { class: "row" }, el("strong", {}, "Ban:"), len, custom, reason,
+          el("button", { class: "small danger", type: "button", onclick: () => {
+            const days = len.value === "custom" ? Number(custom.value) : len.value;
+            const label = len.value === "permanent" ? "permanently" : `for ${days} day${days == 1 ? "" : "s"}`;
+            if (confirm(`Ban ${u.username} ${label}? They'll be logged out and can't log in until the ban ends.`))
+              act(() => api(`/admin/users/${u.id}/ban`, { method: "POST", body: { days, reason: reason.value } }), `${u.username} is banned ${label}.`);
+          } }, "Ban player")));
+      }
+
+      // Delete
+      const alsoBan = el("input", { type: "checkbox", style: "width:auto" });
+      parts.push(el("div", { class: "row" }, el("strong", {}, "Delete:"),
+        el("label", { style: "display:flex;gap:6px;align-items:center;margin:0;color:inherit" }, alsoBan, `Also ban ${u.email} from signing up again`),
+        el("button", { class: "small danger", type: "button", onclick: () => {
+          const extra = alsoBan.checked ? ` Their email ${u.email} will also be banned.` : "";
+          if (confirm(`Delete ${u.username}'s account for good? This can't be undone.${extra} Teams they captain go to their longest-serving teammate, and events they host are handed to you.`))
+            act(() => api(`/admin/users/${u.id}${alsoBan.checked ? "?ban_email=1" : ""}`, { method: "DELETE" }),
+              `${u.username} was deleted.${alsoBan.checked ? " Their email is banned." : ""}`);
+        } }, "Delete player")));
+      return el("div", { class: "manage" }, ...parts);
+    }
 
     function draw() {
       const q = document.getElementById("search").value.trim().toLowerCase();
-      const shown = users.filter((u) => !q || u.username.toLowerCase().includes(q) || u.email.toLowerCase().includes(q));
-      document.getElementById("count").textContent = `${shown.length} of ${users.length} players`;
-      document.getElementById("users").replaceChildren(...shown.map((u) =>
-        el("tr", {},
-          el("td", {}, el("strong", {}, u.username), u.is_admin ? el("span", { class: "badge" }, "Admin") : null),
+      const shown = data.users.filter((u) => !q || u.username.toLowerCase().includes(q) || u.email.toLowerCase().includes(q));
+      document.getElementById("count").textContent = `${shown.length} of ${data.users.length} players`;
+      document.getElementById("users").replaceChildren(...shown.flatMap((u) => {
+        const row = el("tr", {},
+          el("td", {}, el("strong", {}, u.username),
+            u.is_owner ? el("span", { class: "badge" }, "Owner") : u.is_admin ? el("span", { class: "badge" }, "Admin") : null,
+            u.banned_until ? el("span", { class: "pill banned" }, "Banned") : null),
           el("td", {}, u.email),
           el("td", {}, formatDate(u.created_at)),
           el("td", { class: "num" }, String(u.team_count)),
@@ -60,19 +149,47 @@
                   } finally { e.target.disabled = false; }
                 } }),
                 u.can_host ? "Yes" : "No")),
-        )));
+          el("td", {}, el("button", { class: "small secondary", type: "button", onclick: () => { open = open === u.id ? null : u.id; draw(); } },
+            open === u.id ? "Close" : "Manage")),
+        );
+        return open === u.id ? [row, el("tr", { class: "manage-row" }, el("td", { colspan: 7 }, managePanel(u)))] : [row];
+      }));
+
+      document.getElementById("no-emails").hidden = data.banned_emails.length > 0;
+      document.getElementById("emails").replaceChildren(...data.banned_emails.map((b) =>
+        el("li", {},
+          el("div", {}, el("strong", {}, b.email),
+            el("div", { class: "muted" }, [b.reason, b.banned_by ? `by ${b.banned_by}` : null, formatDate(b.created_at)].filter(Boolean).join(" · "))),
+          el("button", { class: "small secondary", type: "button", onclick: () => {
+            if (confirm(`Let ${b.email} sign up again?`))
+              act(() => api(`/admin/banned-emails/${encodeURIComponent(b.email)}`, { method: "DELETE" }), `${b.email} can sign up again.`);
+          } }, "Remove ban"))));
+    }
+
+    async function load() {
+      data = await api("/admin/users");
+      draw();
     }
 
     (async () => {
       const me = await requireLogin();
       renderNav(me);
       if (!me.user.is_admin) { pageError.textContent = "This page is for admins only."; return; }
-      try {
-        users = (await api("/admin/users")).users;
-        draw();
-      } catch (err) { pageError.textContent = err.message; }
+      try { await load(); } catch (err) { pageError.textContent = err.message; }
     })();
     document.getElementById("search").addEventListener("input", draw);
+
+    const emailForm = document.getElementById("email-ban");
+    emailForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const box = document.getElementById("email-error");
+      box.textContent = "";
+      try {
+        await api("/admin/banned-emails", { method: "POST", body: { email: emailForm.email.value, reason: emailForm.reason.value } });
+        emailForm.reset();
+        await load();
+      } catch (err) { box.textContent = err.message; }
+    });
   </script>
 </body>
 </html>
