@@ -18,6 +18,7 @@
     <p id="champion" class="champion" hidden></p>
     <p id="description"></p>
     <p class="error" id="page-error" role="alert"></p>
+    <p class="notice" id="page-notice"></p>
 
     <div class="card" id="signup-card" hidden>
       <h2>Sign up your team</h2>
@@ -27,6 +28,7 @@
     <div class="card" id="manage-card" hidden>
       <h2>Organizer tools</h2>
       <p class="muted" id="manage-help"></p>
+      <p class="error" id="disputes"></p>
       <div class="row">
         <button id="start" type="button" hidden>Close sign-ups and start</button>
         <button id="delete" class="danger" type="button">Delete event</button>
@@ -60,7 +62,10 @@
     const pageError = document.getElementById("page-error");
     let data;
 
+    function alertBox(msg) { document.getElementById("page-notice").textContent = msg; }
+
     async function act(fn) {
+      alertBox("");
       pageError.textContent = "";
       try { await fn(); await render(); } catch (err) { pageError.textContent = err.message; }
     }
@@ -87,15 +92,58 @@
           el("span", {}, label === null ? (m.is_bye ? "Bye" : "To be decided") : label),
           el("span", {}, m.status === "completed" && !m.is_bye ? String(score) : ""));
       };
-      const box = el("div", { class: "match" }, side(m.team1_id, m.score1), side(m.team2_id, m.score2));
-      if (viewer.can_manage && !m.is_bye && m.team1_id !== null && m.team2_id !== null && event.status !== "registration") {
-        const s1 = el("input", { type: "number", min: 0, max: event.best_of, value: m.score1 ?? "", "aria-label": "First team maps won" });
-        const s2 = el("input", { type: "number", min: 0, max: event.best_of, value: m.score2 ?? "", "aria-label": "Second team maps won" });
-        box.append(el("div", { class: "actions" }, s1, "–", s2,
+      const box = el("div", { class: "match" + (m.disputed ? " disputed" : "") }, side(m.team1_id, m.score1), side(m.team2_id, m.score2));
+      const playable = !m.is_bye && m.team1_id !== null && m.team2_id !== null && event.status !== "registration";
+      if (!playable) return box;
+      const tagOf = (id) => (data.teams.find((t) => t.id === id) || { tag: "?" }).tag;
+      const t1 = tagOf(m.team1_id), t2 = tagOf(m.team2_id);
+      const fmt = (a, b) => `${t1} ${a}–${b} ${t2}`;
+      const scoreInputs = (v1, v2) => {
+        const a = el("input", { type: "number", min: 0, max: event.best_of, value: v1 ?? "", placeholder: t1, "aria-label": `${t1} maps won` });
+        const b = el("input", { type: "number", min: 0, max: event.best_of, value: v2 ?? "", placeholder: t2, "aria-label": `${t2} maps won` });
+        return [a, b, () => ({ score1: Number(a.value), score2: Number(b.value) })];
+      };
+
+      // What the captains have reported so far.
+      if (m.status === "pending" && m.report_team_id !== null) {
+        const other = m.report_team_id === m.team1_id ? t2 : t1;
+        box.append(el("div", { class: m.disputed ? "report error" : "report muted" },
+          m.disputed
+            ? `Disputed. ${tagOf(m.report_team_id)} says ${fmt(m.report_score1, m.report_score2)}, ${other} says ${fmt(m.counter_score1, m.counter_score2)}. The host will settle it.`
+            : `${tagOf(m.report_team_id)} reported ${fmt(m.report_score1, m.report_score2)}. Waiting for ${other} to confirm.`));
+      }
+
+      // Captain of one of the two teams: report, confirm or dispute.
+      const myTeam = viewer.captain_teams.find((t) => t.id === m.team1_id || t.id === m.team2_id);
+      if (myTeam && m.status === "pending" && event.status === "in_progress") {
+        const theirReport = m.report_team_id !== null && m.report_team_id !== myTeam.id;
+        const [a, b, val] = scoreInputs(null, null);
+        const report = () => act(async () => {
+          const r = await api(`/matches/${m.id}/report`, { method: "POST", body: val() });
+          if (r.state === "disputed") alertBox("Your score doesn't match theirs, so the host has been asked to settle it.");
+        });
+        if (theirReport && !m.disputed) {
+          box.append(el("div", { class: "actions" },
+            el("button", { class: "small", type: "button", onclick: () =>
+              act(() => api(`/matches/${m.id}/report`, { method: "POST", body: { score1: m.report_score1, score2: m.report_score2 } })) },
+              `Confirm ${m.report_score1}–${m.report_score2}`)),
+            el("div", { class: "actions" }, el("span", { class: "muted" }, "Wrong?"), a, "–", b,
+              el("button", { class: "small secondary", type: "button", onclick: report }, "Report different score")));
+        } else {
+          box.append(el("div", { class: "actions" }, a, "–", b,
+            el("button", { class: "small", type: "button", onclick: report },
+              m.report_team_id !== null ? "Change report" : "Report score")));
+        }
+      }
+
+      // Host or admin: enter, correct or clear any result.
+      if (viewer.can_manage) {
+        const [a, b, val] = scoreInputs(m.score1 ?? m.report_score1, m.score2 ?? m.report_score2);
+        box.append(el("div", { class: "actions host" }, el("span", { class: "muted" }, "Host:"), a, "–", b,
           el("button", { class: "small", type: "button", onclick: () =>
-            act(() => api(`/matches/${m.id}/result`, { method: "POST", body: { score1: Number(s1.value), score2: Number(s2.value) } })) },
-            m.status === "completed" ? "Update" : "Save"),
-          m.status === "completed"
+            act(() => api(`/matches/${m.id}/result`, { method: "POST", body: val() })) },
+            m.status === "completed" ? "Update" : "Set final score"),
+          m.status === "completed" || m.report_team_id !== null
             ? el("button", { class: "small secondary", type: "button", onclick: () =>
                 act(() => api(`/matches/${m.id}/result`, { method: "DELETE" })) }, "Clear")
             : null));
@@ -209,11 +257,15 @@
             : null)));
 
       document.getElementById("manage-card").hidden = !viewer.can_manage;
+      const disputes = data.matches.filter((m) => m.disputed && m.status === "pending").length;
+      document.getElementById("disputes").textContent = disputes
+        ? `${disputes} match${disputes === 1 ? " needs" : "es need"} you to settle a disputed score.` : "";
       document.getElementById("start").hidden = event.status !== "registration";
       document.getElementById("manage-help").textContent = {
         registration: "When everyone's in, start the event. Seeds are drawn at random and the " +
           (event.kind === "league" ? "full schedule" : "bracket") + " is created. Teams can't join or leave after that.",
-        in_progress: "Enter each match's score (maps won) as it's played." +
+        in_progress: "The two captains in each match report the score and confirm each other's report. " +
+          "You can set or correct any score yourself, and you settle any disputes." +
           (event.kind === "tournament" ? " Winners move on through the bracket automatically." : " The table updates automatically."),
         completed: "This event is finished. You can still correct a score if needed.",
       }[event.status];
