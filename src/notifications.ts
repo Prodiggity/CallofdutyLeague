@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "./types";
 
-// On-site notifications, shown under "Alerts" in the top menu.
+// On-site notifications, shown on the dashboard; the menu shows "Dashboard (x)" for x unread.
 export const notifications = new Hono<AppEnv>();
 
 notifications.get("/notifications", async (c) => {
