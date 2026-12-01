@@ -25,14 +25,14 @@ export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (token) {
     const id = await sha256Hex(token);
     const row = await c.env.DB.prepare(
-      `SELECT u.id, u.username, u.email, s.expires_at
+      `SELECT u.id, u.username, u.email, u.is_admin, u.can_host, u.username_changed_at, s.expires_at
          FROM sessions s JOIN users u ON u.id = s.user_id
         WHERE s.id = ?`,
     )
       .bind(id)
-      .first<User & { expires_at: number }>();
+      .first<{ id: number; username: string; email: string; is_admin: number; can_host: number; expires_at: number }>();
     if (row && row.expires_at > Date.now()) {
-      c.set("user", { id: row.id, username: row.username, email: row.email });
+      c.set("user", { id: row.id, username: row.username, email: row.email, is_admin: !!row.is_admin, can_host: !!row.can_host });
     } else if (row) {
       await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(id).run();
     }
@@ -141,4 +141,39 @@ auth.post("/logout", async (c) => {
   if (token) await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(await sha256Hex(token)).run();
   deleteCookie(c, SESSION_COOKIE, { path: "/" });
   return c.json({ ok: true });
+});
+
+// ---- Change username (once every 30 days, if the new name is free) ----
+export const USERNAME_CHANGE_DAYS = 30;
+const USERNAME_CHANGE_MS = USERNAME_CHANGE_DAYS * 24 * 60 * 60 * 1000;
+
+/** When this player may next change their username (ms timestamp), or null if they can now. */
+export async function nextUsernameChange(db: D1Database, userId: number): Promise<number | null> {
+  const row = await db.prepare("SELECT username_changed_at FROM users WHERE id = ?").bind(userId).first<{ username_changed_at: number | null }>();
+  const at = row?.username_changed_at ? row.username_changed_at + USERNAME_CHANGE_MS : null;
+  return at && at > Date.now() ? at : null;
+}
+
+auth.post("/username", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const body = await readJson(c);
+  const username = String(body.username ?? "").trim();
+  if (!USERNAME_RE.test(username))
+    return fail(c, 400, "Username must be 3 to 20 characters: letters, numbers and underscores only.");
+  if (username === user.username) return fail(c, 400, "That's already your username.");
+
+  const db = c.env.DB;
+  const next = await nextUsernameChange(db, user.id);
+  if (next) {
+    const when = new Date(next).toUTCString().slice(0, 16);
+    return fail(c, 429, `You can only change your username once every ${USERNAME_CHANGE_DAYS} days. You can change it again on ${when}.`);
+  }
+  const taken = await db.prepare("SELECT 1 AS x FROM users WHERE username = ? AND id != ?").bind(username, user.id).first();
+  if (taken) return fail(c, 409, "That username is taken.");
+  try {
+    await db.prepare("UPDATE users SET username = ?, username_changed_at = ? WHERE id = ?").bind(username, Date.now(), user.id).run();
+  } catch {
+    return fail(c, 409, "That username is taken.");
+  }
+  return c.json({ ok: true, username });
 });

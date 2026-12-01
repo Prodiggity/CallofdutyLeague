@@ -1,11 +1,19 @@
 # CoD Amateur League
 
-A hub where amateur Call of Duty players sign up, build teams, and (soon) compete in leagues and tournaments.
+A hub where amateur Call of Duty players sign up, build teams, and compete in leagues and tournaments.
 
 ## What's here so far
 
 - **Accounts:** sign up with a username, email and password; log in with username or email; log out.
 - **Teams:** create a team (you become captain), invite players by username, share a join link, accept/decline invites, remove players, hand over captaincy, leave or disband a team. Teams hold up to 10 players.
+- **Usernames:** players can change their username once every 30 days, as long as the new name isn't taken.
+- **Leagues & tournaments** (`/events`): anyone can browse. Admins and approved hosts create events. Team captains sign their teams up.
+  The organizer starts the event (seeds are drawn at random), then enters each match score as maps won.
+  - *League:* every team plays every other team once, in weekly rounds. Table ranks by wins, then map difference, then maps won.
+  - *Tournament:* single elimination. Byes go to the top seeds when the team count isn't 2, 4, 8, 16, 32 or 64. Winners advance automatically.
+  - A team can't be disbanded while it is playing in an event.
+- **Admin page** (`/admin`): admins see every player and switch on "Can host" for whoever should be able to run events.
+  Admin status is stored on the account (`users.is_admin`), so it survives username changes. The `0002` migration makes the `Prodiggity` account the first admin.
 
 ## How it's built
 
@@ -42,6 +50,10 @@ npm install
 npm run db:migrate:local
 npm run dev                        # then open http://localhost:8787
 ```
+
+## Database changes
+
+The deploy command runs any new files in `migrations/` against the real database before publishing, so schema changes apply automatically on each deploy from `main`.
 
 ## Sharing a Cloudflare account with other apps
 

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main>
+    <h1>Admin</h1>
+    <p class="muted">Every player on the site. Turn on "Can host" to let a player create leagues and tournaments.</p>
+    <p class="error" id="page-error" role="alert"></p>
+    <div class="card">
+      <div class="row" style="margin-bottom:12px">
+        <input id="search" placeholder="Search by username or email" aria-label="Search players">
+      </div>
+      <p class="muted" id="count"></p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Player</th><th>Email</th><th>Joined</th><th class="num">Teams</th><th class="num">Events hosted</th><th>Can host</th></tr></thead>
+          <tbody id="users"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    const pageError = document.getElementById("page-error");
+    let users = [];
+
+    function draw() {
+      const q = document.getElementById("search").value.trim().toLowerCase();
+      const shown = users.filter((u) => !q || u.username.toLowerCase().includes(q) || u.email.toLowerCase().includes(q));
+      document.getElementById("count").textContent = `${shown.length} of ${users.length} players`;
+      document.getElementById("users").replaceChildren(...shown.map((u) =>
+        el("tr", {},
+          el("td", {}, el("strong", {}, u.username), u.is_admin ? el("span", { class: "badge" }, "Admin") : null),
+          el("td", {}, u.email),
+          el("td", {}, formatDate(u.created_at)),
+          el("td", { class: "num" }, String(u.team_count)),
+          el("td", { class: "num" }, String(u.event_count)),
+          el("td", {}, u.is_admin
+            ? el("span", { class: "muted" }, "Always")
+            : el("label", { style: "display:flex;gap:6px;align-items:center;margin:0;color:inherit" },
+                el("input", { type: "checkbox", style: "width:auto", checked: u.can_host, onchange: async (e) => {
+                  pageError.textContent = "";
+                  e.target.disabled = true;
+                  try {
+                    await api(`/admin/users/${u.id}/host`, { method: "POST", body: { can_host: e.target.checked } });
+                    u.can_host = e.target.checked;
+                    draw();
+                  } catch (err) {
+                    e.target.checked = u.can_host;
+                    pageError.textContent = err.message;
+                  } finally { e.target.disabled = false; }
+                } }),
+                u.can_host ? "Yes" : "No")),
+        )));
+    }
+
+    (async () => {
+      const me = await requireLogin();
+      renderNav(me);
+      if (!me.user.is_admin) { pageError.textContent = "This page is for admins only."; return; }
+      try {
+        users = (await api("/admin/users")).users;
+        draw();
+      } catch (err) { pageError.textContent = err.message; }
+    })();
+    document.getElementById("search").addEventListener("input", draw);
+  </script>
+</body>
+</html>

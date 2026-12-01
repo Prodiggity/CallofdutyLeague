@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Leagues &amp; Tournaments · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main>
+    <h1>Leagues &amp; Tournaments</h1>
+    <p class="muted">Leagues: every team plays every other team once, ranked in a table. Tournaments: single elimination, lose once and you're out.</p>
+    <p class="error" id="page-error" role="alert"></p>
+
+    <div class="tabs" id="filters">
+      <button class="small secondary active" data-filter="all" type="button">All</button>
+      <button class="small secondary" data-filter="league" type="button">Leagues</button>
+      <button class="small secondary" data-filter="tournament" type="button">Tournaments</button>
+    </div>
+
+    <div class="card">
+      <h2>Open for sign-ups</h2>
+      <ul class="list" id="open"></ul>
+      <p class="muted" id="open-empty" hidden>Nothing open right now.</p>
+    </div>
+    <div class="card">
+      <h2>In progress</h2>
+      <ul class="list" id="live"></ul>
+      <p class="muted" id="live-empty" hidden>Nothing being played right now.</p>
+    </div>
+    <div class="card">
+      <h2>Finished</h2>
+      <ul class="list" id="done"></ul>
+      <p class="muted" id="done-empty" hidden>No finished events yet.</p>
+    </div>
+
+    <div class="card" id="create-card" hidden>
+      <h2>Host a league or tournament</h2>
+      <form id="create-event" novalidate>
+        <div class="grid-2">
+          <div class="field">
+            <label for="kind">Type</label>
+            <select id="kind" name="kind">
+              <option value="tournament">Tournament (bracket)</option>
+              <option value="league">League (table)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="name">Name</label>
+            <input id="name" name="name" required minlength="3" maxlength="60" placeholder="Friday Night 4v4 Cup">
+          </div>
+          <div class="field">
+            <label for="game">Game (optional)</label>
+            <input id="game" name="game" maxlength="60" placeholder="e.g. Black Ops 7, Hardpoint">
+          </div>
+          <div class="field">
+            <label for="starts_at">Start date and time (optional)</label>
+            <input id="starts_at" name="starts_at" type="datetime-local">
+          </div>
+          <div class="field">
+            <label for="max_teams">Maximum teams</label>
+            <input id="max_teams" name="max_teams" type="number" value="8" min="2" max="64">
+          </div>
+          <div class="field">
+            <label for="best_of">Each match is</label>
+            <select id="best_of" name="best_of">
+              <option value="1">Best of 1</option>
+              <option value="3" selected>Best of 3</option>
+              <option value="5">Best of 5</option>
+              <option value="7">Best of 7</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="description">Rules and details (optional)</label>
+          <textarea id="description" name="description" maxlength="1000" placeholder="Modes, maps, banned weapons, where to find you on Discord..."></textarea>
+        </div>
+        <button type="submit">Create</button>
+        <p class="error" role="alert"></p>
+      </form>
+    </div>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    let all = [];
+    let filter = "all";
+
+    function eventItem(e) {
+      const bits = [EVENT_KIND[e.kind], e.game, `${e.team_count}/${e.max_teams} teams`, `best of ${e.best_of}`,
+        e.starts_at ? `starts ${formatDateTime(e.starts_at)}` : null, `hosted by ${e.organizer}`].filter(Boolean);
+      return el("li", {},
+        el("div", {},
+          el("a", { href: `/event?id=${e.id}` }, el("strong", {}, e.name)),
+          el("div", { class: "muted" }, bits.join(" · ")),
+          e.champion_name ? el("div", {}, "Champion: ", el("span", { class: "tag" }, e.champion_tag), e.champion_name) : null),
+        el("a", { class: "button small secondary", href: `/event?id=${e.id}` }, e.status === "registration" ? "View & sign up" : "View"),
+      );
+    }
+
+    function draw() {
+      const shown = all.filter((e) => filter === "all" || e.kind === filter);
+      for (const [id, status] of [["open", "registration"], ["live", "in_progress"], ["done", "completed"]]) {
+        const list = shown.filter((e) => e.status === status);
+        document.getElementById(id).replaceChildren(...list.map(eventItem));
+        document.getElementById(`${id}-empty`).hidden = list.length > 0;
+      }
+    }
+
+    async function load() {
+      const [me, data] = await Promise.all([getMe(), api("/events")]);
+      renderNav(me);
+      all = data.events;
+      document.getElementById("create-card").hidden = !data.can_create;
+      draw();
+    }
+
+    document.getElementById("filters").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-filter]");
+      if (!b) return;
+      filter = b.dataset.filter;
+      document.querySelectorAll("#filters button").forEach((x) => x.classList.toggle("active", x === b));
+      draw();
+    });
+
+    const kind = document.getElementById("kind");
+    const maxTeams = document.getElementById("max_teams");
+    kind.addEventListener("change", () => {
+      maxTeams.max = kind.value === "league" ? 20 : 64;
+      if (Number(maxTeams.value) > Number(maxTeams.max)) maxTeams.value = maxTeams.max;
+    });
+
+    handleForm(document.getElementById("create-event"), async (f) => {
+      const body = {
+        kind: f.kind, name: f.name, game: f.game, description: f.description,
+        max_teams: Number(f.max_teams), best_of: Number(f.best_of),
+        starts_at: f.starts_at ? new Date(f.starts_at).getTime() : null,
+      };
+      const { event } = await api("/events", { method: "POST", body });
+      location.href = `/event?id=${event.id}`;
+    });
+
+    load().catch((err) => (document.getElementById("page-error").textContent = err.message));
+  </script>
+</body>
+</html>

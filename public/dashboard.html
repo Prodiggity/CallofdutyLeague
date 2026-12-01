@@ -42,6 +42,17 @@
         <p class="error" role="alert"></p>
       </form>
     </div>
+
+    <div class="card">
+      <h2>Your account</h2>
+      <p class="muted" id="username-help"></p>
+      <form id="change-username" class="row" novalidate>
+        <input name="username" placeholder="New username" aria-label="New username" required minlength="3" maxlength="20">
+        <button type="submit">Change username</button>
+      </form>
+      <p class="error" id="username-error" role="alert"></p>
+      <p class="notice" id="username-notice"></p>
+    </div>
   </main>
   <script src="/app.js"></script>
   <script>
@@ -49,6 +60,13 @@
       const me = await requireLogin();
       renderNav(me);
       document.getElementById("welcome").textContent = `Welcome, ${me.user.username}`;
+
+      const uc = me.username_change;
+      const form = document.getElementById("change-username");
+      form.hidden = !!uc.next_allowed_at;
+      document.getElementById("username-help").textContent = uc.next_allowed_at
+        ? `Your username is ${me.user.username}. You can change it again on ${formatDate(uc.next_allowed_at)}.`
+        : `Your username is ${me.user.username}. You can change it once every ${uc.every_days} days, as long as the new name isn't taken.`;
 
       const invitesCard = document.getElementById("invites-card");
       invitesCard.hidden = me.invites.length === 0;
@@ -88,6 +106,24 @@
     handleForm(document.getElementById("create-team"), async ({ name, tag }) => {
       const { team } = await api("/teams", { method: "POST", body: { name, tag } });
       location.href = `/team?id=${team.id}`;
+    });
+
+    const usernameForm = document.getElementById("change-username");
+    usernameForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errorBox = document.getElementById("username-error");
+      const notice = document.getElementById("username-notice");
+      errorBox.textContent = notice.textContent = "";
+      const username = usernameForm.username.value.trim();
+      if (!confirm(`Change your username to ${username}? You won't be able to change it again for 30 days.`)) return;
+      try {
+        await api("/auth/username", { method: "POST", body: { username } });
+        usernameForm.reset();
+        notice.textContent = `Done. You're now ${username}.`;
+        await render();
+      } catch (err) {
+        errorBox.textContent = err.message;
+      }
     });
 
     render();

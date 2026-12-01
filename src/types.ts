@@ -7,6 +7,8 @@ export interface User {
   id: number;
   username: string;
   email: string;
+  is_admin: boolean;
+  can_host: boolean;
 }
 
 export type AppEnv = {

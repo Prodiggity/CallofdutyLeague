@@ -1,0 +1,513 @@
+import { Hono } from "hono";
+import type { Context } from "hono";
+import { requireUser } from "./auth";
+import type { AppEnv, User } from "./types";
+import { fail, readJson } from "./util";
+
+// Leagues: every team plays every other team once, ranked in a standings table.
+// Tournaments: single-elimination bracket; byes are given out when the team count isn't 2, 4, 8, 16...
+
+const EVENT_NAME_RE = /^[A-Za-z0-9 _.'#&!:()-]{3,60}$/;
+const BEST_OF = [1, 3, 5, 7];
+export const LIMITS = {
+  league: { min: 2, max: 20 },
+  tournament: { min: 2, max: 64 },
+} as const;
+
+type Kind = "league" | "tournament";
+type Status = "registration" | "in_progress" | "completed";
+
+interface EventRow {
+  id: number;
+  kind: Kind;
+  name: string;
+  game: string;
+  description: string;
+  max_teams: number;
+  best_of: number;
+  starts_at: number | null;
+  status: Status;
+  organizer_id: number;
+  champion_id: number | null;
+  created_at: number;
+}
+
+interface MatchRow {
+  id: number;
+  event_id: number;
+  round: number;
+  slot: number;
+  team1_id: number | null;
+  team2_id: number | null;
+  score1: number | null;
+  score2: number | null;
+  winner_id: number | null;
+  is_bye: number;
+  status: "pending" | "completed";
+}
+
+export const events = new Hono<AppEnv>();
+
+// ---- Permissions ----
+// Admins (users.is_admin) can host events, manage any event, and allow other players to host
+// from the Admin page. Hosts (users.can_host) can create events and run the ones they created.
+
+/** Admins, and players an admin has marked as hosts, can create events. */
+function canCreate(user: User | null) {
+  return !!user && (user.is_admin || user.can_host);
+}
+
+function canManage(user: User | null, event: EventRow) {
+  return !!user && (event.organizer_id === user.id || user.is_admin);
+}
+
+// ---- Helpers ----
+
+function idParam(c: Context<AppEnv>, name: string): number | null {
+  const n = Number(c.req.param(name));
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+async function getEvent(c: Context<AppEnv>, id: number | null) {
+  if (!id) return null;
+  return c.env.DB.prepare("SELECT * FROM events WHERE id = ?").bind(id).first<EventRow>();
+}
+
+function shuffle<T>(items: T[]): T[] {
+  const a = [...items];
+  for (let i = a.length - 1; i > 0; i--) {
+    const r = new Uint32Array(1);
+    crypto.getRandomValues(r);
+    const j = r[0] % (i + 1);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+/** Standard bracket order so the top seeds meet as late as possible: [1, 8, 4, 5, 2, 7, 3, 6] for 8. */
+function bracketOrder(size: number): number[] {
+  let order = [1];
+  while (order.length < size) {
+    const n = order.length * 2;
+    order = order.flatMap((s) => [s, n + 1 - s]);
+  }
+  return order;
+}
+
+interface NewMatch {
+  round: number;
+  slot: number;
+  team1: number | null;
+  team2: number | null;
+  winner: number | null;
+  is_bye: boolean;
+}
+
+/** Every team plays every other team once ("circle method"). Rounds are match weeks. */
+export function leagueSchedule(teamIds: number[]): NewMatch[] {
+  const list: (number | null)[] = [...teamIds];
+  if (list.length % 2) list.push(null); // odd number of teams: one sits out each week
+  const n = list.length;
+  const out: NewMatch[] = [];
+  for (let round = 1; round < n; round++) {
+    let slot = 0;
+    for (let i = 0; i < n / 2; i++) {
+      const a = list[i];
+      const b = list[n - 1 - i];
+      if (a !== null && b !== null) {
+        // Alternate who is listed first so no team is always "home".
+        const [t1, t2] = round % 2 ? [a, b] : [b, a];
+        out.push({ round, slot: slot++, team1: t1, team2: t2, winner: null, is_bye: false });
+      }
+    }
+    // Keep the first team fixed and rotate everyone else one place.
+    list.splice(1, 0, list.pop()!);
+  }
+  return out;
+}
+
+/** Single-elimination bracket. teamIds must already be in seed order (best seed first). */
+export function tournamentBracket(teamIds: number[]): NewMatch[] {
+  let size = 2;
+  while (size < teamIds.length) size *= 2;
+  const rounds = Math.log2(size);
+  const order = bracketOrder(size);
+  const out: NewMatch[] = [];
+  for (let round = 1; round <= rounds; round++) {
+    const count = size / 2 ** round;
+    for (let slot = 0; slot < count; slot++) {
+      out.push({ round, slot, team1: null, team2: null, winner: null, is_bye: false });
+    }
+  }
+  const find = (round: number, slot: number) => out.find((m) => m.round === round && m.slot === slot)!;
+  for (let slot = 0; slot < size / 2; slot++) {
+    const m = find(1, slot);
+    m.team1 = teamIds[order[slot * 2] - 1] ?? null;
+    m.team2 = teamIds[order[slot * 2 + 1] - 1] ?? null;
+    if (m.team1 === null || m.team2 === null) {
+      // A bye: the team with no opponent goes straight through.
+      m.is_bye = true;
+      m.winner = m.team1 ?? m.team2;
+      if (rounds > 1) {
+        const next = find(2, Math.floor(slot / 2));
+        if (slot % 2 === 0) next.team1 = m.winner;
+        else next.team2 = m.winner;
+      }
+    }
+  }
+  return out;
+}
+
+interface Standing {
+  team_id: number;
+  played: number;
+  wins: number;
+  losses: number;
+  maps_won: number;
+  maps_lost: number;
+}
+
+/** League table: most wins first, then best map difference, then most maps won. */
+export function computeStandings(teamIds: number[], matches: MatchRow[]): Standing[] {
+  const table = new Map<number, Standing>(
+    teamIds.map((id) => [id, { team_id: id, played: 0, wins: 0, losses: 0, maps_won: 0, maps_lost: 0 }]),
+  );
+  for (const m of matches) {
+    if (m.status !== "completed" || m.is_bye || m.team1_id === null || m.team2_id === null) continue;
+    const a = table.get(m.team1_id);
+    const b = table.get(m.team2_id);
+    if (!a || !b) continue;
+    a.played++;
+    b.played++;
+    a.maps_won += m.score1 ?? 0;
+    a.maps_lost += m.score2 ?? 0;
+    b.maps_won += m.score2 ?? 0;
+    b.maps_lost += m.score1 ?? 0;
+    if (m.winner_id === m.team1_id) {
+      a.wins++;
+      b.losses++;
+    } else {
+      b.wins++;
+      a.losses++;
+    }
+  }
+  return [...table.values()].sort(
+    (x, y) =>
+      y.wins - x.wins ||
+      y.maps_won - y.maps_lost - (x.maps_won - x.maps_lost) ||
+      y.maps_won - x.maps_won ||
+      x.losses - y.losses,
+  );
+}
+
+// ---- List events (anyone, logged in or not) ----
+events.get("/events", async (c) => {
+  const user = c.get("user");
+  const rows = await c.env.DB.prepare(
+    `SELECT e.id, e.kind, e.name, e.game, e.max_teams, e.best_of, e.starts_at, e.status, e.created_at,
+            u.username AS organizer,
+            (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
+            ct.name AS champion_name, ct.tag AS champion_tag
+       FROM events e
+       JOIN users u ON u.id = e.organizer_id
+       LEFT JOIN teams ct ON ct.id = e.champion_id
+      ORDER BY CASE e.status WHEN 'registration' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END,
+               COALESCE(e.starts_at, e.created_at) DESC
+      LIMIT 200`,
+  ).all();
+  return c.json({ events: rows.results, can_create: canCreate(user), limits: LIMITS, best_of_options: BEST_OF });
+});
+
+// ---- Create an event ----
+events.post("/events", requireUser, async (c) => {
+  const user = c.get("user")!;
+  if (!canCreate(user))
+    return fail(c, 403, "Only admins and approved hosts can create leagues and tournaments.");
+  const body = await readJson(c);
+  const kind = String(body.kind ?? "");
+  if (kind !== "league" && kind !== "tournament") return fail(c, 400, "Choose league or tournament.");
+  const name = String(body.name ?? "").trim().replace(/\s+/g, " ");
+  if (!EVENT_NAME_RE.test(name))
+    return fail(c, 400, "Name must be 3 to 60 characters (letters, numbers, spaces and simple punctuation).");
+  const game = String(body.game ?? "").trim().slice(0, 60);
+  const description = String(body.description ?? "").trim().slice(0, 1000);
+  const maxTeams = Number(body.max_teams);
+  const { min, max } = LIMITS[kind];
+  if (!Number.isInteger(maxTeams) || maxTeams < min || maxTeams > max)
+    return fail(c, 400, `A ${kind} can have between ${min} and ${max} teams.`);
+  const bestOf = Number(body.best_of ?? 3);
+  if (!BEST_OF.includes(bestOf)) return fail(c, 400, "Matches must be best of 1, 3, 5 or 7.");
+  let startsAt: number | null = null;
+  if (body.starts_at !== undefined && body.starts_at !== null && body.starts_at !== "") {
+    startsAt = Number(body.starts_at);
+    if (!Number.isFinite(startsAt) || startsAt <= 0) return fail(c, 400, "That start date isn't valid.");
+  }
+
+  const row = await c.env.DB.prepare(
+    `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+  )
+    .bind(kind, name, game, description, maxTeams, bestOf, startsAt, user.id, Date.now())
+    .first<{ id: number }>();
+  return c.json({ event: { id: row!.id } }, 201);
+});
+
+// ---- View an event: teams, matches, standings ----
+events.get("/events/:id", async (c) => {
+  const user = c.get("user");
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  const db = c.env.DB;
+
+  const [organizer, teamRows, matchRows, myTeams] = await Promise.all([
+    db.prepare("SELECT username FROM users WHERE id = ?").bind(event.organizer_id).first<{ username: string }>(),
+    db
+      .prepare(
+        `SELECT t.id, t.name, t.tag, et.seed, et.registered_at,
+                (SELECT COUNT(*) FROM team_members m WHERE m.team_id = t.id) AS member_count
+           FROM event_teams et JOIN teams t ON t.id = et.team_id
+          WHERE et.event_id = ?
+          ORDER BY COALESCE(et.seed, 9999), et.registered_at`,
+      )
+      .bind(event.id)
+      .all<{ id: number; name: string; tag: string; seed: number | null; registered_at: number; member_count: number }>(),
+    db.prepare("SELECT * FROM matches WHERE event_id = ? ORDER BY round, slot").bind(event.id).all<MatchRow>(),
+    user
+      ? db
+          .prepare("SELECT id, name, tag FROM teams WHERE captain_id = ? ORDER BY name")
+          .bind(user.id)
+          .all<{ id: number; name: string; tag: string }>()
+      : Promise.resolve({ results: [] as { id: number; name: string; tag: string }[] }),
+  ]);
+
+  const teams = teamRows.results;
+  const registered = new Set(teams.map((t) => t.id));
+  const matches = matchRows.results;
+
+  return c.json({
+    event: { ...event, organizer: organizer?.username ?? "unknown" },
+    teams,
+    matches: matches.map((m) => ({ ...m, is_bye: !!m.is_bye })),
+    standings: event.kind === "league" && event.status !== "registration" ? computeStandings([...registered], matches) : null,
+    viewer: {
+      logged_in: !!user,
+      can_manage: canManage(user, event),
+      captain_teams: myTeams.results.map((t) => ({ ...t, registered: registered.has(t.id) })),
+    },
+  });
+});
+
+// ---- Captain signs a team up ----
+events.post("/events/:id/teams", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (event.status !== "registration") return fail(c, 409, "Sign-ups for this event are closed.");
+  const body = await readJson(c);
+  const teamId = Number(body.teamId);
+  const db = c.env.DB;
+  const team = Number.isInteger(teamId)
+    ? await db.prepare("SELECT id, name, captain_id FROM teams WHERE id = ?").bind(teamId).first<{ id: number; name: string; captain_id: number }>()
+    : null;
+  if (!team) return fail(c, 404, "Team not found.");
+  if (team.captain_id !== user.id) return fail(c, 403, "Only the team captain can sign the team up.");
+
+  const count = await db.prepare("SELECT COUNT(*) AS n FROM event_teams WHERE event_id = ?").bind(event.id).first<{ n: number }>();
+  if ((count?.n ?? 0) >= event.max_teams) return fail(c, 409, "This event is full.");
+
+  const r = await db
+    .prepare("INSERT OR IGNORE INTO event_teams (event_id, team_id, registered_by, registered_at) VALUES (?, ?, ?, ?)")
+    .bind(event.id, team.id, user.id, Date.now())
+    .run();
+  if (!r.meta.changes) return fail(c, 409, `${team.name} is already signed up.`);
+  return c.json({ ok: true }, 201);
+});
+
+// ---- Captain withdraws a team, or the organizer removes one (only before it starts) ----
+events.delete("/events/:id/teams/:teamId", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  const teamId = idParam(c, "teamId");
+  if (!event || !teamId) return fail(c, 404, "Event not found.");
+  if (event.status !== "registration") return fail(c, 409, "Teams can't leave once the event has started.");
+  const team = await c.env.DB.prepare("SELECT captain_id FROM teams WHERE id = ?").bind(teamId).first<{ captain_id: number }>();
+  if (!canManage(user, event) && team?.captain_id !== user.id)
+    return fail(c, 403, "Only the team captain or the event organizer can do that.");
+  const r = await c.env.DB.prepare("DELETE FROM event_teams WHERE event_id = ? AND team_id = ?").bind(event.id, teamId).run();
+  if (!r.meta.changes) return fail(c, 404, "That team isn't signed up.");
+  return c.json({ ok: true });
+});
+
+// ---- Organizer closes sign-ups and generates the schedule or bracket ----
+events.post("/events/:id/start", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!canManage(user, event)) return fail(c, 403, "Only the organizer can start the event.");
+  if (event.status !== "registration") return fail(c, 409, "This event has already started.");
+  const db = c.env.DB;
+  const rows = await db.prepare("SELECT team_id FROM event_teams WHERE event_id = ?").bind(event.id).all<{ team_id: number }>();
+  if (rows.results.length < 2) return fail(c, 409, "At least 2 teams need to sign up before you can start.");
+
+  // Seeds are drawn at random.
+  const seeded = shuffle(rows.results.map((r) => r.team_id));
+  const plan = event.kind === "league" ? leagueSchedule(seeded) : tournamentBracket(seeded);
+  const now = Date.now();
+
+  // Only start if nobody else started it a moment ago.
+  const claim = await db
+    .prepare("UPDATE events SET status = 'in_progress' WHERE id = ? AND status = 'registration'")
+    .bind(event.id)
+    .run();
+  if (!claim.meta.changes) return fail(c, 409, "This event has already started.");
+
+  await db.batch([
+    ...seeded.map((teamId, i) =>
+      db.prepare("UPDATE event_teams SET seed = ? WHERE event_id = ? AND team_id = ?").bind(i + 1, event.id, teamId),
+    ),
+    ...plan.map((m) =>
+      db
+        .prepare(
+          `INSERT INTO matches (event_id, round, slot, team1_id, team2_id, winner_id, is_bye, status, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(event.id, m.round, m.slot, m.team1, m.team2, m.winner, m.is_bye ? 1 : 0, m.is_bye ? "completed" : "pending", now),
+    ),
+  ]);
+  return c.json({ ok: true });
+});
+
+// ---- Organizer enters (or corrects) a match result ----
+events.post("/matches/:id/result", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const matchId = idParam(c, "id");
+  const db = c.env.DB;
+  const match = matchId ? await db.prepare("SELECT * FROM matches WHERE id = ?").bind(matchId).first<MatchRow>() : null;
+  if (!match) return fail(c, 404, "Match not found.");
+  const event = await getEvent(c, match.event_id);
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!canManage(user, event)) return fail(c, 403, "Only the organizer can enter results.");
+  if (event.status === "registration") return fail(c, 409, "The event hasn't started yet.");
+  if (match.is_bye) return fail(c, 400, "This is a bye. There's no score to enter.");
+  if (match.team1_id === null || match.team2_id === null) return fail(c, 400, "Both teams aren't known yet for this match.");
+
+  const body = await readJson(c);
+  const s1 = Number(body.score1);
+  const s2 = Number(body.score2);
+  const maxScore = event.best_of;
+  const toWin = Math.ceil(event.best_of / 2);
+  if (![s1, s2].every((s) => Number.isInteger(s) && s >= 0 && s <= maxScore))
+    return fail(c, 400, `Scores must be whole numbers from 0 to ${maxScore}.`);
+  if (s1 === s2) return fail(c, 400, "Matches can't end in a tie. Enter the maps each team won.");
+  if (Math.max(s1, s2) !== toWin || s1 + s2 > event.best_of)
+    return fail(c, 400, `This is a best of ${event.best_of}, so the winner needs exactly ${toWin} map${toWin === 1 ? "" : "s"}.`);
+  const winner = s1 > s2 ? match.team1_id : match.team2_id;
+  const now = Date.now();
+
+  const statements = [
+    db
+      .prepare("UPDATE matches SET score1 = ?, score2 = ?, winner_id = ?, status = 'completed', updated_at = ? WHERE id = ?")
+      .bind(s1, s2, winner, now, match.id),
+  ];
+
+  if (event.kind === "tournament") {
+    const next = await db
+      .prepare("SELECT * FROM matches WHERE event_id = ? AND round = ? AND slot = ?")
+      .bind(event.id, match.round + 1, Math.floor(match.slot / 2))
+      .first<MatchRow>();
+    if (next) {
+      if (next.status === "completed" && winner !== match.winner_id)
+        return fail(c, 409, "The winner has already played their next match. Clear that result first.");
+      const column = match.slot % 2 === 0 ? "team1_id" : "team2_id";
+      statements.push(db.prepare(`UPDATE matches SET ${column} = ?, updated_at = ? WHERE id = ?`).bind(winner, now, next.id));
+    } else {
+      // That was the final.
+      statements.push(db.prepare("UPDATE events SET status = 'completed', champion_id = ? WHERE id = ?").bind(winner, event.id));
+    }
+    await db.batch(statements);
+  } else {
+    await db.batch(statements);
+    await refreshLeagueStatus(c, event);
+  }
+  return c.json({ ok: true });
+});
+
+// ---- Organizer clears a result (e.g. entered by mistake) ----
+events.delete("/matches/:id/result", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const matchId = idParam(c, "id");
+  const db = c.env.DB;
+  const match = matchId ? await db.prepare("SELECT * FROM matches WHERE id = ?").bind(matchId).first<MatchRow>() : null;
+  if (!match) return fail(c, 404, "Match not found.");
+  const event = await getEvent(c, match.event_id);
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!canManage(user, event)) return fail(c, 403, "Only the organizer can clear results.");
+  if (match.is_bye || match.status !== "completed") return fail(c, 400, "There's no result to clear.");
+  const now = Date.now();
+  const statements = [
+    db
+      .prepare("UPDATE matches SET score1 = NULL, score2 = NULL, winner_id = NULL, status = 'pending', updated_at = ? WHERE id = ?")
+      .bind(now, match.id),
+  ];
+  if (event.kind === "tournament") {
+    const next = await db
+      .prepare("SELECT * FROM matches WHERE event_id = ? AND round = ? AND slot = ?")
+      .bind(event.id, match.round + 1, Math.floor(match.slot / 2))
+      .first<MatchRow>();
+    if (next) {
+      if (next.status === "completed") return fail(c, 409, "The winner has already played their next match. Clear that result first.");
+      const column = match.slot % 2 === 0 ? "team1_id" : "team2_id";
+      statements.push(db.prepare(`UPDATE matches SET ${column} = NULL, updated_at = ? WHERE id = ?`).bind(now, next.id));
+    } else {
+      statements.push(db.prepare("UPDATE events SET status = 'in_progress', champion_id = NULL WHERE id = ?").bind(event.id));
+    }
+    await db.batch(statements);
+  } else {
+    await db.batch(statements);
+    await refreshLeagueStatus(c, event);
+  }
+  return c.json({ ok: true });
+});
+
+/** A league finishes when every match has a result; the top of the table is champion. */
+async function refreshLeagueStatus(c: Context<AppEnv>, event: EventRow) {
+  const db = c.env.DB;
+  const [matches, teams] = await Promise.all([
+    db.prepare("SELECT * FROM matches WHERE event_id = ?").bind(event.id).all<MatchRow>(),
+    db.prepare("SELECT team_id FROM event_teams WHERE event_id = ?").bind(event.id).all<{ team_id: number }>(),
+  ]);
+  const done = matches.results.every((m) => m.status === "completed");
+  if (done) {
+    const table = computeStandings(teams.results.map((t) => t.team_id), matches.results);
+    await db.prepare("UPDATE events SET status = 'completed', champion_id = ? WHERE id = ?").bind(table[0]?.team_id ?? null, event.id).run();
+  } else {
+    await db.prepare("UPDATE events SET status = 'in_progress', champion_id = NULL WHERE id = ?").bind(event.id).run();
+  }
+}
+
+// ---- Organizer deletes the event ----
+events.delete("/events/:id", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!canManage(user, event)) return fail(c, 403, "Only the organizer can delete this event.");
+  const db = c.env.DB;
+  await db.batch([
+    db.prepare("DELETE FROM matches WHERE event_id = ?").bind(event.id),
+    db.prepare("DELETE FROM event_teams WHERE event_id = ?").bind(event.id),
+    db.prepare("DELETE FROM events WHERE id = ?").bind(event.id),
+  ]);
+  return c.json({ ok: true });
+});
+
+/** Events a team is currently playing in; used to stop a team disbanding mid-event. */
+export async function activeEventsForTeam(db: D1Database, teamId: number) {
+  const r = await db
+    .prepare(
+      `SELECT e.name FROM event_teams et JOIN events e ON e.id = et.event_id
+        WHERE et.team_id = ? AND e.status = 'in_progress'`,
+    )
+    .bind(teamId)
+    .all<{ name: string }>();
+  return r.results.map((e) => e.name);
+}
