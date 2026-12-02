@@ -179,7 +179,14 @@
       const tagOf = (id) => { const t = data.teams.find((x) => x.id === id); return t ? (t.solo_user_id ? t.name : t.tag) : "?"; };
       const t1 = tagOf(m.team1_id), t2 = tagOf(m.team2_id);
       const fmt = (a, b) => `${t1} ${a}–${b} ${t2}`;
-      if (m.status === "pending" && m.report_team_id !== null) {
+      if (m.status === "completed" && m.forfeit_team_id) {
+        box.append(el("div", { class: "report muted" }, `${tagOf(m.forfeit_team_id)} forfeited (no-show).`));
+      } else if (m.status === "pending" && m.noshow_team_id) {
+        const accused = m.noshow_team_id === m.team1_id ? t2 : t1;
+        box.append(el("div", { class: "report error" }, m.noshow_disputed
+          ? `No-show disputed: ${tagOf(m.noshow_team_id)} vs ${accused}.`
+          : `${tagOf(m.noshow_team_id)} reported ${accused} as a no-show.`));
+      } else if (m.status === "pending" && m.report_team_id !== null) {
         const other = m.report_team_id === m.team1_id ? t2 : t1;
         box.append(el("div", { class: m.disputed ? "report error" : "report muted" },
           m.disputed
@@ -188,12 +195,16 @@
       } else if (m.status === "pending" && m.veto) {
         box.append(el("div", { class: "report muted" }, m.veto === "done" ? "Map veto done." : "Map veto in progress."));
       }
+      if (m.status === "pending" && m.sched_at)
+        box.append(el("div", { class: "report when" }, `Playing ${formatDateTime(m.sched_at)}`));
+      else if (m.status === "pending" && m.sched_prop_at)
+        box.append(el("div", { class: "report muted when" }, `${tagOf(m.sched_prop_team)} proposed ${formatDateTime(m.sched_prop_at)}`));
       const my = myReportSide(m);
       const needsMe = m.status === "pending" && event.status === "in_progress" &&
-        ((my !== null && m.report_team_id !== my) || (viewer.can_manage && m.disputed));
+        ((my !== null && m.report_team_id !== my) || (viewer.can_manage && (m.disputed || m.noshow_disputed)));
       box.append(el("div", { class: "actions" },
         el("a", { class: "button small" + (needsMe ? "" : " secondary"), href: `/match?id=${m.id}` },
-          m.status === "completed" ? "Match details" : needsMe ? (m.disputed && viewer.can_manage ? "Settle score" : "Open match") : "View match")));
+          m.status === "completed" ? "Match details" : needsMe ? (m.noshow_disputed && viewer.can_manage ? "Decide no-show" : m.disputed && viewer.can_manage ? "Settle score" : "Open match") : "View match")));
       return box;
     }
 
@@ -202,6 +213,15 @@
       const v = data.viewer;
       const ids = [...(v.lead_team_ids || []), ...(v.solo_entry_id ? [v.solo_entry_id] : [])];
       return ids.find((id) => id === m.team1_id || id === m.team2_id) ?? null;
+    }
+
+    /** " (Dec 14 – Dec 20)": the days of a league week in the viewer's time zone. Week 1 starts when the league starts. */
+    function weekDates(w) {
+      const e = data.event;
+      const anchor = Math.max(e.starts_at || 0, e.started_at || e.created_at);
+      const start = anchor + (w - 1) * 7 * 86400000;
+      const day = (ms) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      return ` (${day(start)} – ${day(start + 7 * 86400000 - 60000)})`;
     }
 
     /** League play: one week at a time, all groups or one group. Tournament: the bracket. */
@@ -239,7 +259,7 @@
       const left = week.filter((m) => m.status === "pending").length;
       const shownGroups = groups > 1 && groupPick !== "all" ? [Number(groupPick)] : Array.from({ length: groups }, (_, i) => i + 1);
       wrap.replaceChildren(
-        el("p", { class: "muted small" }, `Week ${weekPick}: ${left ? `${left} of ${week.length} matches to play` : "all matches played"}.`),
+        el("p", { class: "muted small" }, `Week ${weekPick}${weekDates(weekPick)}: ${left ? `${left} of ${week.length} matches to play` : "all matches played"}.`),
         ...shownGroups.map((g) => {
           const games = week.filter((m) => (m.group_no ?? 1) === g);
           if (!games.length) return null;

@@ -9,11 +9,12 @@ import { images } from "./images";
 import { notifications } from "./notifications";
 import { profiles } from "./profiles";
 import { scrims } from "./scrims";
+import { expireNoShows, schedule } from "./schedule";
 import { adminRules, rules } from "./rules";
 import { matches } from "./matches";
 import { messages } from "./messages";
 import { teams } from "./teams";
-import type { AppEnv } from "./types";
+import type { AppEnv, Env } from "./types";
 
 const app = new Hono<AppEnv>();
 const api = new Hono<AppEnv>();
@@ -27,6 +28,7 @@ api.route("/auth", auth);
 // Leagues and tournaments can be browsed without logging in; changes need a login.
 api.route("/", events);
 api.route("/", matches);
+api.route("/", schedule);
 api.route("/", images);
 api.route("/", profiles);
 api.route("/", scrims);
@@ -58,4 +60,10 @@ app.get("/events", (c) => c.redirect(c.req.query("kind") === "tournament" ? "/to
 // Everything else is a static page from /public.
 app.all("*", (c) => c.env.ASSETS.fetch(c.req.raw));
 
-export default app;
+export default {
+  fetch: app.fetch,
+  // Every minute: no-show reports nobody disputed in time become forfeits (see src/schedule.ts).
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(expireNoShows(env).catch((e) => console.error("cron", e?.stack ?? e)));
+  },
+} satisfies ExportedHandler<Env>;

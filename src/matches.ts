@@ -15,6 +15,7 @@ import {
 import type { EventRow, MatchRow } from "./events";
 import type { AppEnv, User } from "./types";
 import { fail, readJson } from "./util";
+import { expireNoShows, noShowBlock, NOSHOW_RULES, pickWindow, playWindow } from "./schedule";
 import { applyVeto, autoSteps, buildVeto, MODE_NAMES, SIDES, vetoState } from "./veto";
 import type { AB, Veto } from "./veto";
 
@@ -62,6 +63,9 @@ matches.get(
   "/matches/:id",
   handle(async (c) => {
     const user = c.get("user");
+    // An unanswered no-show report past its deadline becomes a forfeit before the page is shown.
+    const idNum = Number(c.req.param("id"));
+    if (Number.isInteger(idNum) && idNum > 0) await expireNoShows(c.env, { matchId: idNum });
     const { match, event } = await loadMatch(c);
     const db = c.env.DB;
     const ids = [match.team1_id, match.team2_id].filter((x): x is number => x !== null);
@@ -161,6 +165,24 @@ matches.get(
         ab_how: match.ab_how,
         best_of: bestOf,
         to_win: Math.ceil(bestOf / 2),
+        ready_at: match.ready_at,
+        sched_at: match.sched_at,
+        sched_prop_at: match.sched_prop_at,
+        sched_prop_team: match.sched_prop_team,
+        noshow_team_id: match.noshow_team_id,
+        noshow_at: match.noshow_at,
+        noshow_deadline: match.noshow_deadline,
+        noshow_disputed: !!match.noshow_disputed,
+        forfeit_team_id: match.forfeit_team_id,
+      },
+      // Match time (leagues) and no-show rules, all times in ms; the page shows them in the viewer's time zone.
+      timing: {
+        now: Date.now(),
+        week: playWindow(event, match),
+        pick: pickWindow(event, match),
+        noshow_wait: NOSHOW_RULES[event.kind].wait,
+        noshow_reply: NOSHOW_RULES[event.kind].reply,
+        noshow_block: match.status === "pending" && match.team1_id && match.team2_id ? noShowBlock(event, match) : null,
       },
       event: {
         id: event.id,

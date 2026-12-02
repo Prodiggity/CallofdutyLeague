@@ -22,9 +22,21 @@
     <p class="notice" id="page-notice"></p>
 
     <div class="card scoreboard" id="scoreboard"></div>
+    <p class="error banner" id="noshow-banner" role="status" hidden></p>
 
     <!-- Each part of the match has its own tab so the page stays short. -->
     <div class="tabs event-tabs" id="tabs" role="tablist" aria-label="Match sections"></div>
+
+    <section data-panel="time" hidden>
+      <div class="card">
+        <h2 id="time-title">Match time</h2>
+        <div id="time"></div>
+      </div>
+      <div class="card">
+        <h2>No-show</h2>
+        <div id="noshow"></div>
+      </div>
+    </section>
 
     <section data-panel="veto" hidden>
       <div class="card">
@@ -134,13 +146,19 @@
 
     // ---- Tabs ----
     function tabs() {
-      const list = [["veto", "Map veto"], ["scores", "Scores"]];
+      const m = data.match;
+      const list = [];
+      if (m.team1_id && m.team2_id && !m.is_bye && data.event.status !== "registration")
+        list.push(["time", isLeague() ? "Match time" : "Ready & no-show"]);
+      list.push(["veto", "Map veto"], ["scores", "Scores"]);
       if (!isSolo()) list.push(["lineups", "Lineups"]);
       if (data.viewer.can_chat && data.match.team1_id && data.match.team2_id && !data.match.is_bye) list.push(["chat", "Chat"]);
       return list;
     }
     function defaultTab() {
       const m = data.match;
+      if (open() && (m.noshow_team_id || (isLeague() && m.sched_prop_at && m.sched_prop_team !== myTeam()))) return "time";
+      if (open() && isLeague() && !m.sched_at && !m.team_a_id) return "time";
       if (m.status === "completed" || m.report_team_id !== null) return "scores";
       return data.veto && data.veto.state.done ? "scores" : "veto";
     }
@@ -246,6 +264,187 @@
           if (confirm("Start the veto over, including Team A and Team B?")) act(() => api(`/matches/${m.id}/veto`, { method: "DELETE" }));
         } }, "Host: restart the veto")));
       box.replaceChildren(...parts);
+    }
+
+    // ---- Match time (leagues) and no-shows ----
+    const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return ""; } })();
+    const when = (ms) => new Date(ms).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    /** Server time minus this device's clock, so countdowns match the server's deadlines. */
+    let skew = 0;
+    const nowMs = () => Date.now() + skew;
+    function countdown(ms) {
+      const span = el("strong", { "data-deadline": String(ms) });
+      tickOne(span);
+      return span;
+    }
+    function tickOne(span) {
+      const left = Number(span.dataset.deadline) - nowMs();
+      if (left <= 0) { span.textContent = "time's up"; return; }
+      const h = Math.floor(left / 3600000), mi = Math.floor((left % 3600000) / 60000), se = Math.floor((left % 60000) / 1000);
+      span.textContent = h ? `${h}h ${String(mi).padStart(2, "0")}m left` : `${mi}:${String(se).padStart(2, "0")} left`;
+    }
+    setInterval(() => document.querySelectorAll("[data-deadline]").forEach(tickOne), 1000);
+
+    /** A day-and-time box limited to the allowed window, as the viewer's local time. */
+    function timeInput(win) {
+      const local = (ms) => { const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); };
+      const from = Math.max(win.start, nowMs() + 60000);
+      return el("input", { type: "datetime-local", min: local(from), max: local(win.end - 60000), step: 60, "aria-label": "Day and time" });
+    }
+    const readInput = (input) => { if (!input.value) throw new Error("Choose a day and time."); return new Date(input.value).getTime(); };
+
+    function renderTime() {
+      const m = data.match, t = data.timing, box = $("time");
+      const mine = myTeam();
+      const canAct = open() && mine !== null && !data.viewer.banned;
+      const parts = [];
+      if (!isLeague()) {
+        $("time-title").textContent = "Match ready";
+        if (m.status === "completed") parts.push(el("p", { class: "muted" }, "This match is finished."));
+        else if (m.ready_at) {
+          parts.push(el("p", {}, `This match has been ready since ${when(m.ready_at)}. Everyone playing got a notification.`));
+          const opens = m.ready_at + t.noshow_wait;
+          parts.push(opens > nowMs()
+            ? el("p", { class: "muted small" }, "Get in the lobby now. If the other side hasn't shown, a no-show can be reported at ", el("strong", {}, when(opens)), " (", countdown(opens), ").")
+            : el("p", { class: "muted small" }, "Tournaments are played on the day. Get in the lobby now: the 10-minute wait is over, so either side can report a no-show."));
+        } else parts.push(el("p", { class: "muted" }, "Both teams aren't known yet."));
+        parts.push(el("p", { class: "muted small" }, `Times are shown in your time zone${tz ? ` (${tz})` : ""}.`));
+        box.replaceChildren(...parts);
+        renderNoShow();
+        return;
+      }
+      $("time-title").textContent = "Match time";
+      if (t.week) parts.push(el("p", { class: "muted small" },
+        m.stage === "playoff" ? "Play this playoff match within 7 days of the matchup being set: " : `Play this match during week ${m.week ?? m.round}: `,
+        el("strong", {}, `${when(t.week.start)} – ${when(t.week.end)}`), "."));
+      parts.push(m.sched_at
+        ? el("p", { class: "agreed-time" }, "Agreed time: ", el("strong", {}, when(m.sched_at)))
+        : el("p", { class: "muted" }, m.status === "completed" ? "No match time was agreed." : "No match time agreed yet."));
+      if (m.sched_prop_at && m.status === "pending") {
+        const theirs = m.sched_prop_team !== mine;
+        const row = el("div", { class: "proposal" + (theirs && canAct ? " mine" : "") },
+          el("p", {}, el("strong", {}, `${tagOf(m.sched_prop_team)} proposed `), when(m.sched_prop_at),
+            m.sched_at ? el("span", { class: "muted small" }, " (instead of the agreed time)") : null));
+        if (canAct && theirs) row.append(el("div", { class: "row" },
+          el("button", { type: "button", onclick: () => act(() => api(`/matches/${m.id}/time/accept`, { method: "POST" })) }, "Accept this time"),
+          el("button", { type: "button", class: "secondary", onclick: () => act(() => api(`/matches/${m.id}/time/proposal`, { method: "DELETE" })) }, "Turn it down")));
+        else if (canAct) row.append(el("p", { class: "muted small" }, `Waiting for ${tagOf(otherTeamOf(mine))} to accept.`),
+          el("button", { type: "button", class: "small secondary", onclick: () => act(() => api(`/matches/${m.id}/time/proposal`, { method: "DELETE" })) }, "Withdraw proposal"));
+        else row.append(el("p", { class: "muted small" }, `Waiting for ${tagOf(otherTeamOf(m.sched_prop_team))} to accept.`));
+        parts.push(row);
+      }
+      // While an undisputed no-show is open, the accused team picks its new time in the No-show box below.
+      const noshowOpen = m.noshow_team_id && !m.noshow_disputed;
+      if (canAct && noshowOpen) {
+        parts.push(el("p", { class: "muted small" }, "A no-show report is open. See below."));
+      } else if (canAct && m.report_team_id === null && t.pick && t.pick.end > nowMs()) {
+        const input = timeInput(t.pick);
+        const err = el("p", { class: "error", role: "alert" });
+        parts.push(el("h3", {}, m.sched_at || m.sched_prop_at ? "Suggest a different time" : "Suggest a day and time"),
+          el("div", { class: "row" }, input, el("button", { type: "button", onclick: async () => {
+            err.textContent = "";
+            let at; try { at = readInput(input); } catch (e) { err.textContent = e.message; return; }
+            act(() => api(`/matches/${m.id}/time`, { method: "POST", body: { at } }));
+          } }, "Propose this time")),
+          el("p", { class: "muted small" }, "The other team's owner, captain or coach accepts it. Either team can suggest a change later; the agreed time stays until the new one is accepted."),
+          err);
+      } else if (canAct && t.pick && t.pick.end <= nowMs()) {
+        parts.push(el("p", { class: "muted small" }, "This match's week is over, so a new time can't be picked here. Sort it out with the host in the match chat."));
+      } else if (open() && !data.viewer.logged_in) {
+        parts.push(el("p", { class: "muted small" }, "Log in as a team's owner, captain or coach to agree a match time."));
+      }
+      parts.push(el("p", { class: "muted small" }, `Times are shown in your time zone${tz ? ` (${tz})` : ""}.`));
+      box.replaceChildren(...parts);
+      renderNoShow();
+    }
+    const otherTeamOf = (id) => (id === data.match.team1_id ? data.match.team2_id : data.match.team1_id);
+
+    function renderNoShow() {
+      const m = data.match, t = data.timing, box = $("noshow");
+      const mine = myTeam();
+      const canAct = open() && mine !== null && !data.viewer.banned;
+      const league = isLeague();
+      const parts = [];
+      const rule = league
+        ? "If the other team doesn't show, report them here. Their owner, captain and coach get a notification and have 24 hours to dispute it and pick a new time, or they forfeit."
+        : "If the other side isn't in the lobby 10 minutes after the match was ready, report them here. They get a notification and have 15 minutes to dispute it and play, or they forfeit.";
+      if (m.status === "completed") {
+        parts.push(m.forfeit_team_id
+          ? el("p", { class: "notice" }, `${tagOf(m.forfeit_team_id)} forfeited this match as a no-show. ${tagOf(otherTeamOf(m.forfeit_team_id))} won.`)
+          : el("p", { class: "muted" }, "This match was played. No no-show."));
+        box.replaceChildren(...parts);
+        return;
+      }
+      if (!m.noshow_team_id) {
+        parts.push(el("p", { class: "muted small" }, rule));
+        if (canAct) {
+          if (t.noshow_block) parts.push(el("p", { class: "muted" }, t.noshow_block));
+          else parts.push(el("button", { type: "button", class: "danger", onclick: () => {
+            if (confirm(`Report ${tagOf(otherTeamOf(mine))} as a no-show?`)) act(() => api(`/matches/${m.id}/noshow`, { method: "POST" }));
+          } }, `Report ${tagOf(otherTeamOf(mine))} as a no-show`));
+        }
+        if (data.viewer.banned && mine !== null) parts.push(el("p", { class: "muted small" }, "Banned players can't report no-shows."));
+        box.replaceChildren(...parts);
+        return;
+      }
+      const reporter = m.noshow_team_id, accused = otherTeamOf(reporter);
+      if (!m.noshow_disputed) {
+        parts.push(el("p", { class: "error" }, `${tagOf(reporter)} reported ${tagOf(accused)} as a no-show at ${when(m.noshow_at)}. `,
+          `${tagOf(accused)} has until ${when(m.noshow_deadline)} (`, countdown(m.noshow_deadline), `) to dispute it${league ? " and pick a new time" : " and play"}, or they forfeit.`));
+        if (canAct && mine === accused) {
+          if (league) {
+            const input = timeInput(t.pick);
+            const err = el("p", { class: "error", role: "alert" });
+            parts.push(el("h3", {}, "Dispute and reschedule"),
+              el("p", { class: "muted small" }, `Pick a new time. If ${tagOf(reporter)} accepts it, the report is dropped and you replay. If not, the host or an event admin decides.`),
+              el("div", { class: "row" }, input, el("button", { type: "button", onclick: () => {
+                err.textContent = "";
+                let at; try { at = readInput(input); } catch (e) { err.textContent = e.message; return; }
+                act(() => api(`/matches/${m.id}/noshow/dispute`, { method: "POST", body: { at } }));
+              } }, "Dispute and propose this time")), err);
+          } else {
+            parts.push(el("p", { class: "muted small" }, "Dispute it if you're ready to play, then get in the lobby. Reporting the score closes the no-show; otherwise the host or an event admin decides."),
+              el("button", { type: "button", onclick: () => act(() => api(`/matches/${m.id}/noshow/dispute`, { method: "POST" })) }, "Dispute: we're here and ready to play"));
+          }
+          parts.push(el("p", { class: "muted small" }, `Think ${tagOf(reporter)} didn't show either? `,
+            el("button", { type: "button", class: "small secondary", onclick: () => {
+              if (confirm(`Report ${tagOf(reporter)} as a no-show too? The host or an event admin will decide.`)) act(() => api(`/matches/${m.id}/noshow`, { method: "POST" }));
+            } }, `Report ${tagOf(reporter)} as a no-show too`)));
+        } else if (canAct && mine === reporter) {
+          parts.push(el("p", { class: "muted small" }, "If they turn up, withdraw your report and play the match."),
+            el("button", { type: "button", class: "secondary", onclick: () => act(() => api(`/matches/${m.id}/noshow`, { method: "DELETE" })) }, "Withdraw no-show report"));
+        }
+      } else {
+        parts.push(el("p", { class: "error" }, `No-show disputed. ${tagOf(reporter)} reported ${tagOf(accused)} as a no-show at ${when(m.noshow_at)}, and it's being disputed. The host or an event admin will decide.`));
+        parts.push(el("p", { class: "muted small" }, league
+          ? (m.sched_prop_at ? `If ${tagOf(m.sched_prop_team === reporter ? accused : reporter)} accepts the proposed time above, the report is dropped and the match is replayed.` : "Agree a new time above to drop the report and replay the match.")
+          : "Play the match and report the score. That closes the no-show."));
+        if (canAct && mine === reporter)
+          parts.push(el("button", { type: "button", class: "secondary", onclick: () => act(() => api(`/matches/${m.id}/noshow`, { method: "DELETE" })) }, "Withdraw no-show report"));
+      }
+      if (data.viewer.can_manage && !involved()) {
+        parts.push(el("div", { class: "host-box" }, el("h3", {}, "Host tools"),
+          el("p", { class: "muted small" }, "Decide the no-show. A forfeit gives the other team the series win with no maps played."),
+          el("div", { class: "row" },
+            el("button", { type: "button", class: "danger", onclick: () => { if (confirm(`${tagOf(accused)} forfeits?`)) act(() => api(`/matches/${m.id}/forfeit`, { method: "POST", body: { team_id: accused } })); } }, `${tagOf(accused)} forfeits`),
+            el("button", { type: "button", class: "danger secondary", onclick: () => { if (confirm(`${tagOf(reporter)} forfeits?`)) act(() => api(`/matches/${m.id}/forfeit`, { method: "POST", body: { team_id: reporter } })); } }, `${tagOf(reporter)} forfeits`),
+            el("button", { type: "button", class: "secondary", onclick: () => act(() => api(`/matches/${m.id}/noshow`, { method: "DELETE" })) }, "Drop the report, play the match"))));
+      }
+      box.replaceChildren(...parts);
+    }
+
+    /** Shown above the tabs while a no-show report is open, so nobody misses it. */
+    function renderBanner() {
+      const m = data.match;
+      const b = $("noshow-banner");
+      if (!m.noshow_team_id || m.status !== "pending") { b.hidden = true; return; }
+      b.hidden = false;
+      const accused = otherTeamOf(m.noshow_team_id);
+      b.replaceChildren(
+        ...(m.noshow_disputed
+          ? [`No-show disputed between ${tagOf(m.noshow_team_id)} and ${tagOf(accused)}. The host or an event admin will decide. `]
+          : [`${tagOf(m.noshow_team_id)} reported ${tagOf(accused)} as a no-show: `, countdown(m.noshow_deadline), ` to dispute. `]),
+        el("a", { href: "#time" }, "See details"));
     }
 
     // ---- Map scores ----
@@ -563,8 +762,11 @@
       const modes = data.veto ? [...new Set(data.veto.games.map((g) => g.mode))] : null;
       $("sub").replaceChildren(el("a", { href: `/event?id=${event.id}` }, event.name), " · ",
         [m.where, `best of ${m.best_of}`, modes ? (modes.length > 1 ? "all 3 modes" : `${modeName(modes[0])} only`) : (event.kind === "tournament" ? modeText(event) : "all 3 modes"),
-          event.kind === "tournament" ? `${event.team_size}v${event.team_size}` : null, `hosted by ${event.organizer}`].filter(Boolean).join(" · "));
+          event.kind === "tournament" ? `${event.team_size}v${event.team_size}` : null, `hosted by ${event.organizer}`,
+          m.sched_at ? `playing ${when(m.sched_at)}` : null].filter(Boolean).join(" · "));
       renderScoreboard();
+      renderBanner();
+      renderTime();
       renderAB();
       renderVeto();
       renderScores();
@@ -580,15 +782,16 @@
         $("page-error").textContent = err.message;
         return;
       }
-      const json = JSON.stringify(fresh);
+      const json = JSON.stringify(fresh).replace(/"now":\d+/, "");
       if (!force && json === lastJson) return;
       // Don't redraw under someone typing scores or picking a sub; the next refresh catches up.
-      if (!force && (dirty || (document.activeElement && document.activeElement.closest("#scores, #subs, #send-form")))) return;
+      if (!force && (dirty || (document.activeElement && document.activeElement.closest("#scores, #subs, #send-form, #time, #noshow")))) return;
       if (force) dirty = false;
       const changedReport = data && (data.match.report_team_id !== fresh.match.report_team_id || data.match.status !== fresh.match.status || data.match.disputed !== fresh.match.disputed);
       if (changedReport) draft = null;
-      lastJson = json;
+      lastJson = json.replace(/"now":\d+/, "");
       data = fresh;
+      skew = fresh.timing.now - Date.now();
       render();
     }
 

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { bannedMessage, isBanned, requireUser } from "./auth";
+import { expireNoShows } from "./schedule";
 import type { AppEnv, User } from "./types";
 import { fail, readJson } from "./util";
 import { dependents, doubleElimination, finalMatch, resolvePlayoffs, singleElimination, srcToText } from "./playoffs";
@@ -40,6 +41,7 @@ export interface EventRow {
   max_teams: number;
   best_of: number;
   starts_at: number | null;
+  started_at: number | null;
   status: Status;
   organizer_id: number;
   champion_id: number | null;
@@ -90,6 +92,15 @@ export interface MatchRow {
   map_scores: string | null;
   report_maps: string | null;
   counter_maps: string | null;
+  ready_at: number | null;
+  sched_at: number | null;
+  sched_prop_at: number | null;
+  sched_prop_team: number | null;
+  noshow_team_id: number | null;
+  noshow_at: number | null;
+  noshow_deadline: number | null;
+  noshow_disputed: number;
+  forfeit_team_id: number | null;
 }
 
 export const events = new Hono<AppEnv>();
@@ -432,6 +443,8 @@ events.post("/events", requireUser, async (c) => {
 // ---- View an event: teams, matches, standings ----
 events.get("/events/:id", async (c) => {
   const user = c.get("user");
+  // No-show reports nobody answered in time become forfeits (the cron does this every minute too).
+  if (idParam(c, "id")) await expireNoShows(c.env, { eventId: idParam(c, "id")! });
   const event = await getEvent(c, idParam(c, "id"));
   if (!event) return fail(c, 404, "Event not found.");
   const db = c.env.DB;
@@ -745,10 +758,10 @@ events.post("/events/:id/start", requireUser, async (c) => {
   // Only start if nobody else started it a moment ago.
   const claim = await db
     .prepare(
-      `UPDATE events SET status = 'in_progress', phase = ${event.kind === "league" ? "'group'" : event.playoff_format === "double" ? "'playoffs'" : "NULL"}
+      `UPDATE events SET status = 'in_progress', started_at = ?, phase = ${event.kind === "league" ? "'group'" : event.playoff_format === "double" ? "'playoffs'" : "NULL"}
         WHERE id = ? AND status = 'registration'`,
     )
-    .bind(event.id)
+    .bind(now, event.id)
     .run();
   if (!claim.meta.changes) return fail(c, 409, "This event has already started.");
 
@@ -776,6 +789,7 @@ events.post("/events/:id/start", requireUser, async (c) => {
   ]);
   if (event.kind === "tournament" && event.playoff_format === "double")
     await insertPlayoffPlan(db, event.id, doubleElimination(seeded, [], !!event.playoff_reset)).run();
+  await markReady(db, { ...event, status: "in_progress" });
   return c.json({ ok: true });
 });
 
@@ -784,10 +798,15 @@ events.post("/events/:id/start", requireUser, async (c) => {
 // captain to confirm it; if they report a different score instead, the match is flagged as
 // disputed. The host (organizer) or an admin can enter, correct or clear any result.
 
-const CLEAR_REPORT =
-  "report_team_id = NULL, report_score1 = NULL, report_score2 = NULL, report_at = NULL, counter_score1 = NULL, counter_score2 = NULL, disputed = 0, report_maps = NULL, counter_maps = NULL";
-/** Team A/B and the map veto belong to the two teams in a match; they start over if a team changes. */
-const CLEAR_SETUP = "team_a_id = NULL, ab_how = NULL, veto = NULL";
+// A score report (or a result) also closes any no-show report, and clears an old forfeit.
+export const CLEAR_REPORT =
+  "report_team_id = NULL, report_score1 = NULL, report_score2 = NULL, report_at = NULL, counter_score1 = NULL, counter_score2 = NULL, disputed = 0, report_maps = NULL, counter_maps = NULL, " +
+  "noshow_team_id = NULL, noshow_at = NULL, noshow_deadline = NULL, noshow_disputed = 0, forfeit_team_id = NULL";
+/**
+ * Team A/B, the map veto and the agreed match time belong to the two teams in a match; they start
+ * over if a team changes (ready_at too, so the new pairing gets its own "match ready" notice).
+ */
+const CLEAR_SETUP = "team_a_id = NULL, ab_how = NULL, veto = NULL, ready_at = NULL, sched_at = NULL, sched_prop_at = NULL, sched_prop_team = NULL";
 
 export class ResultError extends Error {
   constructor(public status: 400 | 403 | 404 | 409, message: string) {
@@ -867,7 +886,7 @@ function checkPlayable(event: EventRow, match: MatchRow) {
 }
 
 /** Records the final score, moves the winner on (tournaments and playoffs) and updates the event status. */
-async function applyResult(c: Context<AppEnv>, event: EventRow, match: MatchRow, s1: number, s2: number) {
+export async function applyResult(c: Context<AppEnv>, event: EventRow, match: MatchRow, s1: number, s2: number) {
   const db = c.env.DB;
   const winner = s1 > s2 ? match.team1_id : match.team2_id;
   const now = Date.now();
@@ -1201,7 +1220,7 @@ export async function matchesToReport(db: D1Database, userId: number) {
     .prepare(
       `SELECT m.id, m.round, m.week, m.stage, m.label, e.id AS event_id, e.name AS event_name, e.kind,
               mine.id AS my_team_id, mine.name AS my_team, opp.name AS opponent,
-              m.report_team_id, m.disputed
+              m.report_team_id, m.disputed, m.sched_at, m.sched_prop_team, m.noshow_team_id, m.noshow_disputed, m.noshow_deadline
          FROM matches m
          JOIN events e ON e.id = m.event_id AND e.status = 'in_progress'
          JOIN teams mine ON (mine.owner_id = ?1 OR mine.captain_id = ?1 OR mine.coach_id = ?1) AND mine.id IN (m.team1_id, m.team2_id)
@@ -1211,12 +1230,18 @@ export async function matchesToReport(db: D1Database, userId: number) {
         LIMIT 50`,
     )
     .bind(userId)
-    .all<{ id: number; round: number; week: number | null; stage: MatchRow["stage"]; label: string | null; event_id: number; event_name: string; kind: string; my_team_id: number; my_team: string; opponent: string; report_team_id: number | null; disputed: number }>();
+    .all<{ id: number; round: number; week: number | null; stage: MatchRow["stage"]; label: string | null; event_id: number; event_name: string; kind: string; my_team_id: number; my_team: string; opponent: string; report_team_id: number | null; disputed: number;
+      sched_at: number | null; sched_prop_team: number | null; noshow_team_id: number | null; noshow_disputed: number; noshow_deadline: number | null }>();
   return r.results.map((m) => ({
     ...m,
     where: matchWhere(m.kind, m),
     disputed: !!m.disputed,
-    state: m.disputed ? "disputed" : m.report_team_id === null ? "report" : m.report_team_id === m.my_team_id ? "waiting" : "confirm",
+    state:
+      m.noshow_team_id !== null && m.noshow_team_id !== m.my_team_id && !m.noshow_disputed ? "noshow"
+      : m.noshow_team_id !== null ? "noshow_wait"
+      : m.disputed ? "disputed"
+      : m.report_team_id === null ? (m.sched_prop_team !== null && m.sched_prop_team !== m.my_team_id ? "time" : "report")
+      : m.report_team_id === m.my_team_id ? "waiting" : "confirm",
   }));
 }
 
@@ -1425,4 +1450,54 @@ export async function afterResult(c: Context<AppEnv>, event: EventRow, matchId: 
     );
   }
   await db.batch(statements);
+  const fresh = await db.prepare("SELECT * FROM events WHERE id = ?").bind(event.id).first<EventRow>();
+  if (fresh) await markReady(db, fresh);
+}
+
+/**
+ * Stamps ready_at on matches whose two teams are now known. In tournaments everyone playing for
+ * those teams (the picked players, plus the owner, captain and coach) gets a "your match is ready"
+ * notification; the 10-minute no-show wait counts from this moment.
+ */
+export async function markReady(db: D1Database, event: EventRow) {
+  if (event.status !== "in_progress") return;
+  const now = Date.now();
+  const r = await db
+    .prepare(
+      `UPDATE matches SET ready_at = ?1 WHERE event_id = ?2 AND status = 'pending' AND is_bye = 0
+          AND team1_id IS NOT NULL AND team2_id IS NOT NULL AND ready_at IS NULL
+       RETURNING id, team1_id, team2_id, round, stage, label, week`,
+    )
+    .bind(now, event.id)
+    .all<Pick<MatchRow, "id" | "team1_id" | "team2_id" | "round" | "stage" | "label" | "week">>();
+  if (event.kind !== "tournament" || !r.results.length) return;
+  const names = await db
+    .prepare(
+      `SELECT t.id, COALESCE(su.username, t.name) AS name FROM teams t LEFT JOIN users su ON su.id = t.solo_user_id
+        WHERE t.id IN (SELECT value FROM json_each(?))`,
+    )
+    .bind(JSON.stringify(r.results.flatMap((m) => [m.team1_id, m.team2_id])))
+    .all<{ id: number; name: string }>();
+  const nameOf = (id: number | null) => names.results.find((t) => t.id === id)?.name ?? "your opponent";
+  await db.batch(
+    r.results.flatMap((m) =>
+      [m.team1_id!, m.team2_id!].map((teamId) =>
+        db
+          .prepare(
+            `INSERT INTO notifications (user_id, event_id, message, link, created_at)
+             SELECT DISTINCT uid, ?1, ?2, ?3, ?4 FROM (
+               SELECT user_id AS uid FROM event_players WHERE event_id = ?1 AND team_id = ?5
+               UNION SELECT owner_id FROM teams WHERE id = ?5 UNION SELECT captain_id FROM teams WHERE id = ?5
+               UNION SELECT coach_id FROM teams WHERE id = ?5) WHERE uid IS NOT NULL`,
+          )
+          .bind(
+            event.id,
+            `Your next match in ${event.name} is ready: ${nameOf(teamId)} vs ${nameOf(teamId === m.team1_id ? m.team2_id : m.team1_id)} (${matchWhere(event.kind, m)}). Join now. After 10 minutes the other side can report a no-show.`,
+            `/match?id=${m.id}`,
+            now,
+            teamId,
+          ),
+      ),
+    ),
+  );
 }
