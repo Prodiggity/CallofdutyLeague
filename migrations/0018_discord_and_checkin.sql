@@ -7,6 +7,7 @@
 ALTER TABLE users ADD COLUMN discord_id TEXT;
 ALTER TABLE users ADD COLUMN discord_name TEXT;
 ALTER TABLE users ADD COLUMN discord_dm INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE users ADD COLUMN discord_msg INTEGER NOT NULL DEFAULT 1; -- 1 = also DM them when someone messages them on the site
 ALTER TABLE users ADD COLUMN discord_channel TEXT; -- the bot's DM channel with them, saved after the first DM
 CREATE UNIQUE INDEX idx_users_discord ON users (discord_id) WHERE discord_id IS NOT NULL;
 

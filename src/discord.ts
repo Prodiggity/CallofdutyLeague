@@ -71,6 +71,31 @@ export function userAlert(db: D1Database, userId: number, message: string, link:
     .bind(message, link, Date.now(), userId);
 }
 
+/**
+ * A Discord DM when someone messages a player on the site (direct message, team chat or match
+ * chat). To avoid a DM per message, it's only sent when the player has nothing unread in that
+ * chat from before this message, so a burst of messages gives one DM until they read it.
+ */
+export function messageAlert(db: D1Database, conv: { id: number; kind: string; user_a: number | null; user_b: number | null; team_id: number | null; match_id: number | null },
+  senderId: number, message: string, sentAt: number) {
+  return db
+    .prepare(
+      `INSERT INTO discord_outbox (kind, target_id, message, link, created_at)
+       SELECT 'user', u.id, ?1, ?2, ?3 FROM users u
+        WHERE u.discord_id IS NOT NULL AND u.discord_dm = 1 AND u.discord_msg = 1 AND u.id != ?4
+          AND u.id IN (
+            SELECT ?5 WHERE ?6 = 'dm' UNION SELECT ?7 WHERE ?6 = 'dm'
+            UNION SELECT user_id FROM team_members WHERE ?6 = 'team' AND team_id = ?8
+            UNION SELECT tm.user_id FROM matches m JOIN team_members tm ON tm.team_id IN (m.team1_id, m.team2_id) WHERE ?6 = 'match' AND m.id = ?9
+            UNION SELECT t.solo_user_id FROM matches m JOIN teams t ON t.id IN (m.team1_id, m.team2_id) WHERE ?6 = 'match' AND m.id = ?9)
+          AND NOT EXISTS (
+            SELECT 1 FROM messages x WHERE x.conversation_id = ?10 AND x.sender_id != u.id AND x.deleted_at IS NULL AND x.created_at < ?3
+               AND x.created_at > COALESCE((SELECT last_read_at FROM chat_reads r WHERE r.conversation_id = ?10 AND r.user_id = u.id), 0))
+          AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE b.blocker_id = u.id AND b.blocked_id = ?4)`,
+    )
+    .bind(message, `/inbox?c=${conv.id}`, sentAt, senderId, conv.user_a, conv.kind, conv.user_b, conv.team_id, conv.match_id, conv.id);
+}
+
 // ---- Sending ----
 
 let knownOrigin: string | null = null;
@@ -95,7 +120,7 @@ function embed(message: string, link: string, origin: string) {
   return {
     color: COLOR,
     description: message,
-    ...(url ? { url, title: link.startsWith("/match") ? "Open the match" : link.startsWith("/event") ? "Open the event" : link.startsWith("/team") ? "Open the team" : "Open on the site" } : {}),
+    ...(url ? { url, title: link.startsWith("/match") ? "Open the match" : link.startsWith("/event") ? "Open the event" : link.startsWith("/team") ? "Open the team" : link.startsWith("/inbox") ? "Open the chat" : "Open on the site" } : {}),
     footer: { text: BRAND },
   };
 }
@@ -273,14 +298,15 @@ const linkConfigured = (env: Env) => !!(env.DISCORD_CLIENT_ID && env.DISCORD_CLI
 
 discord.get("/discord/me", async (c) => {
   const user = c.get("user")!;
-  const row = await c.env.DB.prepare("SELECT discord_id, discord_name, discord_dm FROM users WHERE id = ?")
+  const row = await c.env.DB.prepare("SELECT discord_id, discord_name, discord_dm, discord_msg FROM users WHERE id = ?")
     .bind(user.id)
-    .first<{ discord_id: string | null; discord_name: string | null; discord_dm: number }>();
+    .first<{ discord_id: string | null; discord_name: string | null; discord_dm: number; discord_msg: number }>();
   return c.json({
     can_link: linkConfigured(c.env),
     can_dm: !!c.env.DISCORD_BOT_TOKEN,
     linked: row?.discord_id ? { name: row.discord_name } : null,
     dm: !!row?.discord_dm,
+    msg: !!row?.discord_msg,
   });
 });
 
@@ -360,7 +386,10 @@ discord.get("/discord/callback", async (c) => {
 
 discord.put("/discord/me", async (c) => {
   const body = await readJson(c);
-  await c.env.DB.prepare("UPDATE users SET discord_dm = ? WHERE id = ?").bind(body.dm ? 1 : 0, c.get("user")!.id).run();
+  const db = c.env.DB;
+  const id = c.get("user")!.id;
+  if (body.dm !== undefined) await db.prepare("UPDATE users SET discord_dm = ? WHERE id = ?").bind(body.dm ? 1 : 0, id).run();
+  if (body.msg !== undefined) await db.prepare("UPDATE users SET discord_msg = ? WHERE id = ?").bind(body.msg ? 1 : 0, id).run();
   return c.json({ ok: true });
 });
 

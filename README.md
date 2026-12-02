@@ -67,7 +67,7 @@ A hub where amateur Call of Duty players sign up, build teams, and compete in le
 - **Discord alerts**:
   - *Team channel*: a team owner pastes a Discord webhook link on the team's Manage tab. Match ready (tournaments), match times proposed, accepted or turned down, no-show reports and disputes, forfeits, check-in and "made the playoffs" alerts post there, @mentioning the linked owner, captain, coach and (tournaments) picked players.
   - *Event channel*: the host pastes a webhook link under "Discord alerts" on the event page. Check-in opening and closing, the event starting, playoffs starting, disputed scores and no-show disputes post there, @mentioning the linked host and event admins when they need to act.
-  - *Linked accounts and DMs*: players press "Connect Discord" in Settings. They're @mentioned in those channels, and if the site's bot is set up every site notification (plus team invites) also arrives as a Discord DM. Players can turn DMs off.
+  - *Linked accounts and DMs*: players press "Connect Discord" in Settings. They're @mentioned in those channels, and if the site's bot is set up every site notification (plus team invites) also arrives as a Discord DM. New direct messages, team chat and match chat messages also send a DM (one per burst: no more until they read the chat). Players can turn either kind of DM off.
   - Webhook links are only shown back as their last 4 digits, and a webhook deleted in Discord is switched off automatically with a notification to whoever added it. Alerts go out right after the action and the one-minute cron sends anything left.
 
 ## How it's built

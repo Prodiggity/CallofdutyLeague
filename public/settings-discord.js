@@ -24,6 +24,10 @@
           el("input", { type: "checkbox", checked: d.dm, onchange: (e) => act(() => api("/discord/me", { method: "PUT", body: { dm: e.target.checked } }),
             e.target.checked ? "Your alerts will come as Discord DMs." : "Discord DMs are off. You'll still be @mentioned in team and event channels.") }),
           " Send me my alerts as Discord DMs"));
+        if (d.dm) parts.push(el("label", { class: "check" },
+          el("input", { type: "checkbox", checked: d.msg, onchange: (e) => act(() => api("/discord/me", { method: "PUT", body: { msg: e.target.checked } }),
+            e.target.checked ? "You'll get a Discord DM when someone messages you here." : "No Discord DMs for site messages.") }),
+          " Also DM me when someone messages me here (direct messages, team and match chats)"));
         if (d.dm) parts.push(el("div", { class: "row" },
           el("button", { type: "button", class: "small secondary", onclick: () => act(() => api("/discord/me/test", { method: "POST", body: {} }), "Test DM sent. Check Discord.") }, "Send me a test DM")));
       } else {
