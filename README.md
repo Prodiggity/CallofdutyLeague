@@ -18,6 +18,7 @@ A hub where amateur Call of Duty players sign up, build teams, and compete in le
   Search and Destroy, Hijacked or all 3). Open scrims are listed in each viewer's own time zone, with a mode filter. The posting team can
   cancel; another team's owner or captain can accept, which notifies the poster (with the accepting team) and removes the scrim from the list.
   Scrims whose time has passed drop off on their own. Banned players can't post or accept.
+- **Event pages**: each league or tournament page is split into tabs (Overview, Teams, Standings, Schedule or Bracket, Playoffs) so no page gets too long. Overview shows your own next matches, any disputed scores for the host, and where the event is up to. Standings, Schedule and Teams can show one group at a time, the Schedule shows one week at a time, and the playoffs show the winners bracket, losers bracket and grand final on their own sub-tabs. A tab can be linked to directly, e.g. `/event?id=3#standings`.
 - **CDL Rules**: every league and tournament uses the official Call of Duty League competitive settings, so events have no rules
   box. A "CDL Rules" button on the Leagues, Tournaments and event pages opens a pop-up with the maps, mode order, map veto, game
   settings and restricted items, a "last updated" date and a link to the
