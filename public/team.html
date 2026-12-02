@@ -12,34 +12,118 @@
     <nav></nav>
   </header>
   <main>
-    <p><a href="/dashboard">&larr; Back to dashboard</a></p>
-    <div class="row" style="align-items:center;gap:4px">
-      <span id="logo"></span>
-      <h1 id="team-title" style="margin:0">Team</h1>
-      <a class="button small" id="team-chat" href="#" hidden style="margin-left:auto">Team chat</a>
-    </div>
-    <p class="muted" id="team-sub"></p>
-    <div class="row" id="logo-tools" hidden>
-      <button class="small secondary" id="upload-logo" type="button">Upload team logo</button>
-      <button class="small secondary" id="remove-logo" type="button" hidden>Remove logo</button>
-    </div>
     <p class="error" id="page-error" role="alert"></p>
     <p class="notice" id="page-notice"></p>
 
-    <div class="card">
-      <h2>Active roster</h2>
-      <h3 class="muted" style="font-size:0.9rem;margin:0 0 4px">Starters</h3>
-      <ul class="list" id="starters"></ul>
-      <h3 class="muted" style="font-size:0.9rem;margin:14px 0 4px">Substitutes</h3>
-      <ul class="list" id="subs"></ul>
+    <div class="card profile-head" id="head" hidden>
+      <span id="logo"></span>
+      <div class="profile-id">
+        <h1 id="team-title"></h1>
+        <p class="muted" id="team-sub"></p>
+        <div class="badges" id="badges"></div>
+      </div>
+      <div class="profile-actions" id="actions"></div>
     </div>
 
-    <div class="card" id="bench-card">
-      <h2>Rest of the team</h2>
-      <ul class="list" id="bench"></ul>
-    </div>
+    <!-- Each part of the team profile has its own tab so the page doesn't get too long. -->
+    <div class="tabs" id="team-tabs" role="tablist" aria-label="Team sections" hidden></div>
 
-    <div id="owner-tools" hidden>
+    <section data-panel="overview" hidden>
+      <div class="stats">
+        <div class="stat"><span class="stat-value" id="s-record"></span><span class="stat-label">Match record</span></div>
+        <div class="stat"><span class="stat-value" id="s-winrate"></span><span class="stat-label">Win rate</span></div>
+        <div class="stat"><span class="stat-value" id="s-maps"></span><span class="stat-label">Maps won-lost</span></div>
+        <div class="stat"><span class="stat-value" id="s-trophies"></span><span class="stat-label">Titles</span></div>
+      </div>
+      <div class="grid-2 profile-grid">
+        <div class="card">
+          <h2>Starting lineup</h2>
+          <ul class="list" id="ov-lineup"></ul>
+          <p><a href="#roster" data-go="roster">Full roster &rarr;</a></p>
+        </div>
+        <div class="card">
+          <h2>Trophy case</h2>
+          <ul class="list" id="trophies"></ul>
+          <p class="muted" id="no-trophies" hidden>No trophies yet.</p>
+          <h3 id="active-title" hidden>Playing in now</h3>
+          <ul class="list" id="active"></ul>
+        </div>
+      </div>
+      <div class="card" id="ov-next-card" hidden>
+        <h2>Next match</h2>
+        <ul class="list" id="ov-next"></ul>
+      </div>
+    </section>
+
+    <section data-panel="roster" hidden>
+      <div class="card">
+        <h2>Starters</h2>
+        <ul class="list" id="starters"></ul>
+        <h2 style="margin-top:18px">Substitutes</h2>
+        <ul class="list" id="subs"></ul>
+      </div>
+      <div class="card" id="bench-card" hidden>
+        <h2>Rest of the team</h2>
+        <p class="muted">On the team but not on the active roster.</p>
+        <ul class="list" id="bench"></ul>
+      </div>
+      <div class="card">
+        <h2>Past members</h2>
+        <ul class="list" id="past"></ul>
+        <p class="muted" id="no-past" hidden>No one has left the team yet.</p>
+      </div>
+      <div class="card" id="leave-card" hidden>
+        <button class="danger" id="leave" type="button">Leave team</button>
+      </div>
+    </section>
+
+    <section data-panel="matches" hidden>
+      <div class="card" id="upcoming-card" hidden>
+        <h2>Coming up</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Opponent</th><th>Event</th><th>When</th></tr></thead>
+            <tbody id="upcoming"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Recent matches</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Result</th><th>Opponent</th><th>Event</th><th>Date</th></tr></thead>
+            <tbody id="recent"></tbody>
+          </table>
+        </div>
+        <p class="muted" id="no-recent" hidden>No matches played yet.</p>
+      </div>
+    </section>
+
+    <section data-panel="events" hidden>
+      <div class="card">
+        <h2>Leagues and tournaments</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Event</th><th>Type</th><th>Status</th><th>Finish</th></tr></thead>
+            <tbody id="events"></tbody>
+          </table>
+        </div>
+        <p class="muted" id="no-events" hidden>This team hasn't entered any events yet.</p>
+      </div>
+    </section>
+
+    <section data-panel="manage" hidden>
+      <div class="row" style="margin-bottom:12px">
+        <button class="small secondary" id="upload-logo" type="button">Upload team logo</button>
+        <button class="small secondary" id="remove-logo" type="button" hidden>Remove logo</button>
+      </div>
+
+      <div class="card">
+        <h2>Players</h2>
+        <p class="muted">Hand the team to another player, or remove someone.</p>
+        <ul class="list" id="manage-members"></ul>
+      </div>
+
       <div class="card lineup">
         <h2>Set the roster</h2>
         <p class="muted" id="lineup-help"></p>
@@ -87,24 +171,28 @@
         <h2>Danger zone</h2>
         <button class="danger" id="disband" type="button">Disband team</button>
       </div>
-    </div>
+    </section>
 
-    <div class="card" id="leave-card" hidden>
-      <button class="danger" id="leave" type="button">Leave team</button>
-    </div>
-  </main>
+    </main>
   <script src="/app.js"></script>
   <script>
     const teamId = new URLSearchParams(location.search).get("id");
-    const pageError = document.getElementById("page-error");
-    const pageNotice = document.getElementById("page-notice");
+    const $ = (id) => document.getElementById(id);
+    const pageError = $("page-error");
+    const pageNotice = $("page-notice");
+    const PLACE = { 1: "🏆 Champion", 2: "🥈 Runner-up", 3: "🥉 3rd place", 4: "Top 4", 8: "Top 8" };
+    const STATUS = { registration: "Signed up", in_progress: "In progress", completed: "Finished" };
+    const ROLE = { owner: "Owner", captain: "Captain", coach: "Coach", starter: "Starter", sub: "Sub", player: "Player" };
     // Anything that went wrong while creating the team from the dashboard pop-up (logo or invites).
     try {
       const problems = JSON.parse(sessionStorage.getItem("team-create-problems") || "[]");
       sessionStorage.removeItem("team-create-problems");
-      if (problems.length) document.getElementById("page-error").textContent = `Team created, but the logo didn't upload. ${problems.join(" ")} You can upload it again from this page.`;
+      if (problems.length) pageError.textContent = `Team created, but the logo didn't upload. ${problems.join(" ")} You can upload it again from the Manage tab.`;
     } catch {}
-    let data;
+    let prof;      // the public profile
+    let data;      // the owner's management details (only loaded for the owner)
+    const TABS = ["overview", "roster", "matches", "events", "manage"];
+    let tab = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
 
     async function act(fn, notice) {
       pageError.textContent = pageNotice.textContent = "";
@@ -119,27 +207,79 @@
       ];
     }
 
-    function memberItem(m) {
-      const { team, viewer } = data;
+    /** A player on the public roster: in-game name first, then their username and details. */
+    function playerItem(m) {
       return el("li", {},
         el("div", { class: "who" }, picture("user", m.id, m.avatar_at, m.username, 36),
-          el("div", {}, el("strong", {}, playerLink(m.username)), ...badges(m),
-            el("div", { class: "muted" }, m.ign ? `In-game: ${m.ign}` : "No in-game name yet", ` · Joined ${formatDate(m.joined_at)}`))),
-        viewer.is_owner && !m.is_owner
-          ? el("div", { class: "row" },
-              el("button", { class: "small secondary", onclick: () => {
-                if (confirm(`Hand the team to ${m.username}? They become the owner and you become a regular player.`))
-                  act(() => api(`/teams/${team.id}/owner`, { method: "POST", body: { userId: m.id } }), `${m.username} now owns the team.`);
-              } }, "Make owner"),
-              el("button", { class: "small danger", onclick: () => {
-                if (confirm(`Remove ${m.username} from the team?`))
-                  act(() => api(`/teams/${team.id}/members/${m.id}`, { method: "DELETE" }));
-              } }, "Remove"))
-          : null);
+          el("div", {},
+            el("strong", {}, m.ign || m.username), ...badges(m),
+            m.banned ? el("span", { class: "pill banned" }, "Banned") : null,
+            el("div", { class: "muted" }, playerLink(m.username), ...[m.play_role, m.platform, `joined ${formatDate(m.joined_at)}`].filter(Boolean).map((x) => ` · ${x}`)))));
     }
 
     function fill(id, list, empty) {
-      document.getElementById(id).replaceChildren(...(list.length ? list.map(memberItem) : [el("li", { class: "muted" }, empty)]));
+      $(id).replaceChildren(...(list.length ? list.map(playerItem) : [el("li", { class: "muted" }, empty)]));
+    }
+
+    function availableTabs() {
+      return [
+        { value: "overview", label: "Overview" },
+        { value: "roster", label: `Roster (${prof.members.length})` },
+        { value: "matches", label: "Matches" },
+        { value: "events", label: `Events (${prof.events.length})` },
+        ...(prof.viewer.is_owner ? [{ value: "manage", label: "Manage" }] : []),
+      ];
+    }
+
+    function showTab(t) {
+      const tabs = availableTabs();
+      tab = tabs.some((x) => x.value === t) ? t : "overview";
+      const box = $("team-tabs");
+      box.hidden = false;
+      box.replaceChildren(...tabs.map((o) => el("button", {
+        type: "button", role: "tab", class: "small secondary" + (o.value === tab ? " active" : ""), "aria-selected": String(o.value === tab),
+        onclick: () => { showTab(o.value); history.replaceState(null, "", location.pathname + location.search + (o.value === "overview" ? "" : `#${o.value}`)); },
+      }, o.label)));
+      document.querySelectorAll("section[data-panel]").forEach((sec) => { sec.hidden = sec.dataset.panel !== tab; });
+    }
+
+    function matchRow(m) {
+      return el("tr", {},
+        el("td", {}, el("span", { class: m.won ? "result win" : "result loss" }, m.won ? "W" : "L"), " ",
+          el("a", { href: `/match?id=${m.match_id}`, title: "Match details" }, m.score), m.forfeit ? el("span", { class: "muted" }, " (forfeit)") : null),
+        el("td", {}, opponentCell(m.opponent)),
+        el("td", {}, el("a", { href: `/event?id=${m.event_id}` }, m.event_name), m.stage ? el("span", { class: "muted" }, ` · ${m.stage}`) : null),
+        el("td", {}, formatDate(m.at)));
+    }
+
+    function opponentCell(o) {
+      if (!o) return "Disbanded team";
+      return el("span", { class: "who" }, picture("team", o.id, o.logo_at, o.tag, 24), el("span", { class: "tag" }, o.tag), el("a", { href: `/team?id=${o.id}` }, o.name));
+    }
+
+    function upcomingRow(m) {
+      return el("tr", {},
+        el("td", {}, opponentCell(m.opponent)),
+        el("td", {}, el("a", { href: `/event?id=${m.event_id}` }, m.event_name), m.stage ? el("span", { class: "muted" }, ` · ${m.stage}`) : null),
+        el("td", {}, el("a", { href: `/match?id=${m.match_id}` }, m.sched_at ? formatDateTime(m.sched_at) : "Time not set")));
+    }
+
+    /** Owner only: hand over the team or remove a player. */
+    function manageItem(m) {
+      const { team } = data;
+      return el("li", {},
+        el("div", { class: "who" }, picture("user", m.id, m.avatar_at, m.username, 32),
+          el("div", {}, el("strong", {}, m.username), ...badges(m),
+            el("div", { class: "muted" }, m.ign ? `In-game: ${m.ign}` : "No in-game name yet"))),
+        m.is_owner ? null : el("div", { class: "row" },
+          el("button", { class: "small secondary", onclick: () => {
+            if (confirm(`Hand the team to ${m.username}? They become the owner and you become a regular player.`))
+              act(() => api(`/teams/${team.id}/owner`, { method: "POST", body: { userId: m.id } }), `${m.username} now owns the team.`);
+          } }, "Make owner"),
+          el("button", { class: "small danger", onclick: () => {
+            if (confirm(`Remove ${m.username} from the team?`))
+              act(() => api(`/teams/${team.id}/members/${m.id}`, { method: "DELETE" }));
+          } }, "Remove")));
     }
 
     function renderLineup() {
@@ -160,49 +300,114 @@
     }
 
     async function render() {
-      const me = await requireLogin();
+      const me = await getMe();
       renderNav(me);
       try {
-        data = await api(`/teams/${encodeURIComponent(teamId)}`);
+        prof = await api(`/teams/${encodeURIComponent(teamId)}/profile`);
       } catch (err) {
         pageError.textContent = err.message;
         return;
       }
-      const { team, members, pending_invites, viewer } = data;
+      // A 1v1 entry is a single player: show their player profile instead.
+      if (prof.solo_username) { location.replace(`/player?u=${encodeURIComponent(prof.solo_username)}`); return; }
+      const { team, members, viewer } = prof;
       document.title = `${team.name} · CoD Amateur League`;
-      document.getElementById("logo").replaceChildren(picture("team", team.id, team.logo_at, team.tag, 56));
-      document.getElementById("team-title").replaceChildren(el("span", { class: "tag" }, team.tag), team.name);
-      const owner = members.find((m) => m.is_owner);
-      document.getElementById("team-sub").textContent =
-        `${members.length} of ${team.max_size} players · owned by ${owner ? owner.username : "?"} · created ${formatDate(team.created_at)}`;
+      $("head").hidden = false;
+      $("logo").replaceChildren(picture("team", team.id, team.logo_at, team.tag, 96));
+      $("team-title").replaceChildren(el("span", { class: "tag" }, team.tag), team.name);
+      $("team-sub").textContent = `${members.length} ${members.length === 1 ? "player" : "players"} · owned by ${team.owner || "?"} · created ${formatDate(team.created_at)}`;
+      const live = prof.events.filter((e) => e.status !== "completed");
+      $("badges").replaceChildren(...[
+        prof.trophies.some((t) => t.place === 1) ? el("span", { class: "pill live" }, `🏆 ${prof.trophies.filter((t) => t.place === 1).length}x champion`) : null,
+        live.length ? el("span", { class: "pill open" }, live.some((e) => e.status === "in_progress") ? "Competing now" : "Signed up for an event") : null,
+      ].filter(Boolean));
 
+      const actions = [];
+      if (viewer.is_member) actions.push(el("a", { class: "button small", href: `/inbox?team=${team.id}` }, "Team chat"));
+      if (viewer.logged_in && !viewer.is_owner && team.owner)
+        actions.push(el("a", { class: "button small secondary", href: `/inbox?to=${encodeURIComponent(team.owner)}` }, "Message owner"));
+      $("actions").replaceChildren(...actions);
+
+      // Overview
+      const r = prof.record;
+      const played = r.wins + r.losses;
+      $("s-record").textContent = `${r.wins}-${r.losses}`;
+      $("s-winrate").textContent = played ? `${Math.round((r.wins / played) * 100)}%` : "–";
+      $("s-maps").textContent = `${r.maps_won}-${r.maps_lost}`;
+      $("s-trophies").textContent = String(prof.trophies.filter((t) => t.place === 1).length);
+      fill("ov-lineup", members.filter((m) => m.roster_role === "starter"), "No starters picked yet.");
+      $("no-trophies").hidden = prof.trophies.length > 0;
+      $("trophies").replaceChildren(...prof.trophies.map((t) => el("li", {},
+        el("div", {}, el("strong", {}, PLACE[t.place] || `Top ${t.place}`),
+          el("div", { class: "muted" }, el("a", { href: `/event?id=${t.event_id}` }, t.event_name), ` · ${EVENT_KIND[t.kind]}${t.at ? ` · ${formatDate(t.at)}` : ""}`)))));
+      $("active-title").hidden = live.length === 0;
+      $("active").replaceChildren(...live.map((e) => el("li", {},
+        el("div", {}, el("a", { href: `/event?id=${e.id}` }, el("strong", {}, e.name)),
+          el("div", { class: "muted" }, `${EVENT_KIND[e.kind]} · ${e.status === "registration" ? "signed up" : "in progress"}`)))));
+      const next = prof.upcoming_matches[0];
+      $("ov-next-card").hidden = !next;
+      if (next) $("ov-next").replaceChildren(el("li", {},
+        el("div", {}, "vs ", opponentCell(next.opponent),
+          el("div", { class: "muted" }, el("a", { href: `/event?id=${next.event_id}` }, next.event_name), next.stage ? ` · ${next.stage}` : "", ` · ${next.sched_at ? formatDateTime(next.sched_at) : "time not set"}`)),
+        el("a", { class: "button small secondary", href: `/match?id=${next.match_id}` }, "Match page")));
+
+      // Roster
       fill("starters", members.filter((m) => m.roster_role === "starter"), "No starters picked yet.");
       fill("subs", members.filter((m) => m.roster_role === "sub"), "No substitutes picked yet.");
       const bench = members.filter((m) => !m.roster_role);
-      document.getElementById("bench-card").hidden = bench.length === 0;
+      $("bench-card").hidden = bench.length === 0;
       fill("bench", bench, "");
+      $("no-past").hidden = prof.past_members.length > 0;
+      $("past").replaceChildren(...prof.past_members.map((h) => el("li", {},
+        el("div", { class: "who" }, picture("user", h.user_id, h.avatar_at, h.username, 32),
+          el("div", {}, el("strong", {}, h.ign || h.username),
+            el("div", { class: "muted" }, playerLink(h.username), ` · ${ROLE[h.role] || "Player"} · ${formatDate(h.joined_at)} to ${formatDate(h.left_at)}`))))));
+      $("leave-card").hidden = viewer.is_owner || !viewer.is_member;
 
-      document.getElementById("logo-tools").hidden = !viewer.is_owner;
-      document.getElementById("remove-logo").hidden = !team.logo_at;
-      document.getElementById("owner-tools").hidden = !viewer.is_owner;
-      document.getElementById("leave-card").hidden = viewer.is_owner || !viewer.is_member;
-      document.getElementById("team-chat").hidden = !viewer.is_member && !viewer.is_owner;
-      document.getElementById("team-chat").href = `/inbox?team=${team.id}`;
+      // Matches
+      $("upcoming-card").hidden = prof.upcoming_matches.length === 0;
+      $("upcoming").replaceChildren(...prof.upcoming_matches.map(upcomingRow));
+      $("no-recent").hidden = prof.recent_matches.length > 0;
+      $("recent").replaceChildren(...prof.recent_matches.map(matchRow));
 
+      // Events
+      $("no-events").hidden = prof.events.length > 0;
+      $("events").replaceChildren(...prof.events.map((e) => el("tr", {},
+        el("td", {}, el("a", { href: `/event?id=${e.id}` }, e.name)),
+        el("td", {}, EVENT_KIND[e.kind] + (e.kind === "tournament" && e.team_size && e.team_size !== 4 ? ` · ${e.team_size}v${e.team_size}` : "")),
+        el("td", {}, STATUS[e.status] || e.status),
+        el("td", {}, e.place ? (PLACE[e.place] || `Top ${e.place}`) : e.status === "completed" ? "Took part" : "–"))));
+
+      // Manage (owner only): the private team details.
       if (viewer.is_owner) {
-        renderLineup();
-        document.getElementById("share-link").value = `${location.origin}/join?code=${team.join_code}`;
-        document.getElementById("no-pending").hidden = pending_invites.length > 0;
-        document.getElementById("pending").replaceChildren(
-          ...pending_invites.map((inv) =>
-            el("li", {},
-              el("span", {}, el("strong", {}, inv.username), el("span", { class: "muted" }, ` · sent ${formatDate(inv.created_at)}`)),
-              el("button", { class: "small secondary", onclick: () =>
-                act(() => api(`/teams/${team.id}/invites/${inv.id}`, { method: "DELETE" })) }, "Cancel"),
-            )),
-        );
+        try { data = await api(`/teams/${encodeURIComponent(teamId)}`); } catch (err) { pageError.textContent = err.message; data = null; }
+        if (data) {
+          const { pending_invites } = data;
+          $("remove-logo").hidden = !data.team.logo_at;
+          $("manage-members").replaceChildren(...data.members.map(manageItem));
+          renderLineup();
+          $("share-link").value = `${location.origin}/join?code=${data.team.join_code}`;
+          $("no-pending").hidden = pending_invites.length > 0;
+          $("pending").replaceChildren(
+            ...pending_invites.map((inv) =>
+              el("li", {},
+                el("span", {}, el("strong", {}, inv.username), el("span", { class: "muted" }, ` · sent ${formatDate(inv.created_at)}`)),
+                el("button", { class: "small secondary", onclick: () =>
+                  act(() => api(`/teams/${data.team.id}/invites/${inv.id}`, { method: "DELETE" })) }, "Cancel"),
+              )),
+          );
+        }
       }
+      showTab(tab);
     }
+
+    // Links to a tab (like #roster) and the browser's back button switch tabs.
+    window.addEventListener("hashchange", () => { if (prof && !prof.solo_username) showTab(location.hash.slice(1) || "overview"); });
+    document.querySelectorAll("[data-go]").forEach((a) => a.addEventListener("click", (e) => {
+      e.preventDefault();
+      showTab(a.dataset.go);
+      history.replaceState(null, "", location.pathname + location.search + `#${a.dataset.go}`);
+    }));
 
     document.getElementById("save-lineup").addEventListener("click", async () => {
       const box = document.getElementById("lineup-error");

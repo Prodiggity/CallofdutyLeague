@@ -424,3 +424,176 @@ profiles.get("/free-agents", async (c) => {
     })),
   });
 });
+
+// ---- Public team profile (/team?id=N): anyone can view it, logged in or not ----
+/** How many past members a team profile lists. */
+const MAX_PAST_MEMBERS = 20;
+
+profiles.get("/teams/:id/profile", async (c) => {
+  const db = c.env.DB;
+  const viewer = c.get("user");
+  const teamId = Number(c.req.param("id"));
+  if (!Number.isInteger(teamId) || teamId <= 0) return fail(c, 404, "Team not found.");
+  const team = await db
+    .prepare(
+      `SELECT t.id, t.name, t.tag, t.logo_at, t.created_at, t.owner_id, t.captain_id, t.coach_id, su.username AS solo_username
+         FROM teams t LEFT JOIN users su ON su.id = t.solo_user_id WHERE t.id = ?`,
+    )
+    .bind(teamId)
+    .first<{ id: number; name: string; tag: string; logo_at: number | null; created_at: number; owner_id: number; captain_id: number; coach_id: number | null; solo_username: string | null }>();
+  if (!team) return fail(c, 404, "Team not found.");
+  // A 1v1 entry is just one player: their player profile is the page to show.
+  if (team.solo_username) return c.json({ solo_username: team.solo_username });
+
+  const [members, past] = await Promise.all([
+    db
+      .prepare(
+        `SELECT u.id, u.username, u.ign, u.avatar_at, u.platform, u.play_role, u.banned_until, m.roster_role, m.joined_at
+           FROM team_members m JOIN users u ON u.id = m.user_id
+          WHERE m.team_id = ?
+          ORDER BY CASE m.roster_role WHEN 'starter' THEN 0 WHEN 'sub' THEN 1 ELSE 2 END, m.joined_at`,
+      )
+      .bind(team.id)
+      .all<{ id: number; username: string; ign: string | null; avatar_at: number | null; platform: string | null; play_role: string | null; banned_until: number | null; roster_role: string | null; joined_at: number }>(),
+    db
+      .prepare(
+        `SELECT h.user_id, u.username, u.ign, u.avatar_at, h.role, h.joined_at, h.left_at
+           FROM team_history h JOIN users u ON u.id = h.user_id
+          WHERE h.team_id = ? AND h.user_id NOT IN (SELECT user_id FROM team_members WHERE team_id = ?)
+          ORDER BY h.left_at DESC LIMIT 200`,
+      )
+      .bind(team.id, team.id)
+      .all<{ user_id: number; username: string; ign: string | null; avatar_at: number | null; role: string; joined_at: number; left_at: number }>(),
+  ]);
+
+  // Every finished match the team played (byes don't count).
+  const played = (
+    await db
+      .prepare(
+        `SELECT m.id, m.event_id, m.round, m.team1_id, m.team2_id, m.score1, m.score2, m.winner_id, m.is_bye, m.status, m.updated_at,
+                m.stage, m.bracket, m.label, m.forfeit_team_id, e.name AS event_name, e.kind
+           FROM matches m JOIN events e ON e.id = m.event_id
+          WHERE m.status = 'completed' AND m.is_bye = 0 AND (m.team1_id = ?1 OR m.team2_id = ?1)
+          ORDER BY m.updated_at DESC LIMIT 2000`,
+      )
+      .bind(team.id)
+      .all<MatchRow & { event_name: string; kind: string; forfeit_team_id: number | null }>()
+  ).results;
+  const record = { wins: 0, losses: 0, maps_won: 0, maps_lost: 0 };
+  for (const m of played) {
+    const first = m.team1_id === team.id;
+    const [us, them] = first ? [m.score1 ?? 0, m.score2 ?? 0] : [m.score2 ?? 0, m.score1 ?? 0];
+    if (m.winner_id === team.id) record.wins++;
+    else record.losses++;
+    record.maps_won += us;
+    record.maps_lost += them;
+  }
+
+  // Matches still to play, where both sides are known.
+  const upcoming = (
+    await db
+      .prepare(
+        `SELECT m.id, m.event_id, m.round, m.team1_id, m.team2_id, m.stage, m.label, m.sched_at, m.ready_at, e.name AS event_name, e.kind
+           FROM matches m JOIN events e ON e.id = m.event_id
+          WHERE m.status = 'pending' AND m.is_bye = 0 AND e.status = 'in_progress'
+            AND m.team1_id IS NOT NULL AND m.team2_id IS NOT NULL AND (m.team1_id = ?1 OR m.team2_id = ?1)
+          ORDER BY COALESCE(m.sched_at, m.ready_at, 0), m.round, m.id LIMIT 10`,
+      )
+      .bind(team.id)
+      .all<{ id: number; event_id: number; round: number; team1_id: number; team2_id: number; stage: string | null; label: string | null; sched_at: number | null; ready_at: number | null; event_name: string; kind: string }>()
+  ).results;
+
+  const recentRows = played.slice(0, 10);
+  const oppIds = [
+    ...recentRows.map((m) => (m.team1_id === team.id ? m.team2_id : m.team1_id)),
+    ...upcoming.map((m) => (m.team1_id === team.id ? m.team2_id : m.team1_id)),
+  ].filter((x): x is number => x !== null);
+  const opps = new Map(
+    (
+      await db
+        .prepare(
+          `SELECT t.id, COALESCE(su.username, t.name) AS name, t.tag, t.logo_at FROM teams t LEFT JOIN users su ON su.id = t.solo_user_id
+            WHERE t.id IN (SELECT value FROM json_each(?))`,
+        )
+        .bind(JSON.stringify([...new Set(oppIds)]))
+        .all<{ id: number; name: string; tag: string; logo_at: number | null }>()
+    ).results.map((t) => [t.id, t]),
+  );
+  const stageOf = (m: { label: string | null; kind: string; stage: string | null; round: number }) =>
+    m.label ?? (m.kind === "league" && m.stage !== "playoff" ? `Week ${m.round}` : null);
+
+  // Every event the team entered, with where it finished in the ones that are over.
+  const entered = (
+    await db
+      .prepare(
+        `SELECT e.id, e.name, e.kind, e.status, e.champion_id, e.team_size, et.registered_at
+           FROM event_teams et JOIN events e ON e.id = et.event_id
+          WHERE et.team_id = ? ORDER BY CASE e.status WHEN 'in_progress' THEN 0 WHEN 'registration' THEN 1 ELSE 2 END, et.registered_at DESC`,
+      )
+      .bind(team.id)
+      .all<{ id: number; name: string; kind: string; status: string; champion_id: number | null; team_size: number | null; registered_at: number }>()
+  ).results;
+  const events = [];
+  const trophies = [];
+  for (const e of entered) {
+    let place: number | null = null;
+    let finishedAt: number | null = null;
+    if (e.status === "completed") {
+      const all = (
+        await db
+          .prepare("SELECT id, event_id, round, team1_id, team2_id, score1, score2, winner_id, is_bye, status, updated_at, stage, bracket, label FROM matches WHERE event_id = ?")
+          .bind(e.id)
+          .all<MatchRow>()
+      ).results;
+      finishedAt = all.length ? Math.max(...all.map((m) => m.updated_at)) : null;
+      place = placements(e.kind, e.champion_id, all).get(team.id) ?? null;
+      if (place) trophies.push({ event_id: e.id, event_name: e.name, kind: e.kind, place, at: finishedAt });
+    }
+    events.push({ id: e.id, name: e.name, kind: e.kind, status: e.status, team_size: e.team_size, place, registered_at: e.registered_at, finished_at: finishedAt });
+  }
+  trophies.sort((a, b) => a.place - b.place || (b.at ?? 0) - (a.at ?? 0));
+
+  const isMember = !!viewer && members.results.some((m) => m.id === viewer.id);
+  const owner = members.results.find((m) => m.id === team.owner_id);
+  return c.json({
+    team: { id: team.id, name: team.name, tag: team.tag, logo_at: team.logo_at, created_at: team.created_at, owner: owner?.username ?? null },
+    members: members.results.map((m) => ({
+      id: m.id,
+      username: m.username,
+      ign: m.ign,
+      avatar_at: m.avatar_at,
+      platform: m.platform ? PLATFORMS[m.platform as keyof typeof PLATFORMS] ?? null : null,
+      play_role: m.play_role ? PLAY_ROLES[m.play_role as keyof typeof PLAY_ROLES] ?? null : null,
+      banned: isBanned(m.banned_until),
+      roster_role: m.roster_role,
+      joined_at: m.joined_at,
+      is_owner: m.id === team.owner_id,
+      is_captain: m.id === team.captain_id,
+      is_coach: m.id === team.coach_id,
+    })),
+    // Each past member once (their latest spell). Only tracked since past teams came in.
+    past_members: past.results.filter((h, i, all) => all.findIndex((x) => x.user_id === h.user_id) === i).slice(0, MAX_PAST_MEMBERS),
+    record,
+    recent_matches: recentRows.map((m) => {
+      const first = m.team1_id === team.id;
+      const opp = first ? m.team2_id : m.team1_id;
+      const [us, them] = first ? [m.score1 ?? 0, m.score2 ?? 0] : [m.score2 ?? 0, m.score1 ?? 0];
+      return {
+        match_id: m.id, event_id: m.event_id, event_name: m.event_name, stage: stageOf(m),
+        opponent: opp ? opps.get(opp) ?? null : null, score: `${us}-${them}`, won: m.winner_id === team.id,
+        forfeit: m.forfeit_team_id !== null, at: m.updated_at,
+      };
+    }),
+    upcoming_matches: upcoming.map((m) => {
+      const opp = m.team1_id === team.id ? m.team2_id : m.team1_id;
+      return { match_id: m.id, event_id: m.event_id, event_name: m.event_name, stage: stageOf(m), opponent: opps.get(opp) ?? null, sched_at: m.sched_at };
+    }),
+    events,
+    trophies,
+    viewer: {
+      logged_in: !!viewer,
+      is_member: isMember,
+      is_owner: !!viewer && viewer.id === team.owner_id,
+    },
+  });
+});
