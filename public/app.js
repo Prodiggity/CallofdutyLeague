@@ -86,6 +86,7 @@ function renderNav(me) {
   nav.append(
     el("a", { href: "/leagues", ...(here === "/leagues" ? { "aria-current": "page" } : {}) }, "Leagues"),
     el("a", { href: "/tournaments", ...(here === "/tournaments" ? { "aria-current": "page" } : {}) }, "Tournaments"),
+    el("a", { href: "/free-agents", ...(here === "/free-agents" ? { "aria-current": "page" } : {}) }, "Free Agents"),
   );
   if (me) {
     nav.append(

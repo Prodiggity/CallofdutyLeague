@@ -249,3 +249,15 @@ ul.chips li { background: var(--panel-2); border: 1px solid var(--border); borde
 .result.win { background: var(--ok); color: #111; }
 .result.loss { background: var(--danger); color: #111; }
 a.player-link { color: inherit; }
+
+/* Free Agents page */
+.filters { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 10px 14px; }
+.filters label { margin: 0; }
+@media (max-width: 560px) { .filters { grid-template-columns: 1fr; } }
+.agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 14px; }
+.agent { display: flex; flex-direction: column; gap: 8px; margin: 0; }
+.agent-tags .pill:first-child { margin-left: 0; }
+.agent-tags a.pill { text-decoration: none; }
+.agent-bio { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-action { margin-top: auto; }
+.agent-action select { width: auto; flex: 1 1 auto; min-width: 0; }

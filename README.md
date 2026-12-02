@@ -11,6 +11,9 @@ A hub where amateur Call of Duty players sign up, build teams, and compete in le
   for a player if they were on that team when it happened (past teams are recorded automatically from now on). Team owners can invite
   the player from their profile. Players edit their details in Settings. Usernames across the site link to profiles. The username in
   the menu opens your dashboard, with your unread notification count next to it.
+- **Free Agents** (`/free-agents`, public, in the top menu): every player with "Looking for team" switched on in Settings, with
+  picture, username, in-game name, platform, role, current team tags and bio. Search by name and filter by platform and role.
+  Team owners can invite a player straight from the list. Banned players are hidden until their ban ends.
 - **Teams:** created from the dashboard's "Create team" pop-up (name, tag, optional logo and players to invite, all checked before the team is made). Whoever creates a team is its **owner**. The owner invites players (by username or share link), removes players, hands the team
   to someone else, uploads the team logo, disbands the team, and sets the **active roster**: 4 starters and up to 2 substitutes (the owner
   can include themselves). The owner also picks the **captain** (must be on the active roster) and an optional **coach** (a different player).

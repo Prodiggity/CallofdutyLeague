@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Free Agents · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main class="wide">
+    <h1>Free Agents</h1>
+    <p class="muted">Players looking for a team. Switch on "Looking for team" in your <a href="/settings">Settings</a> to be listed here, and switch it off to come off the list.</p>
+    <p class="error" id="page-error" role="alert"></p>
+    <p class="notice" id="page-notice"></p>
+
+    <div class="card filters">
+      <label>Search<input id="q" type="search" placeholder="Username or in-game name"></label>
+      <label>Platform<select id="f-platform"><option value="">Any platform</option></select></label>
+      <label>Role<select id="f-role"><option value="">Any role</option></select></label>
+    </div>
+
+    <p class="muted" id="count"></p>
+    <div class="agents" id="agents"></div>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let data = null;
+
+    function card(p) {
+      const parts = [];
+      if (p.platform) parts.push(el("span", { class: "pill" }, data.platforms[p.platform]));
+      if (p.play_role) parts.push(el("span", { class: "pill" }, data.play_roles[p.play_role]));
+      for (const t of p.teams) parts.push(el("a", { class: "pill", href: `/team?id=${t.id}`, title: "Current team" }, t.tag));
+
+      let action = null;
+      if (p.is_self) action = el("a", { class: "button small secondary", href: "/settings" }, "Edit profile");
+      else if (p.invite_teams.length) {
+        const select = el("select", { "aria-label": `Team to invite ${p.username} to` },
+          ...p.invite_teams.map((t) => el("option", { value: t.id }, `[${t.tag}] ${t.name}`)));
+        action = el("div", { class: "row" }, select, el("button", { class: "small", type: "button", onclick: async () => {
+          $("page-error").textContent = $("page-notice").textContent = "";
+          try {
+            await api(`/teams/${select.value}/invites`, { method: "POST", body: { username: p.username } });
+            $("page-notice").textContent = `Invite sent to ${p.username}.`;
+            await load();
+          } catch (err) { $("page-error").textContent = err.message; }
+        } }, "Invite"));
+      }
+
+      return el("div", { class: "card agent" },
+        el("div", { class: "who" }, picture("user", p.id, p.avatar_at, p.username, 56),
+          el("div", {},
+            el("div", {}, playerLink(p.username, el("strong", {}, p.username))),
+            el("div", { class: "muted" }, p.ign ? `In-game: ${p.ign}` : "No in-game name yet"))),
+        el("div", { class: "agent-tags" }, ...parts),
+        p.bio ? el("p", { class: "agent-bio" }, p.bio) : null,
+        action ? el("div", { class: "agent-action" }, action) : null);
+    }
+
+    function draw() {
+      const q = $("q").value.trim().toLowerCase();
+      const platform = $("f-platform").value;
+      const role = $("f-role").value;
+      const list = data.players.filter((p) =>
+        (!q || p.username.toLowerCase().includes(q) || (p.ign || "").toLowerCase().includes(q)) &&
+        (!platform || p.platform === platform) &&
+        (!role || p.play_role === role));
+      $("count").textContent = data.players.length === 0
+        ? "Nobody is looking for a team right now."
+        : `${list.length} of ${data.players.length} free agent${data.players.length === 1 ? "" : "s"}`;
+      $("agents").replaceChildren(...list.map(card));
+    }
+
+    async function load() {
+      data = await api("/free-agents");
+      draw();
+    }
+
+    (async () => {
+      renderNav(await getMe());
+      try {
+        await load();
+      } catch (err) { $("page-error").textContent = err.message; return; }
+      for (const [id, options] of [["f-platform", data.platforms], ["f-role", data.play_roles]])
+        $(id).append(...Object.entries(options).map(([v, label]) => el("option", { value: v }, label)));
+      for (const id of ["q", "f-platform", "f-role"]) $(id).addEventListener("input", draw);
+    })();
+  </script>
+</body>
+</html>
