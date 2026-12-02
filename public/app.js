@@ -255,3 +255,21 @@ async function showRules() {
     document.getElementById("rules-meta").textContent = err.message;
   }
 }
+
+/** A tournament's game mode: one mode for every map, or all 3 in the CDL order. Teams pick maps from the CDL pool. */
+const GAME_MODES = { hardpoint: "Hardpoint", snd: "Search and Destroy", hijack: "Hijack" };
+/** The mode for a series of this length in this event (e.g. a longer grand final). */
+function modeFor(e, bestOf) {
+  if (!e.game_mode) return null;
+  if (bestOf >= 5) return "all 3 modes";
+  if (e.game_mode === "all") return bestOf === 1 ? "Hardpoint (CDL game 1)" : "all 3 modes";
+  return `${GAME_MODES[e.game_mode] || e.game_mode} only`;
+}
+
+function modeText(e, short = false) {
+  if (!e.game_mode) return null;
+  if (e.game_mode === "all") return short ? "All 3 modes" : "all 3 modes in the CDL order";
+  const mode = GAME_MODES[e.game_mode] || e.game_mode;
+  if (short) return `${mode} only`;
+  return e.best_of === 1 ? `${mode} (teams pick a CDL ${mode} map)` : `${mode} only (teams pick CDL ${mode} maps)`;
+}

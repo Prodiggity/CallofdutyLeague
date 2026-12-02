@@ -29,7 +29,7 @@ interface Conversation {
 
 /** The ids of every conversation a player can read. Team and match chats must exist already. */
 const ACCESSIBLE = `
-  my_teams AS (SELECT team_id FROM team_members WHERE user_id = ?1),
+  my_teams AS (SELECT team_id FROM team_members WHERE user_id = ?1 UNION SELECT id FROM teams WHERE solo_user_id = ?1),
   acc AS (
     SELECT id FROM conversations WHERE kind = 'dm' AND (user_a = ?1 OR user_b = ?1)
     UNION SELECT id FROM conversations WHERE kind = 'team' AND team_id IN (SELECT team_id FROM my_teams)
@@ -70,8 +70,8 @@ async function ensureChats(db: D1Database, userId: number) {
         `INSERT OR IGNORE INTO conversations (kind, match_id, created_at)
          SELECT 'match', m.id, ?2 FROM matches m
           WHERE m.status = 'pending' AND m.is_bye = 0 AND m.team1_id IS NOT NULL AND m.team2_id IS NOT NULL
-            AND (m.team1_id IN (SELECT team_id FROM team_members WHERE user_id = ?1)
-              OR m.team2_id IN (SELECT team_id FROM team_members WHERE user_id = ?1))`,
+            AND (m.team1_id IN (SELECT team_id FROM team_members WHERE user_id = ?1 UNION SELECT id FROM teams WHERE solo_user_id = ?1)
+              OR m.team2_id IN (SELECT team_id FROM team_members WHERE user_id = ?1 UNION SELECT id FROM teams WHERE solo_user_id = ?1))`,
       )
       .bind(userId, now),
   ]);
@@ -117,7 +117,8 @@ async function describe(db: D1Database, user: User, conv: Conversation) {
     .prepare(
       `SELECT m.id, m.event_id, m.team1_id, m.team2_id, m.status, e.name AS event_name, e.organizer_id,
               t1.name AS team1_name, t1.tag AS team1_tag, t2.name AS team2_name, t2.tag AS team2_tag,
-              EXISTS (SELECT 1 FROM team_members tm WHERE tm.user_id = ?2 AND tm.team_id IN (m.team1_id, m.team2_id)) AS player,
+              (EXISTS (SELECT 1 FROM team_members tm WHERE tm.user_id = ?2 AND tm.team_id IN (m.team1_id, m.team2_id))
+                OR EXISTS (SELECT 1 FROM teams st WHERE st.solo_user_id = ?2 AND st.id IN (m.team1_id, m.team2_id))) AS player,
               EXISTS (SELECT 1 FROM event_admins ea WHERE ea.event_id = m.event_id AND ea.user_id = ?2) AS event_admin
          FROM matches m JOIN events e ON e.id = m.event_id
          LEFT JOIN teams t1 ON t1.id = m.team1_id LEFT JOIN teams t2 ON t2.id = m.team2_id
@@ -216,7 +217,8 @@ messages.get("/chats/match/:matchId", async (c) => {
   const m = await db
     .prepare(
       `SELECT m.id, m.team1_id, m.team2_id, m.is_bye,
-              EXISTS (SELECT 1 FROM team_members tm WHERE tm.user_id = ?2 AND tm.team_id IN (m.team1_id, m.team2_id)) AS player,
+              (EXISTS (SELECT 1 FROM team_members tm WHERE tm.user_id = ?2 AND tm.team_id IN (m.team1_id, m.team2_id))
+                OR EXISTS (SELECT 1 FROM teams st WHERE st.solo_user_id = ?2 AND st.id IN (m.team1_id, m.team2_id))) AS player,
               (e.organizer_id = ?2 OR EXISTS (SELECT 1 FROM event_admins ea WHERE ea.event_id = m.event_id AND ea.user_id = ?2)) AS official
          FROM matches m JOIN events e ON e.id = m.event_id WHERE m.id = ?1`,
     )

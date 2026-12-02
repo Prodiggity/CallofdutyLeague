@@ -5,6 +5,7 @@ import type { AppEnv, User } from "./types";
 import { fail, readJson } from "./util";
 import { dependents, doubleElimination, finalMatch, resolvePlayoffs, singleElimination, srcToText } from "./playoffs";
 import type { PMatch, PlanMatch } from "./playoffs";
+import { GAME_MODES } from "./rules";
 
 // Leagues: teams are split into one or more groups; every team plays every other team in its group
 // once, ranked in a standings table per group. A league can end with playoffs (single or double
@@ -50,6 +51,8 @@ interface EventRow {
   playoff_reset: number;
   phase: "group" | "playoffs" | null;
   final_best_of: number | null;
+  game_mode: string | null; // tournaments: 'hardpoint', 'snd', 'hijack' or 'all' (CDL mode order); leagues: null
+  team_size: number; // players per side: 4 (leagues always), or 3, 2 or 1 for tournaments
 }
 
 interface MatchRow {
@@ -293,22 +296,47 @@ function groupStandings(event: EventRow, teams: { team_id: number; group_no: num
   return out;
 }
 
+export const TEAM_SIZES = [4, 3, 2, 1];
+
+/** True when the event records which players compete for each entry (tournaments signed up since formats came in). */
+async function usesPicks(db: D1Database, eventId: number) {
+  return !!(await db.prepare("SELECT 1 AS x FROM event_players WHERE event_id = ? LIMIT 1").bind(eventId).first());
+}
+
+/** A player's hidden 1v1 "team" (created the first time they enter a 1v1). */
+async function soloTeam(db: D1Database, user: { id: number; username: string }) {
+  const found = await db.prepare("SELECT id FROM teams WHERE solo_user_id = ?").bind(user.id).first<{ id: number }>();
+  if (found) return found.id;
+  // Real team names can't contain brackets, so this name never clashes with one.
+  const tag = user.username.replace(/[^A-Za-z0-9]/g, "").slice(0, 4).toUpperCase() || "1V1";
+  const row = await db
+    .prepare(
+      `INSERT INTO teams (name, tag, captain_id, owner_id, join_code, created_at, solo_user_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+    )
+    .bind(`${user.username} (1v1)`, tag, user.id, user.id, `solo-${user.id}-${crypto.randomUUID()}`, Date.now(), user.id)
+    .first<{ id: number }>();
+  return row!.id;
+}
+
 // ---- List events (anyone, logged in or not) ----
 events.get("/events", async (c) => {
   const user = c.get("user");
   const rows = await c.env.DB.prepare(
     `SELECT e.id, e.kind, e.name, e.game, e.max_teams, e.best_of, e.starts_at, e.status, e.created_at,
-            e.groups, e.weeks, e.playoff_format, u.username AS organizer,
+            e.groups, e.weeks, e.playoff_format, e.team_size, e.game_mode, u.username AS organizer,
             (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
-            ct.name AS champion_name, ct.tag AS champion_tag
+            COALESCE(cu.username, ct.name) AS champion_name, ct.tag AS champion_tag
        FROM events e
        JOIN users u ON u.id = e.organizer_id
        LEFT JOIN teams ct ON ct.id = e.champion_id
+       LEFT JOIN users cu ON cu.id = ct.solo_user_id
       ORDER BY CASE e.status WHEN 'registration' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END,
                COALESCE(e.starts_at, e.created_at) DESC
       LIMIT 200`,
   ).all();
-  return c.json({ events: rows.results, can_create: { league: canCreate(user, "league"), tournament: canCreate(user, "tournament") }, limits: LIMITS, best_of_options: BEST_OF, default_best_of: DEFAULT_BEST_OF, final_best_of_options: FINAL_BEST_OF });
+  return c.json({ events: rows.results, can_create: { league: canCreate(user, "league"), tournament: canCreate(user, "tournament") }, limits: LIMITS, best_of_options: BEST_OF, default_best_of: DEFAULT_BEST_OF, final_best_of_options: FINAL_BEST_OF,
+    game_modes: GAME_MODES });
 });
 
 // ---- Create an event ----
@@ -336,10 +364,41 @@ events.post("/events", requireUser, async (c) => {
   const bestOf = Number(body.best_of ?? DEFAULT_BEST_OF[kind]);
   if (!(BEST_OF[kind] as readonly number[]).includes(bestOf))
     return fail(c, 400, kind === "league" ? "League matches must be best of 5 or 7." : "Matches must be best of 1, 3, 5 or 7.");
+  // Tournaments can be 4v4, 3v3, 2v2 or 1v1. Leagues are always 4v4 with subs.
+  const teamSize = kind === "tournament" ? Number(body.team_size ?? 4) : 4;
+  if (!TEAM_SIZES.includes(teamSize)) return fail(c, 400, "Choose 4v4, 3v3, 2v2 or 1v1.");
+  // Richard's rule: 1v1, 2v2 and 3v3 tournaments play best of 1 or 3 only (grand final included).
+  const shortOnly = kind === "tournament" && teamSize < 4;
+  if (shortOnly && bestOf > 3) return fail(c, 400, `${teamSize}v${teamSize} tournaments are best of 1 or best of 3.`);
   let finalBestOf: number | null = null;
   if (league && league.format !== "none") {
     finalBestOf = Number(body.final_best_of ?? bestOf);
     if (!FINAL_BEST_OF.includes(finalBestOf)) return fail(c, 400, "The grand final must be best of 5 or 7.");
+  }
+  // Tournaments: single elimination (default) or double elimination. Double gets a grand final whose
+  // length the host picks from any of the best-of options, and an optional bracket reset.
+  let tourneyFormat: "single" | "double" = "single";
+  let tourneyReset = 1;
+  if (kind === "tournament") {
+    const f = String(body.playoff_format ?? "single");
+    if (f !== "single" && f !== "double") return fail(c, 400, "Choose single or double elimination.");
+    tourneyFormat = f;
+    if (f === "double") {
+      finalBestOf = Number(body.final_best_of ?? bestOf);
+      if (!(BEST_OF.tournament as readonly number[]).includes(finalBestOf)) return fail(c, 400, "The grand final must be best of 1, 3, 5 or 7.");
+      if (shortOnly && finalBestOf > 3) return fail(c, 400, `In a ${teamSize}v${teamSize} tournament the grand final is best of 1 or best of 3.`);
+      tourneyReset = body.playoff_reset === false || body.playoff_reset === 0 || body.playoff_reset === "0" ? 0 : 1;
+    }
+  }
+  // Tournaments: a best of 1 plays one mode; a best of 3 plays one mode on every map or all 3 in the
+  // CDL mode order; best of 5 and 7 always play all 3 (Richard's choice). Teams agree on maps from the
+  // CDL pool. Leagues always follow the CDL mode order.
+  let gameMode: string | null = null;
+  if (kind === "tournament") {
+    gameMode = bestOf >= 5 ? "all" : String(body.game_mode ?? "");
+    if (bestOf === 1 && !["hardpoint", "snd", "hijack"].includes(gameMode))
+      return fail(c, 400, "A best of 1 needs one game mode: Hardpoint, Search and Destroy or Hijack.");
+    if (!(gameMode in GAME_MODES)) return fail(c, 400, "Choose the game mode: Hardpoint, Search and Destroy, Hijack or all 3.");
   }
   let startsAt: number | null = null;
   if (body.starts_at !== undefined && body.starts_at !== null && body.starts_at !== "") {
@@ -349,12 +408,13 @@ events.post("/events", requireUser, async (c) => {
 
   const row = await c.env.DB.prepare(
     `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
-                         groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+                         groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
     .bind(
       kind, name, game, description, maxTeams, bestOf, startsAt, user.id, Date.now(),
-      league?.groups ?? 1, league?.weeks ?? null, league?.format ?? "none", league?.wb ?? 0, league?.lb ?? 0, league?.reset ?? 1, finalBestOf,
+      league?.groups ?? 1, league?.weeks ?? null, league?.format ?? (tourneyFormat === "double" ? "double" : "none"), league?.wb ?? 0, league?.lb ?? 0,
+      league?.reset ?? tourneyReset, finalBestOf, teamSize, gameMode,
     )
     .first<{ id: number }>();
   return c.json({ event: { id: row!.id } }, 201);
@@ -367,20 +427,30 @@ events.get("/events/:id", async (c) => {
   if (!event) return fail(c, 404, "Event not found.");
   const db = c.env.DB;
 
+  // The viewer's teams, plus their hidden 1v1 entry if they have one.
   const memberOf = user
-    ? await db.prepare("SELECT team_id FROM team_members WHERE user_id = ?").bind(user.id).all<{ team_id: number }>()
+    ? await db
+        .prepare("SELECT team_id FROM team_members WHERE user_id = ?1 UNION SELECT id FROM teams WHERE solo_user_id = ?1")
+        .bind(user.id)
+        .all<{ team_id: number }>()
     : { results: [] as { team_id: number }[] };
   const admins = await db
     .prepare("SELECT u.id, u.username FROM event_admins a JOIN users u ON u.id = a.user_id WHERE a.event_id = ? ORDER BY a.added_at")
     .bind(event.id)
     .all<{ id: number; username: string }>();
-  // Active rosters (starters and subs) with in-game names, so teams can check who is in the lobby.
+  // Lineups with in-game names, so teams can check who is in the lobby. Tournaments show the
+  // players picked at sign-up; leagues (and older tournaments) show the active roster.
+  const picks = await usesPicks(db, event.id);
   const rosterRows = await db
     .prepare(
-      `SELECT m.team_id, u.username, u.ign, m.roster_role
-         FROM event_teams et JOIN team_members m ON m.team_id = et.team_id JOIN users u ON u.id = m.user_id
-        WHERE et.event_id = ? AND m.roster_role IS NOT NULL
-        ORDER BY m.team_id, CASE m.roster_role WHEN 'starter' THEN 0 ELSE 1 END, u.username`,
+      picks
+        ? `SELECT p.team_id, u.username, u.ign, 'starter' AS roster_role
+             FROM event_players p JOIN users u ON u.id = p.user_id
+            WHERE p.event_id = ? ORDER BY p.team_id, u.username`
+        : `SELECT m.team_id, u.username, u.ign, m.roster_role
+             FROM event_teams et JOIN team_members m ON m.team_id = et.team_id JOIN users u ON u.id = m.user_id
+            WHERE et.event_id = ? AND m.roster_role IS NOT NULL
+            ORDER BY m.team_id, CASE m.roster_role WHEN 'starter' THEN 0 ELSE 1 END, u.username`,
     )
     .bind(event.id)
     .all<{ team_id: number; username: string; ign: string | null; roster_role: string }>();
@@ -390,19 +460,21 @@ events.get("/events/:id", async (c) => {
     db.prepare("SELECT username FROM users WHERE id = ?").bind(event.organizer_id).first<{ username: string }>(),
     db
       .prepare(
-        `SELECT t.id, t.name, t.tag, t.logo_at, et.seed, et.group_no, et.registered_at,
-                (SELECT COUNT(*) FROM team_members m WHERE m.team_id = t.id) AS member_count
+        `SELECT t.id, COALESCE(su.username, t.name) AS name, t.tag, t.logo_at, et.seed, et.group_no, et.registered_at,
+                (SELECT COUNT(*) FROM team_members m WHERE m.team_id = t.id) AS member_count,
+                su.username AS solo_username, su.avatar_at AS solo_avatar_at, t.solo_user_id
            FROM event_teams et JOIN teams t ON t.id = et.team_id
+           LEFT JOIN users su ON su.id = t.solo_user_id
           WHERE et.event_id = ?
           ORDER BY COALESCE(et.seed, 9999), et.registered_at`,
       )
       .bind(event.id)
-      .all<{ id: number; name: string; tag: string; logo_at: number | null; seed: number | null; group_no: number | null; registered_at: number; member_count: number }>(),
+      .all<{ id: number; name: string; tag: string; logo_at: number | null; seed: number | null; group_no: number | null; registered_at: number; member_count: number; solo_username: string | null; solo_avatar_at: number | null; solo_user_id: number | null }>(),
     db.prepare("SELECT * FROM matches WHERE event_id = ? ORDER BY round, slot").bind(event.id).all<MatchRow>(),
     user
       ? db
-          .prepare("SELECT id, name, tag FROM teams WHERE owner_id = ? OR captain_id = ? ORDER BY name")
-          .bind(user.id, user.id)
+          .prepare("SELECT id, name, tag FROM teams WHERE (owner_id = ?1 OR captain_id = ?1) AND solo_user_id IS NULL ORDER BY name")
+          .bind(user.id)
           .all<{ id: number; name: string; tag: string }>()
       : Promise.resolve({ results: [] as { id: number; name: string; tag: string }[] }),
   ]);
@@ -410,6 +482,19 @@ events.get("/events/:id", async (c) => {
   const teams = teamRows.results;
   const registered = new Set(teams.map((t) => t.id));
   const matches = matchRows.results;
+  // Starters of the viewer's teams, so the sign-up box can ask which of them will play (team tournaments).
+  const starters: Record<number, { id: number; username: string; ign: string | null; banned: boolean }[]> = {};
+  if (event.kind === "tournament" && event.team_size > 1 && event.status === "registration" && myTeams.results.length) {
+    const rows = await db
+      .prepare(
+        `SELECT m.team_id, u.id, u.username, u.ign, u.banned_until FROM team_members m JOIN users u ON u.id = m.user_id
+          WHERE m.roster_role = 'starter' AND m.team_id IN (SELECT value FROM json_each(?)) ORDER BY u.username`,
+      )
+      .bind(JSON.stringify(myTeams.results.map((t) => t.id)))
+      .all<{ team_id: number; id: number; username: string; ign: string | null; banned_until: number | null }>();
+    for (const r of rows.results) (starters[r.team_id] ??= []).push({ id: r.id, username: r.username, ign: r.ign, banned: isBanned(r.banned_until) });
+  }
+  const soloId = user ? (await db.prepare("SELECT id FROM teams WHERE solo_user_id = ?").bind(user.id).first<{ id: number }>())?.id : undefined;
 
   return c.json({
     event: { ...event, organizer: organizer?.username ?? "unknown" },
@@ -429,7 +514,10 @@ events.get("/events/:id", async (c) => {
       // The host and event admins can read the match chats (site admins only see reported messages).
       match_chat_official: !!user && (event.organizer_id === user.id || (await isEventAdmin(c, user, event))),
       member_team_ids: memberOf.results.map((r) => r.team_id),
-      captain_teams: myTeams.results.map((t) => ({ ...t, registered: registered.has(t.id) })),
+      captain_teams: myTeams.results.map((t) => ({ ...t, registered: registered.has(t.id), starters: starters[t.id] ?? [] })),
+      // 1v1: whether the viewer has entered on their own, and their entry's id.
+      solo_entry_id: soloId !== undefined && registered.has(soloId) ? soloId : null,
+      has_ign: !!user?.ign,
     },
   });
 });
@@ -438,56 +526,107 @@ events.get("/events/:id", async (c) => {
 // player is one of its starters or subs.
 const BLOCK_TEAMS_WITH_BANNED_PLAYERS = true;
 
-// ---- Captain signs a team up ----
+// ---- Sign up: a team (owner or captain picks who plays in a tournament), or yourself for a 1v1 ----
 events.post("/events/:id/teams", requireUser, async (c) => {
   const user = c.get("user")!;
   const event = await getEvent(c, idParam(c, "id"));
   if (!event) return fail(c, 404, "Event not found.");
   if (event.status !== "registration") return fail(c, 409, "Sign-ups for this event are closed.");
   const body = await readJson(c);
-  const teamId = Number(body.teamId);
   const db = c.env.DB;
+  if (isBanned(user.banned_until)) return fail(c, 403, bannedMessage(user));
+  if (!user.ign) return fail(c, 403, "Add your in-game name in Settings before signing up.");
+  const full = async () => {
+    const count = await db.prepare("SELECT COUNT(*) AS n FROM event_teams WHERE event_id = ?").bind(event.id).first<{ n: number }>();
+    return event.max_teams > 0 && (count?.n ?? 0) >= event.max_teams;
+  };
+
+  // 1v1: players enter on their own, no team needed.
+  if (event.kind === "tournament" && event.team_size === 1) {
+    if (await full()) return fail(c, 409, "This tournament is full.");
+    const teamId = await soloTeam(db, user);
+    const r = await db
+      .prepare("INSERT OR IGNORE INTO event_teams (event_id, team_id, registered_by, registered_at) VALUES (?, ?, ?, ?)")
+      .bind(event.id, teamId, user.id, Date.now())
+      .run();
+    if (!r.meta.changes) return fail(c, 409, "You're already signed up.");
+    await db.prepare("INSERT OR REPLACE INTO event_players (event_id, team_id, user_id) VALUES (?, ?, ?)").bind(event.id, teamId, user.id).run();
+    return c.json({ ok: true }, 201);
+  }
+
+  const teamId = Number(body.teamId);
   const team = Number.isInteger(teamId)
     ? await db
-        .prepare("SELECT id, name, owner_id, captain_id FROM teams WHERE id = ?")
+        .prepare("SELECT id, name, owner_id, captain_id FROM teams WHERE id = ? AND solo_user_id IS NULL")
         .bind(teamId)
         .first<{ id: number; name: string; owner_id: number; captain_id: number }>()
     : null;
   if (!team) return fail(c, 404, "Team not found.");
   if (team.owner_id !== user.id && team.captain_id !== user.id)
     return fail(c, 403, "Only the team owner or captain can sign the team up.");
-  if (isBanned(user.banned_until)) return fail(c, 403, bannedMessage(user));
-  if (!user.ign) return fail(c, 403, "Add your in-game name in Settings before signing a team up.");
-  // Everyone on the active roster needs an in-game name so opponents can check the lobby.
-  const noIgn = await db
-    .prepare(
-      `SELECT GROUP_CONCAT(u.username, ', ') AS names FROM team_members m JOIN users u ON u.id = m.user_id
-        WHERE m.team_id = ? AND m.roster_role IS NOT NULL AND (u.ign IS NULL OR u.ign = '')`,
-    )
-    .bind(team.id)
-    .first<{ names: string | null }>();
-  if (noIgn?.names)
-    return fail(c, 403, `Everyone on ${team.name}'s active roster needs an in-game name on their profile first. Missing: ${noIgn.names}.`);
-  if (BLOCK_TEAMS_WITH_BANNED_PLAYERS) {
-    const banned = await db
+
+  // Tournaments: pick exactly team_size starters to play (no subs). Only they are checked and credited.
+  // Leagues: the whole active roster (starters and subs) plays, as before.
+  let players: number[] = [];
+  if (event.kind === "tournament") {
+    const size = event.team_size;
+    const raw: unknown[] = Array.isArray(body.players) ? body.players : [];
+    players = [...new Set(raw.map(Number))];
+    if (players.length !== size || !players.every((n) => Number.isInteger(n)))
+      return fail(c, 400, `Pick exactly ${size} starters to play in this ${size}v${size} tournament.`);
+    const rows = await db
+      .prepare(
+        `SELECT u.id, u.username, u.ign, u.banned_until FROM team_members m JOIN users u ON u.id = m.user_id
+          WHERE m.team_id = ? AND m.roster_role = 'starter' AND u.id IN (SELECT value FROM json_each(?))`,
+      )
+      .bind(team.id, JSON.stringify(players))
+      .all<{ id: number; username: string; ign: string | null; banned_until: number | null }>();
+    if (rows.results.length !== size)
+      return fail(c, 400, `Only players in ${team.name}'s starting lineup can play. Subs aren't allowed in tournaments.`);
+    const noIgn = rows.results.filter((r) => !r.ign).map((r) => r.username);
+    if (noIgn.length) return fail(c, 403, `Every picked player needs an in-game name on their profile first. Missing: ${noIgn.join(", ")}.`);
+    const banned = rows.results.filter((r) => isBanned(r.banned_until)).map((r) => r.username);
+    if (banned.length) return fail(c, 403, `Banned players can't play (${banned.join(", ")}). Pick someone else or wait for the ban to end.`);
+    const taken = await db
+      .prepare("SELECT GROUP_CONCAT(u.username, ', ') AS names FROM event_players p JOIN users u ON u.id = p.user_id WHERE p.event_id = ? AND p.user_id IN (SELECT value FROM json_each(?))")
+      .bind(event.id, JSON.stringify(players))
+      .first<{ names: string | null }>();
+    if (taken?.names) return fail(c, 409, `Already playing in this tournament for another entry: ${taken.names}.`);
+  } else {
+    // Everyone on the active roster needs an in-game name so opponents can check the lobby.
+    const noIgn = await db
       .prepare(
         `SELECT GROUP_CONCAT(u.username, ', ') AS names FROM team_members m JOIN users u ON u.id = m.user_id
-          WHERE m.team_id = ? AND m.roster_role IS NOT NULL AND u.banned_until > ?`,
+          WHERE m.team_id = ? AND m.roster_role IS NOT NULL AND (u.ign IS NULL OR u.ign = '')`,
       )
-      .bind(team.id, Date.now())
+      .bind(team.id)
       .first<{ names: string | null }>();
-    if (banned?.names)
-      return fail(c, 403, `${team.name} can't sign up while a banned player is on its active roster (${banned.names}). Take them off the starters and subs, or wait for the ban to end.`);
+    if (noIgn?.names)
+      return fail(c, 403, `Everyone on ${team.name}'s active roster needs an in-game name on their profile first. Missing: ${noIgn.names}.`);
+    if (BLOCK_TEAMS_WITH_BANNED_PLAYERS) {
+      const banned = await db
+        .prepare(
+          `SELECT GROUP_CONCAT(u.username, ', ') AS names FROM team_members m JOIN users u ON u.id = m.user_id
+            WHERE m.team_id = ? AND m.roster_role IS NOT NULL AND u.banned_until > ?`,
+        )
+        .bind(team.id, Date.now())
+        .first<{ names: string | null }>();
+      if (banned?.names)
+        return fail(c, 403, `${team.name} can't sign up while a banned player is on its active roster (${banned.names}). Take them off the starters and subs, or wait for the ban to end.`);
+    }
   }
 
-  const count = await db.prepare("SELECT COUNT(*) AS n FROM event_teams WHERE event_id = ?").bind(event.id).first<{ n: number }>();
-  if (event.max_teams > 0 && (count?.n ?? 0) >= event.max_teams) return fail(c, 409, "This event is full.");
-
+  if (await full()) return fail(c, 409, "This event is full.");
   const r = await db
     .prepare("INSERT OR IGNORE INTO event_teams (event_id, team_id, registered_by, registered_at) VALUES (?, ?, ?, ?)")
     .bind(event.id, team.id, user.id, Date.now())
     .run();
   if (!r.meta.changes) return fail(c, 409, `${team.name} is already signed up.`);
+  if (players.length)
+    await db
+      .prepare("INSERT INTO event_players (event_id, team_id, user_id) SELECT ?1, ?2, value FROM json_each(?3)")
+      .bind(event.id, team.id, JSON.stringify(players))
+      .run();
   return c.json({ ok: true }, 201);
 });
 
@@ -506,6 +645,7 @@ events.delete("/events/:id/teams/:teamId", requireUser, async (c) => {
     return fail(c, 403, "Only the team owner or captain, or the event host, can do that.");
   const r = await c.env.DB.prepare("DELETE FROM event_teams WHERE event_id = ? AND team_id = ?").bind(event.id, teamId).run();
   if (!r.meta.changes) return fail(c, 404, "That team isn't signed up.");
+  await c.env.DB.prepare("DELETE FROM event_players WHERE event_id = ? AND team_id = ?").bind(event.id, teamId).run();
   return c.json({ ok: true });
 });
 
@@ -572,13 +712,19 @@ events.post("/events/:id/start", requireUser, async (c) => {
     const split = splitIntoGroups(event, seeded);
     if (typeof split === "string") return fail(c, 409, split);
     ({ plan, groupOf } = split);
+  } else if (event.playoff_format === "double") {
+    // Double-elimination tournaments use the same bracket engine as league playoffs.
+    plan = [];
   } else {
     plan = tournamentBracket(seeded);
   }
 
   // Only start if nobody else started it a moment ago.
   const claim = await db
-    .prepare(`UPDATE events SET status = 'in_progress', phase = ${event.kind === "league" ? "'group'" : "NULL"} WHERE id = ? AND status = 'registration'`)
+    .prepare(
+      `UPDATE events SET status = 'in_progress', phase = ${event.kind === "league" ? "'group'" : event.playoff_format === "double" ? "'playoffs'" : "NULL"}
+        WHERE id = ? AND status = 'registration'`,
+    )
     .bind(event.id)
     .run();
   if (!claim.meta.changes) return fail(c, 409, "This event has already started.");
@@ -605,6 +751,8 @@ events.post("/events/:id/start", requireUser, async (c) => {
       })),
     ),
   ]);
+  if (event.kind === "tournament" && event.playoff_format === "double")
+    await insertPlayoffPlan(db, event.id, doubleElimination(seeded, [], !!event.playoff_reset)).run();
   return c.json({ ok: true });
 });
 
@@ -791,7 +939,10 @@ function handle(fn: (c: Context<AppEnv>) => Promise<Response>) {
 /** Settling scores must be neutral: nobody on either team in the match can set or clear its result. */
 async function checkNeutral(c: Context<AppEnv>, match: MatchRow) {
   const user = c.get("user")!;
-  const r = await c.env.DB.prepare("SELECT 1 AS x FROM team_members WHERE user_id = ? AND team_id IN (?, ?)")
+  const r = await c.env.DB.prepare(
+    `SELECT 1 AS x FROM team_members WHERE user_id = ?1 AND team_id IN (?2, ?3)
+     UNION SELECT 1 FROM teams WHERE solo_user_id = ?1 AND id IN (?2, ?3)`,
+  )
     .bind(user.id, match.team1_id ?? 0, match.team2_id ?? 0)
     .first();
   if (r)
@@ -1028,6 +1179,12 @@ async function refreshLeagueStatus(c: Context<AppEnv>, eventId: number) {
     .run();
   if (!claim.meta.changes) return;
   const plan = drawPlayoffs(event, groupStandings(event, teams.results, league));
+  await insertPlayoffPlan(db, event.id, plan).run();
+  await notifyPlayoffsStarted(c, event);
+}
+
+/** Turns a bracket plan into playoff matches (league playoffs, and double-elimination tournaments). */
+function insertPlayoffPlan(db: D1Database, eventId: number, plan: PlanMatch[]) {
   const pm: PMatch[] = plan.map((p, i) => ({
     id: i,
     pkey: p.pkey,
@@ -1041,17 +1198,16 @@ async function refreshLeagueStatus(c: Context<AppEnv>, eventId: number) {
     round: PLAYOFF_ROUND_BASE + i,
   }));
   resolvePlayoffs(pm); // byes go through straight away
-  await insertMatches(
+  return insertMatches(
     db,
-    event.id,
+    eventId,
     Date.now(),
     pm.map((m, i) => ({
       round: m.round, slot: 0, team1_id: m.team1_id, team2_id: m.team2_id, winner_id: m.winner_id, is_bye: m.is_bye, status: m.status,
       stage: "playoff", pkey: m.pkey, bracket: plan[i].bracket, bround: plan[i].bround, label: plan[i].label,
       team1_src: m.team1_src, team2_src: m.team2_src,
     })),
-  ).run();
-  await notifyPlayoffsStarted(c, event);
+  );
 }
 
 /**
@@ -1103,6 +1259,7 @@ events.delete("/events/:id", requireUser, async (c) => {
     db.prepare("DELETE FROM event_admins WHERE event_id = ?").bind(event.id),
     db.prepare("DELETE FROM notifications WHERE event_id = ?").bind(event.id),
     db.prepare("DELETE FROM event_teams WHERE event_id = ?").bind(event.id),
+    db.prepare("DELETE FROM event_players WHERE event_id = ?").bind(event.id),
     db.prepare("DELETE FROM events WHERE id = ?").bind(event.id),
   ]);
   return c.json({ ok: true });

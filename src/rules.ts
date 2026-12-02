@@ -28,3 +28,7 @@ adminRules.put("/rules", async (c) => {
     .run();
   return c.json({ ok: true });
 });
+
+/** Tournament game modes: one CDL mode for every map, or all 3 in the CDL mode order (not for best of 1). */
+export const GAME_MODES = { hardpoint: "Hardpoint", snd: "Search and Destroy", hijack: "Hijack", all: "All 3 (CDL mode order)" } as const;
+

@@ -349,7 +349,8 @@ textarea.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, mono
 .groups.one { grid-template-columns: minmax(0, 640px); }
 table.standings td.team-cell { max-width: 240px; overflow: hidden; }
 table.standings th, table.standings td { padding: 7px 5px; }
-ul.team-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); column-gap: 18px; }
+ul.team-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(440px, 100%), 1fr)); column-gap: 18px; }
 ul.glance li { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .leaders { display: inline-flex; flex-wrap: wrap; gap: 6px 14px; }
 #page-error:empty, #page-notice:empty { display: none; }
+.game-note { margin: 0 0 12px; }

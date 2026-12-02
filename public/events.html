@@ -50,8 +50,18 @@
             <label for="starts_at">Start date and time (optional)</label>
             <input id="starts_at" name="starts_at" type="datetime-local">
           </div>
+          <div class="field" id="format-field">
+            <label for="team_size">Format</label>
+            <select id="team_size" name="team_size">
+              <option value="4" selected>4v4</option>
+              <option value="3">3v3</option>
+              <option value="2">2v2</option>
+              <option value="1">1v1 (players sign up on their own)</option>
+            </select>
+            <p class="muted small" id="format-help"></p>
+          </div>
           <div class="field">
-            <label for="max_teams">Maximum teams</label>
+            <label for="max_teams" id="max-label">Maximum teams</label>
             <input id="max_teams" name="max_teams" type="number" value="8" min="2">
           </div>
           <div class="field">
@@ -62,6 +72,34 @@
               <option value="5">Best of 5</option>
               <option value="7">Best of 7</option>
             </select>
+          </div>
+          <div class="field" id="mode-field" hidden>
+            <label for="game_mode">Game mode</label>
+            <select id="game_mode" name="game_mode">
+              <option value="">Choose a mode</option>
+              <option value="hardpoint">Hardpoint only</option>
+              <option value="snd">Search and Destroy only</option>
+              <option value="hijack">Hijack only</option>
+              <option value="all" data-multi>All 3 (CDL mode order)</option>
+            </select>
+            <p class="muted small" id="mode-help"></p>
+          </div>
+          <div class="field" id="t-format-field" hidden>
+            <label for="t_format">Bracket</label>
+            <select id="t_format" name="t_format">
+              <option value="single" selected>Single elimination (lose once and you're out)</option>
+              <option value="double">Double elimination (out after two losses)</option>
+            </select>
+          </div>
+          <div class="field" id="t-final-field" hidden>
+            <label for="t_final_best_of">Grand final is</label>
+            <select id="t_final_best_of" name="t_final_best_of">
+              <option value="1">Best of 1</option>
+              <option value="3">Best of 3</option>
+              <option value="5" selected>Best of 5</option>
+              <option value="7">Best of 7</option>
+            </select>
+            <label class="check"><input type="checkbox" name="t_reset" value="1" checked> Bracket reset: if the losers-bracket team wins the grand final, play it again</label>
           </div>
         </div>
         <fieldset id="league-options" hidden>
@@ -142,9 +180,13 @@
     document.getElementById("name").placeholder = pageKind === "league" ? "Winter 4v4 League" : "Friday Night 4v4 Cup";
 
     function eventItem(e) {
-      const bits = [e.max_teams ? `${e.team_count}/${e.max_teams} teams` : `${e.team_count} teams`,
+      const unit = e.kind === "tournament" && e.team_size === 1 ? "players" : "teams";
+      const bits = [e.kind === "tournament" ? `${e.team_size}v${e.team_size}` : null,
+        e.max_teams ? `${e.team_count}/${e.max_teams} ${unit}` : `${e.team_count} ${unit}`,
         e.kind === "league" && e.groups > 1 ? `${e.groups} groups` : null,
         e.kind === "league" && e.playoff_format !== "none" ? `${e.playoff_format === "double" ? "double" : "single"} elimination playoffs` : null, `best of ${e.best_of}`,
+        e.kind === "tournament" ? modeText(e, true) : null,
+        e.kind === "tournament" && e.playoff_format === "double" ? "double elimination" : null,
         e.starts_at ? `starts ${formatDateTime(e.starts_at)}` : null, `hosted by ${e.organizer}`].filter(Boolean);
       return el("li", {},
         el("div", {},
@@ -182,6 +224,7 @@
       const [me, data] = await Promise.all([getMe(), api("/events")]);
       renderNav(me);
       all = data.events;
+      syncForm();
       canCreateHere = !!(data.can_create && data.can_create[pageKind]);
       draw();
     }
@@ -201,6 +244,7 @@
     const maxTeams = document.getElementById("max_teams");
     const $ = (id) => document.getElementById(id);
     let lastKind = null;
+
     function syncForm() {
       const league = kind.value === "league";
       if (kind.value !== lastKind) {
@@ -211,6 +255,44 @@
         lastKind = kind.value;
       }
       $("league-options").hidden = !league;
+      // A best of 1 is a single game: the host picks its mode; teams agree on the map.
+      // Tournaments pick one mode for every map, or all 3 in the CDL order (not for a best of 1).
+      const bo1 = $("best_of").value === "1";
+      $("mode-field").hidden = league;
+      $("game_mode").required = !league;
+      // 1v1, 2v2 and 3v3 tournaments are best of 1 or 3 only, grand final included (Richard's rule).
+      const small = !league && Number($("team_size").value) < 4;
+      for (const id of ["best_of", "t_final_best_of"]) {
+        const sel = $(id);
+        sel.querySelectorAll("option").forEach((o) => {
+          if (Number(o.value) > 3 && !(league && id === "best_of")) o.hidden = o.disabled = small;
+        });
+        if (small && Number(sel.value) > 3) sel.value = "3";
+      }
+      // Tournaments: single or double elimination; double has its own grand final length.
+      $("t-format-field").hidden = league;
+      $("t-final-field").hidden = league || $("t_format").value !== "double";
+      // Best of 1: one mode. Best of 3: one mode or all 3. Best of 5 and 7: always all 3.
+      const long = Number($("best_of").value) >= 5;
+      const all = $("game_mode").querySelector("[data-multi]");
+      all.hidden = all.disabled = bo1;
+      $("game_mode").querySelectorAll("option:not([data-multi])").forEach((o) => { o.hidden = o.disabled = long; });
+      if (long) $("game_mode").value = "all";
+      else if (bo1 && $("game_mode").value === "all") $("game_mode").value = "";
+      $("mode-help").textContent = long
+        ? "Best of 5 and 7 always play all 3 modes in the CDL order. Teams agree on maps from the CDL pool."
+        : bo1
+        ? "A best of 1 is one game, so pick its mode. The two teams agree on a map from that mode's CDL map pool."
+        : $("game_mode").value === "all" ? "Maps follow the CDL mode order (Hardpoint, Search and Destroy, Hijack, ...). Teams agree on maps from the CDL pool."
+        : "Every map in a series is this mode. The two teams agree on maps from that mode's CDL map pool.";
+
+      // Leagues are always 4v4 with subs; tournaments pick a format.
+      $("format-field").hidden = league;
+      const size = Number($("team_size").value);
+      $("max-label").textContent = !league && size === 1 ? "Maximum players" : "Maximum teams";
+      $("format-help").textContent = league ? "" : size === 1
+        ? "No team needed: each player signs up on their own."
+        : `Teams pick ${size} players from their starting lineup when they sign up. No subs.`;
       const format = $("playoff_format").value;
       document.querySelectorAll("[data-playoffs]").forEach((x) => (x.hidden = format === "none"));
       document.querySelectorAll("[data-double]").forEach((x) => (x.hidden = format !== "double"));
@@ -233,6 +315,13 @@
         max_teams: Number(f.max_teams), best_of: Number(f.best_of),
         starts_at: f.starts_at ? new Date(f.starts_at).getTime() : null,
       };
+      if (!league) body.team_size = Number(f.team_size);
+      if (!league) {
+        if (!f.game_mode) throw new Error("Choose the game mode.");
+        body.game_mode = f.game_mode;
+        body.playoff_format = f.t_format;
+        if (f.t_format === "double") Object.assign(body, { final_best_of: Number(f.t_final_best_of), playoff_reset: f.t_reset === "1" });
+      }
       if (league) Object.assign(body, {
         groups: Number(f.groups), weeks: f.weeks ? Number(f.weeks) : null,
         playoff_format: f.playoff_format,

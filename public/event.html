@@ -127,6 +127,14 @@
       }, o.label, o.count ? el("span", { class: "count" }, String(o.count)) : null)));
     }
 
+    /** Is this a 1v1 tournament (players enter on their own)? */
+    const isSolo = () => data.event.kind === "tournament" && data.event.team_size === 1;
+    /** Entries the viewer can report scores for: teams they own or captain, plus their own 1v1 entry. */
+    function myReportTeams() {
+      const v = data.viewer;
+      return [...v.captain_teams, ...(v.solo_entry_id ? [{ id: v.solo_entry_id }] : [])];
+    }
+
     /** The group the viewer's own team plays in, if any. */
     function myGroup() {
       const mine = data.teams.find((t) => data.viewer.member_team_ids.includes(t.id) && t.group_no);
@@ -151,6 +159,7 @@
     function teamLabel(id) {
       if (id === null) return null;
       const t = data.teams.find((x) => x.id === id);
+      if (t && t.solo_user_id) return [picture("user", t.solo_user_id, t.solo_avatar_at, t.name, 22), el("span", { class: "tname", title: t.name }, t.name)];
       return t ? [picture("team", t.id, t.logo_at, t.tag, 22), el("span", { class: "tag" }, t.tag), el("span", { class: "tname", title: t.name }, t.name)] : ["Disbanded team"];
     }
 
@@ -183,12 +192,12 @@
       const box = el("div", { class: "match" + (m.disputed ? " disputed" : "") }, side(m.team1_id, m.score1), side(m.team2_id, m.score2));
       const playable = !m.is_bye && m.team1_id !== null && m.team2_id !== null && event.status !== "registration";
       if (!playable) return box;
-      box.append(lineups(m));
+      if (!isSolo()) box.append(lineups(m)); // 1v1: the two names already say who plays
       const inMatch = viewer.member_team_ids.includes(m.team1_id) || viewer.member_team_ids.includes(m.team2_id);
       if (inMatch || viewer.match_chat_official) {
         box.append(el("div", { class: "actions" }, el("a", { class: "button small secondary", href: `/inbox?match=${m.id}` }, "Match chat")));
       }
-      const tagOf = (id) => (data.teams.find((t) => t.id === id) || { tag: "?" }).tag;
+      const tagOf = (id) => { const t = data.teams.find((x) => x.id === id); return t ? (t.solo_user_id ? t.name : t.tag) : "?"; };
       const t1 = tagOf(m.team1_id), t2 = tagOf(m.team2_id);
       const fmt = (a, b) => `${t1} ${a}–${b} ${t2}`;
       const isFinal = m.stage === "playoff" && (m.bracket === "GF" || m.label === "Final");
@@ -209,7 +218,7 @@
       }
 
       // Captain of one of the two teams: report, confirm or dispute.
-      const myTeam = viewer.captain_teams.find((t) => t.id === m.team1_id || t.id === m.team2_id);
+      const myTeam = myReportTeams().find((t) => t.id === m.team1_id || t.id === m.team2_id);
       if (myTeam && m.status === "pending" && event.status === "in_progress") {
         const theirReport = m.report_team_id !== null && m.report_team_id !== myTeam.id;
         const [a, b, val] = scoreInputs(null, null);
@@ -258,8 +267,10 @@
       if (event.kind === "tournament") {
         const rounds = [...new Set(matches.map((m) => m.round))];
         document.getElementById("matches-title").textContent = "Bracket";
+        const game = event.game_mode
+          ? el("p", { class: "muted small game-note" }, event.best_of === 1 ? `Every match is one game: ${modeText(event)}.` : `Every match is best of ${event.best_of}: ${modeText(event)}.`) : null;
         const total = Math.max(...rounds);
-        wrap.replaceChildren(el("div", { class: "bracket" },
+        wrap.replaceChildren(game || "", el("div", { class: "bracket" },
           ...rounds.map((r) => el("div", { class: "round" },
             el("h3", {}, roundName(r, total)),
             ...matches.filter((m) => m.round === r).map(matchBox)))));
@@ -301,7 +312,9 @@
         return el("div", { class: "bracket" }, ...rounds.map((r) => {
           const ms = list.filter((m) => m.bround === r);
           return el("div", { class: "round" }, el("h3", {}, (ms[0].label || `Round ${r}`) +
-            ((ms[0].bracket === "GF" || ms[0].label === "Final") && data.event.final_best_of ? ` · Bo${data.event.final_best_of}` : "")), ...ms.map((m) =>
+            ((ms[0].bracket === "GF" || ms[0].label === "Final") && data.event.final_best_of ? ` · Bo${data.event.final_best_of}` : "") +
+            (ms[0].bracket === "GF" && data.event.game_mode && data.event.final_best_of && data.event.final_best_of !== data.event.best_of
+              ? ` · ${modeFor(data.event, data.event.final_best_of)}` : "")), ...ms.map((m) =>
             m.bracket === "GF" && m.bround === 2 && m.is_bye
               ? el("div", { class: "match" }, el("div", { class: "side tbd" }, "Not needed: the winners-bracket team won"))
               : matchBox(m)));
@@ -318,7 +331,13 @@
         bracketPick = mine && parts.some((p) => p.value === mine.bracket) ? mine.bracket : parts[0].value;
       }
       picker("bracket-picker", parts, bracketPick, (b) => { bracketPick = b; renderPlayoffs(); });
-      document.getElementById("playoffs").replaceChildren(bracket(parts.find((p) => p.value === bracketPick).list));
+      const ev = data.event;
+      document.querySelector("section[data-panel=playoffs] h2").textContent = ev.kind === "tournament" ? "Bracket" : "Playoffs";
+      const note = ev.kind === "tournament" && ev.game_mode
+        ? el("p", { class: "muted small game-note" }, `Matches are best of ${ev.best_of}: ${modeText(ev)}.` +
+            (ev.final_best_of && ev.final_best_of !== ev.best_of ? ` The grand final is best of ${ev.final_best_of}: ${modeFor(ev, ev.final_best_of)}.` : ""))
+        : "";
+      document.getElementById("playoffs").replaceChildren(note, bracket(parts.find((p) => p.value === bracketPick).list));
     }
 
     function renderStandings() {
@@ -366,7 +385,12 @@
       document.getElementById("mine-card").hidden = event.status !== "in_progress" || !mine.length;
       document.getElementById("mine-title").textContent = mine.length === 1 ? "Your next match" : "Your next matches";
       document.getElementById("mine").replaceChildren(...mine.map((m) => el("div", {},
-        el("div", { class: "muted small" }, m.stage === "playoff" ? (m.label || "Playoffs") : `Week ${m.week ?? m.round}${m.group_no && event.groups > 1 ? ` · Group ${m.group_no}` : ""}`),
+        el("div", { class: "muted small" }, event.kind === "tournament"
+          ? (() => {
+              const bo = m.bracket === "GF" && event.final_best_of ? event.final_best_of : event.best_of;
+              return `${m.label ? `${m.label} · ` : ""}Best of ${bo}${event.game_mode ? ` · ${modeFor(event, bo)}` : ""}`;
+            })()
+          : m.stage === "playoff" ? (m.label || "Playoffs") : `Week ${m.week ?? m.round}${m.group_no && event.groups > 1 ? ` · Group ${m.group_no}` : ""}`),
         matchBox(m))));
       const disputed = viewer.can_manage ? matches.filter((m) => ready(m) && m.disputed) : [];
       document.getElementById("attention-card").hidden = !disputed.length;
@@ -375,7 +399,8 @@
       const items = [];
       const row = (label, value, go) => items.push(el("li", {}, el("span", { class: "muted" }, label),
         el("span", {}, value, go ? el("button", { type: "button", class: "small secondary", style: "margin-left:10px", onclick: () => showTab(go[0]) }, go[1]) : null)));
-      row("Teams", event.max_teams ? `${data.teams.length} of ${event.max_teams}` : String(data.teams.length), ["teams", "See teams"]);
+      row(isSolo() ? "Players" : "Teams", event.max_teams ? `${data.teams.length} of ${event.max_teams}` : String(data.teams.length), ["teams", isSolo() ? "See players" : "See teams"]);
+      if (event.game_mode) row("Games", `Best of ${event.best_of} · ${modeText(event)}`, null);
       if (event.status === "registration") {
         row("Status", "Sign-ups open", null);
         if (event.starts_at) row("Starts", formatDateTime(event.starts_at), null);
@@ -397,7 +422,8 @@
         }
       } else {
         const ms = matches.filter(ready);
-        row("Status", event.status === "completed" ? "Finished" : `${ms.length} match${ms.length === 1 ? "" : "es"} ready to play`, ["schedule", "See bracket"]);
+        row("Status", event.status === "completed" ? "Finished" : `${ms.length} match${ms.length === 1 ? "" : "es"} ready to play`,
+          [matches.some((m) => m.stage === "playoff") ? "playoffs" : "schedule", "See bracket"]);
       }
       document.getElementById("glance").replaceChildren(...items);
     }
@@ -410,10 +436,10 @@
       const po = matches.filter((m) => m.stage === "playoff");
       return [
         { value: "overview", label: "Overview" },
-        { value: "teams", label: `Teams (${data.teams.length})` },
+        { value: "teams", label: `${isSolo() ? "Players" : "Teams"} (${data.teams.length})` },
         ...(league && data.group_standings ? [{ value: "standings", label: "Standings" }] : []),
         ...(group.length ? [{ value: "schedule", label: league ? "Schedule" : "Bracket" }] : []),
-        ...(po.length ? [{ value: "playoffs", label: "Playoffs" }] : []),
+        ...(po.length ? [{ value: "playoffs", label: league ? "Playoffs" : "Bracket" }] : []),
       ];
     }
 
@@ -430,15 +456,34 @@
       const body = document.getElementById("signup-body");
       card.hidden = event.status !== "registration";
       if (card.hidden) return;
+      const solo = isSolo();
+      const size = event.kind === "tournament" ? event.team_size : null;
       const full = event.max_teams > 0 && teams.length >= event.max_teams;
+      document.querySelector("#signup-card h2").textContent = solo ? "Sign up" : "Sign up your team";
       if (!viewer.logged_in) {
         body.replaceChildren(el("p", {}, el("a", { href: `/login?next=${encodeURIComponent(location.pathname + location.search)}` }, "Log in"),
-          " to sign up your team. Only a team's owner or captain can sign it up."));
+          solo ? " to sign up. This is a 1v1, so you enter on your own: no team needed." : " to sign up your team. Only a team's owner or captain can sign it up."));
+        return;
+      }
+      if (solo) {
+        if (viewer.solo_entry_id) {
+          body.replaceChildren(el("p", { class: "notice" }, "You're signed up for this 1v1."),
+            el("button", { type: "button", class: "secondary", onclick: () => {
+              if (confirm("Withdraw from this tournament?"))
+                act(() => api(`/events/${event.id}/teams/${viewer.solo_entry_id}`, { method: "DELETE" }));
+            } }, "Withdraw"));
+        } else if (full) {
+          body.replaceChildren(el("p", { class: "muted" }, "This tournament is full."));
+        } else {
+          body.replaceChildren(el("p", { class: "muted" }, "This is a 1v1, so you enter on your own. No team needed."),
+            el("button", { type: "button", onclick: () => act(() => api(`/events/${event.id}/teams`, { method: "POST", body: {} })) }, "Sign up"));
+        }
         return;
       }
       const available = viewer.captain_teams.filter((t) => !t.registered);
       const mine = viewer.captain_teams.filter((t) => t.registered);
       const parts = [];
+      if (size) parts.push(el("p", { class: "muted" }, `This is a ${size}v${size} tournament. Pick the ${size} players from your starting lineup who will play. Subs aren't allowed, and only the players you pick get this tournament's results and trophies on their profiles.`));
       if (mine.length) parts.push(el("p", { class: "notice" }, `Signed up: ${mine.map((t) => t.name).join(", ")}`));
       if (!viewer.captain_teams.length) {
         parts.push(el("p", { class: "muted" }, "Only a team's owner or captain can sign it up. ", el("a", { href: "/dashboard" }, "Create a team"), " first, or ask your captain."));
@@ -446,18 +491,51 @@
         parts.push(el("p", { class: "muted" }, "This event is full."));
       } else if (available.length) {
         const select = el("select", { "aria-label": "Team to sign up" }, ...available.map((t) => el("option", { value: t.id }, `[${t.tag}] ${t.name}`)));
-        parts.push(el("div", { class: "row" }, select,
-          el("button", { type: "button", onclick: () =>
-            act(() => api(`/events/${event.id}/teams`, { method: "POST", body: { teamId: Number(select.value) } })) }, "Sign up")));
+        const picks = el("div", { class: "pick-players" });
+        const count = el("p", { class: "muted small" });
+        const button = el("button", { type: "button" }, "Sign up");
+        const chosen = () => [...picks.querySelectorAll("input:checked")].map((x) => Number(x.value));
+        const sync = () => {
+          if (!size) return;
+          const n = chosen().length;
+          count.textContent = `${n} of ${size} picked`;
+          button.disabled = n !== size;
+          picks.querySelectorAll("input").forEach((x) => { if (!x.checked) x.disabled = n >= size || x.dataset.blocked === "1"; });
+        };
+        const drawPicks = () => {
+          if (!size) return picks.replaceChildren();
+          const team = available.find((t) => String(t.id) === select.value);
+          const starters = team ? team.starters : [];
+          picks.replaceChildren(
+            ...(starters.length < size
+              ? [el("p", { class: "error" }, `${team.name} has ${starters.length} player${starters.length === 1 ? "" : "s"} in its starting lineup and needs at least ${size}. Set the lineup on the team page.`)]
+              : starters.map((p) => {
+                  const why = !p.ign ? "needs an in-game name" : p.banned ? "banned" : null;
+                  return el("label", { class: "check" },
+                    el("input", { type: "checkbox", value: p.id, "data-blocked": why ? "1" : "0", disabled: !!why,
+                      // A full lineup of exactly the right size is picked for you.
+                      checked: !why && starters.length === size, onchange: sync }),
+                    el("span", {}, p.ign || p.username, el("span", { class: "muted" }, ` (${p.username})`), why ? el("span", { class: "error small" }, ` · ${why}`) : null));
+                })));
+          sync();
+        };
+        select.addEventListener("change", drawPicks);
+        button.addEventListener("click", () =>
+          act(() => api(`/events/${event.id}/teams`, { method: "POST", body: { teamId: Number(select.value), ...(size ? { players: chosen() } : {}) } })));
+        parts.push(el("div", { class: "row" }, select), picks, size ? count : null, el("div", { class: "row" }, button));
+        drawPicks();
       }
       body.replaceChildren(...parts);
     }
 
     function renderTeams() {
       const { event, teams, viewer } = data;
-      document.getElementById("teams-title").textContent = event.max_teams ? `Teams (${teams.length}/${event.max_teams})` : `Teams (${teams.length})`;
+      const word = isSolo() ? "Players" : "Teams";
+      document.getElementById("teams-title").textContent = event.max_teams ? `${word} (${teams.length}/${event.max_teams})` : `${word} (${teams.length})`;
+      document.getElementById("no-teams").textContent = isSolo() ? "No players have signed up yet." : "No teams have signed up yet.";
       document.getElementById("no-teams").hidden = teams.length > 0;
-      const captainOf = new Set(viewer.captain_teams.map((t) => t.id));
+      const captainOf = new Set(myReportTeams().map((t) => t.id));
+      const lineup = (id) => ((data.rosters || {})[id] || []);
       const grouped = event.kind === "league" && event.groups > 1 && teams.some((t) => t.group_no);
       if (!grouped) teamsPick = "all";
       else if (teamsPick === null) teamsPick = myGroup() ?? "all";
@@ -467,10 +545,14 @@
       const shownTeams = teamsPick === "all" ? teams : teams.filter((t) => String(t.group_no) === String(teamsPick));
       document.getElementById("teams").replaceChildren(...shownTeams.map((t) =>
         el("li", {},
+          t.solo_user_id ? el("div", { class: "who" }, picture("user", t.solo_user_id, t.solo_avatar_at, t.name, 32), playerLink(t.name),
+            t.seed && event.kind === "tournament" ? el("span", { class: "pill" }, `Seed ${t.seed}`) : null) :
           el("div", { class: "who" }, picture("team", t.id, t.logo_at, t.tag, 32), el("span", { class: "tag" }, t.tag), el("a", { href: `/team?id=${t.id}` }, t.name),
             event.kind === "league" && event.groups > 1 && t.group_no ? el("span", { class: "pill" }, `Group ${t.group_no}`)
               : t.seed && event.kind === "tournament" ? el("span", { class: "pill" }, `Seed ${t.seed}`) : null,
-            el("span", { class: "muted", style: "margin-left:8px" }, `${t.member_count} player${t.member_count === 1 ? "" : "s"}`)),
+            event.kind === "tournament" && lineup(t.id).length
+              ? el("span", { class: "muted", style: "margin-left:8px" }, `Playing: ${lineup(t.id).map((p) => p.ign || p.username).join(", ")}`)
+              : el("span", { class: "muted", style: "margin-left:8px" }, `${t.member_count} player${t.member_count === 1 ? "" : "s"}`)),
           event.status === "registration" && (viewer.can_manage || captainOf.has(t.id))
             ? el("button", { class: "small secondary", type: "button", onclick: () => {
                 if (confirm(`Take ${t.name} out of this event?`))
@@ -502,8 +584,13 @@
         event.playoff_format === "none" ? null : `${event.playoff_format === "double" ? "double" : "single"} elimination playoffs`,
         event.final_best_of && event.final_best_of !== event.best_of
           ? `${event.playoff_format === "double" ? "grand final" : "final"} best of ${event.final_best_of}` : null,
+      ] : event.playoff_format === "double" ? [
+        "double elimination",
+        event.final_best_of ? `grand final best of ${event.final_best_of}${event.game_mode && event.final_best_of !== event.best_of ? ` (${modeFor(event, event.final_best_of)})` : ""}` : null,
+        event.playoff_reset ? "bracket reset" : null,
       ] : [];
-      document.getElementById("sub").textContent = [EVENT_KIND[event.kind], `best of ${event.best_of}`, ...leagueBits,
+      document.getElementById("sub").textContent = [EVENT_KIND[event.kind], event.kind === "tournament" ? `${event.team_size}v${event.team_size}` : null, `best of ${event.best_of}`,
+        event.kind === "tournament" ? modeText(event) : null, ...leagueBits,
         event.starts_at ? `starts ${formatDateTime(event.starts_at)}` : null, `hosted by ${event.organizer}`].filter(Boolean).join(" · ");
 
       const champ = document.getElementById("champion");

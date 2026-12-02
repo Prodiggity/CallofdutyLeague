@@ -62,7 +62,8 @@ export function placements(kind: string, championId: number | null, matches: Mat
     const l = loser(last);
     if (l && !out.has(l)) out.set(l, 2);
   }
-  if (kind === "tournament" && elim.length) {
+  // Single-elimination tournaments: semifinal and quarterfinal losers. (Double elimination uses "Losers Final" below.)
+  if (kind === "tournament" && elim.length && !matches.some((m) => m.stage === "playoff")) {
     const finalRound = Math.max(...elim.map((m) => m.round));
     for (const m of decided) {
       const l = loser(m);
@@ -129,7 +130,14 @@ profiles.get("/players/:username", async (c) => {
     ...current.results.map((t) => ({ team_id: t.id, joined_at: t.joined_at, left_at: null })),
     ...history.results.map((h) => ({ team_id: h.team_id, joined_at: h.joined_at, left_at: h.left_at })),
   ];
-  const teamIds = [...new Set(stints.map((s) => s.team_id))];
+  // Tournaments record which players competed for each entry (event_players). In those events only
+  // the picked players get the record, maps and trophies; leagues and older events count everyone
+  // who was on the team at the time.
+  const picked = (
+    await db.prepare("SELECT event_id, team_id FROM event_players WHERE user_id = ?").bind(p.id).all<{ event_id: number; team_id: number }>()
+  ).results;
+  const myPick = new Map(picked.map((r) => [r.event_id, r.team_id]));
+  const teamIds = [...new Set([...stints.map((s) => s.team_id), ...picked.map((r) => r.team_id)])];
 
   // Matches count for a player if they were on that team when the result came in.
   let record = { wins: 0, losses: 0, maps_won: 0, maps_lost: 0 };
@@ -148,18 +156,22 @@ profiles.get("/players/:username", async (c) => {
       )
       .bind(list)
       .all<MatchRow & { event_name: string; kind: string }>();
-    const names = await db
-      .prepare(
-        `SELECT id, name, tag FROM teams WHERE id IN (
-           SELECT team1_id FROM matches WHERE id IN (SELECT value FROM json_each(?1))
-           UNION SELECT team2_id FROM matches WHERE id IN (SELECT value FROM json_each(?1)))`,
-      )
-      .bind(JSON.stringify(rows.results.slice(0, 10).map((m) => m.id)))
-      .all<{ id: number; name: string; tag: string }>();
-    const teamName = new Map(names.results.map((t) => [t.id, t]));
+    const pickEvents = new Set(
+      (
+        await db
+          .prepare("SELECT DISTINCT event_id FROM event_players WHERE event_id IN (SELECT value FROM json_each(?))")
+          .bind(JSON.stringify([...new Set(rows.results.map((m) => m.event_id))]))
+          .all<{ event_id: number }>()
+      ).results.map((r) => r.event_id),
+    );
+    const creditedTeam = (eventId: number, teams: (number | null)[], at: number) => {
+      if (!pickEvents.has(eventId)) return teamAt(stints, teams, at);
+      const t = myPick.get(eventId);
+      return t !== undefined && teams.includes(t) ? t : null;
+    };
     const credited = [];
     for (const m of rows.results) {
-      const mine = teamAt(stints, [m.team1_id, m.team2_id], m.updated_at);
+      const mine = creditedTeam(m.event_id, [m.team1_id, m.team2_id], m.updated_at);
       if (mine === null) continue;
       const first = mine === m.team1_id;
       const [us, them] = first ? [m.score1 ?? 0, m.score2 ?? 0] : [m.score2 ?? 0, m.score1 ?? 0];
@@ -172,6 +184,15 @@ profiles.get("/players/:username", async (c) => {
       };
       credited.push({ m, mine, us, them, won });
     }
+    const names = await db
+      .prepare(
+        `SELECT t.id, COALESCE(su.username, t.name) AS name, t.tag FROM teams t LEFT JOIN users su ON su.id = t.solo_user_id WHERE t.id IN (
+           SELECT team1_id FROM matches WHERE id IN (SELECT value FROM json_each(?1))
+           UNION SELECT team2_id FROM matches WHERE id IN (SELECT value FROM json_each(?1)))`,
+      )
+      .bind(JSON.stringify(credited.slice(0, 10).map((x) => x.m.id)))
+      .all<{ id: number; name: string; tag: string }>();
+    const teamName = new Map(names.results.map((t) => [t.id, t]));
     recent = credited.slice(0, 10).map(({ m, mine, us, them, won }) => {
       const opp = first(m, mine);
       return {
@@ -200,7 +221,7 @@ profiles.get("/players/:username", async (c) => {
           .all<MatchRow>();
         const finishedAt = Math.max(...all.results.map((m) => m.updated_at));
         for (const [teamId, place] of placements(e.kind, e.champion_id, all.results)) {
-          if (teamAt(stints, [teamId], finishedAt) === null) continue;
+          if (creditedTeam(e.id, [teamId], finishedAt) === null) continue;
           trophies.push({ event_id: e.id, event_name: e.name, kind: e.kind, place, at: finishedAt });
         }
       }
@@ -208,18 +229,20 @@ profiles.get("/players/:username", async (c) => {
     }
   }
 
-  const active = teams.length
-    ? (
-        await db
-          .prepare(
-            `SELECT e.id, e.name, e.kind, et.team_id FROM event_teams et JOIN events e ON e.id = et.event_id
-              WHERE et.team_id IN (SELECT value FROM json_each(?)) AND e.status IN ('registration', 'in_progress')
-              ORDER BY e.status DESC, e.id DESC`,
-          )
-          .bind(JSON.stringify(teams.map((t) => t.id)))
-          .all<{ id: number; name: string; kind: string; team_id: number }>()
-      ).results
-    : [];
+  // Events their teams are in (for tournaments, only the ones they were picked to play), plus 1v1s.
+  const active = (
+    await db
+      .prepare(
+        `SELECT e.id, e.name, e.kind, et.team_id FROM event_teams et JOIN events e ON e.id = et.event_id
+          WHERE e.status IN ('registration', 'in_progress')
+            AND ((et.team_id IN (SELECT value FROM json_each(?1))
+                  AND NOT EXISTS (SELECT 1 FROM event_players x WHERE x.event_id = e.id AND x.team_id = et.team_id))
+              OR EXISTS (SELECT 1 FROM event_players p WHERE p.event_id = e.id AND p.team_id = et.team_id AND p.user_id = ?2))
+          ORDER BY e.status DESC, e.id DESC`,
+      )
+      .bind(JSON.stringify(teams.map((t) => t.id)), p.id)
+      .all<{ id: number; name: string; kind: string; team_id: number }>()
+  ).results;
   const eventStatus = active.length
     ? new Map(
         (
@@ -238,7 +261,7 @@ profiles.get("/players/:username", async (c) => {
       await db
         .prepare(
           `SELECT t.id, t.name, t.tag FROM teams t
-            WHERE t.owner_id = ?
+            WHERE t.owner_id = ? AND t.solo_user_id IS NULL
               AND NOT EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = t.id AND m.user_id = ?)
               AND NOT EXISTS (SELECT 1 FROM team_invites i WHERE i.team_id = t.id AND i.user_id = ?)
             ORDER BY t.name`,
@@ -352,7 +375,7 @@ profiles.get("/free-agents", async (c) => {
   const taken = new Set<string>();
   if (viewer) {
     myTeams = (
-      await db.prepare("SELECT id, name, tag FROM teams WHERE owner_id = ? ORDER BY name").bind(viewer.id).all<{ id: number; name: string; tag: string }>()
+      await db.prepare("SELECT id, name, tag FROM teams WHERE owner_id = ? AND solo_user_id IS NULL ORDER BY name").bind(viewer.id).all<{ id: number; name: string; tag: string }>()
     ).results;
     if (myTeams.length) {
       const links = (
