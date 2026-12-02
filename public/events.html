@@ -50,8 +50,18 @@
             <label for="starts_at">Start date and time (optional)</label>
             <input id="starts_at" name="starts_at" type="datetime-local">
           </div>
+          <div class="field" id="format-field">
+            <label for="team_size">Format</label>
+            <select id="team_size" name="team_size">
+              <option value="4" selected>4v4</option>
+              <option value="3">3v3</option>
+              <option value="2">2v2</option>
+              <option value="1">1v1 (players sign up on their own)</option>
+            </select>
+            <p class="muted small" id="format-help"></p>
+          </div>
           <div class="field">
-            <label for="max_teams">Maximum teams</label>
+            <label for="max_teams" id="max-label">Maximum teams</label>
             <input id="max_teams" name="max_teams" type="number" value="8" min="2">
           </div>
           <div class="field">
@@ -142,7 +152,9 @@
     document.getElementById("name").placeholder = pageKind === "league" ? "Winter 4v4 League" : "Friday Night 4v4 Cup";
 
     function eventItem(e) {
-      const bits = [e.max_teams ? `${e.team_count}/${e.max_teams} teams` : `${e.team_count} teams`,
+      const unit = e.kind === "tournament" && e.team_size === 1 ? "players" : "teams";
+      const bits = [e.kind === "tournament" ? `${e.team_size}v${e.team_size}` : null,
+        e.max_teams ? `${e.team_count}/${e.max_teams} ${unit}` : `${e.team_count} ${unit}`,
         e.kind === "league" && e.groups > 1 ? `${e.groups} groups` : null,
         e.kind === "league" && e.playoff_format !== "none" ? `${e.playoff_format === "double" ? "double" : "single"} elimination playoffs` : null, `best of ${e.best_of}`,
         e.starts_at ? `starts ${formatDateTime(e.starts_at)}` : null, `hosted by ${e.organizer}`].filter(Boolean);
@@ -211,6 +223,13 @@
         lastKind = kind.value;
       }
       $("league-options").hidden = !league;
+      // Leagues are always 4v4 with subs; tournaments pick a format.
+      $("format-field").hidden = league;
+      const size = Number($("team_size").value);
+      $("max-label").textContent = !league && size === 1 ? "Maximum players" : "Maximum teams";
+      $("format-help").textContent = league ? "" : size === 1
+        ? "No team needed: each player signs up on their own."
+        : `Teams pick ${size} players from their starting lineup when they sign up. No subs.`;
       const format = $("playoff_format").value;
       document.querySelectorAll("[data-playoffs]").forEach((x) => (x.hidden = format === "none"));
       document.querySelectorAll("[data-double]").forEach((x) => (x.hidden = format !== "double"));
@@ -233,6 +252,7 @@
         max_teams: Number(f.max_teams), best_of: Number(f.best_of),
         starts_at: f.starts_at ? new Date(f.starts_at).getTime() : null,
       };
+      if (!league) body.team_size = Number(f.team_size);
       if (league) Object.assign(body, {
         groups: Number(f.groups), weeks: f.weeks ? Number(f.weeks) : null,
         playoff_format: f.playoff_format,

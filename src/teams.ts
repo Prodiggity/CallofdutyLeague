@@ -41,7 +41,7 @@ function idParam(c: Context<AppEnv>, name: string): number | null {
 }
 
 async function getTeam(c: Context<AppEnv>, teamId: number) {
-  return c.env.DB.prepare("SELECT * FROM teams WHERE id = ?").bind(teamId).first<TeamRow>();
+  return c.env.DB.prepare("SELECT * FROM teams WHERE id = ? AND solo_user_id IS NULL").bind(teamId).first<TeamRow>();
 }
 
 async function memberCount(c: Context<AppEnv>, teamId: number) {
@@ -404,7 +404,7 @@ teams.delete("/teams/:id", async (c) => {
 async function teamByCode(c: Context<AppEnv>) {
   const code = c.req.param("code") ?? "";
   if (!/^[A-Za-z0-9_-]{6,64}$/.test(code)) return null;
-  return c.env.DB.prepare("SELECT * FROM teams WHERE join_code = ?").bind(code).first<TeamRow>();
+  return c.env.DB.prepare("SELECT * FROM teams WHERE join_code = ? AND solo_user_id IS NULL").bind(code).first<TeamRow>();
 }
 
 teams.get("/join/:code", async (c) => {

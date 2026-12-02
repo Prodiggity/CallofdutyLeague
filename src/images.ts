@@ -91,7 +91,7 @@ images.delete("/me/avatar", requireUser, (c) => removeImage(c, "user", c.get("us
 async function ownerTeamId(c: Context<AppEnv>) {
   const id = Number(c.req.param("id"));
   const team = Number.isInteger(id)
-    ? await c.env.DB.prepare("SELECT id, owner_id FROM teams WHERE id = ?").bind(id).first<{ id: number; owner_id: number }>()
+    ? await c.env.DB.prepare("SELECT id, owner_id FROM teams WHERE id = ? AND solo_user_id IS NULL").bind(id).first<{ id: number; owner_id: number }>()
     : null;
   if (!team) return fail(c, 404, "Team not found.");
   if (team.owner_id !== c.get("user")!.id) return fail(c, 403, "Only the team owner can change the logo.");

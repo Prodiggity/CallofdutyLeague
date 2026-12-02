@@ -31,7 +31,7 @@ interface ScrimRow {
 async function teamsILead(db: D1Database, userId: number) {
   return (
     await db
-      .prepare("SELECT id, name, tag FROM teams WHERE owner_id = ?1 OR captain_id = ?1 ORDER BY name")
+      .prepare("SELECT id, name, tag FROM teams WHERE (owner_id = ?1 OR captain_id = ?1) AND solo_user_id IS NULL ORDER BY name")
       .bind(userId)
       .all<{ id: number; name: string; tag: string }>()
   ).results;

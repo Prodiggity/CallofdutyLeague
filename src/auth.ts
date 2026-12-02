@@ -216,7 +216,11 @@ auth.post("/username", requireUser, async (c) => {
   const taken = await db.prepare("SELECT 1 AS x FROM users WHERE username = ? AND id != ?").bind(username, user.id).first();
   if (taken) return fail(c, 409, "That username is taken.");
   try {
-    await db.prepare("UPDATE users SET username = ?, username_changed_at = ? WHERE id = ?").bind(username, Date.now(), user.id).run();
+    await db.batch([
+      db.prepare("UPDATE users SET username = ?, username_changed_at = ? WHERE id = ?").bind(username, Date.now(), user.id),
+      // Their hidden 1v1 entry (if any) follows the new name.
+      db.prepare("UPDATE teams SET name = ? WHERE solo_user_id = ?").bind(`${username} (1v1)`, user.id),
+    ]);
   } catch {
     return fail(c, 409, "That username is taken.");
   }
