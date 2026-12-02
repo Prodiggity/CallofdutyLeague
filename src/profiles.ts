@@ -311,3 +311,77 @@ profiles.put("/me/profile", requireUser, async (c) => {
     .run();
   return c.json({ ok: true });
 });
+
+// ---- Free agents: every player with "Looking for team" switched on ----
+// Richard's choice: banned players are hidden while the ban lasts (set to false to list them with a badge).
+const HIDE_BANNED_FREE_AGENTS = true;
+
+profiles.get("/free-agents", async (c) => {
+  const db = c.env.DB;
+  const viewer = c.get("user");
+  const all = (
+    await db
+      .prepare(
+        `SELECT id, username, ign, avatar_at, bio, platform, play_role, banned_until, created_at
+           FROM users
+          WHERE looking_for_team = 1
+          ORDER BY username COLLATE NOCASE`,
+      )
+      .all<{
+        id: number; username: string; ign: string | null; avatar_at: number | null; bio: string | null;
+        platform: string | null; play_role: string | null; banned_until: number | null; created_at: number;
+      }>()
+  ).results;
+  const rows = HIDE_BANNED_FREE_AGENTS ? all.filter((p) => !isBanned(p.banned_until)) : all;
+
+  // Current teams of each listed player, shown as tags.
+  const teams = (
+    await db
+      .prepare(
+        `SELECT m.user_id, t.id, t.tag FROM team_members m JOIN teams t ON t.id = m.team_id
+          WHERE m.user_id IN (SELECT id FROM users WHERE looking_for_team = 1)`,
+      )
+      .all<{ user_id: number; id: number; tag: string }>()
+  ).results;
+
+  // Team owners can invite a free agent to any team of theirs the player isn't on or invited to yet.
+  let myTeams: { id: number; name: string; tag: string }[] = [];
+  const taken = new Set<string>();
+  if (viewer) {
+    myTeams = (
+      await db.prepare("SELECT id, name, tag FROM teams WHERE owner_id = ? ORDER BY name").bind(viewer.id).all<{ id: number; name: string; tag: string }>()
+    ).results;
+    if (myTeams.length) {
+      const links = (
+        await db
+          .prepare(
+            `SELECT team_id, user_id FROM team_members WHERE team_id IN (SELECT id FROM teams WHERE owner_id = ?1)
+             UNION SELECT team_id, user_id FROM team_invites WHERE team_id IN (SELECT id FROM teams WHERE owner_id = ?1)`,
+          )
+          .bind(viewer.id)
+          .all<{ team_id: number; user_id: number }>()
+      ).results;
+      for (const l of links) taken.add(`${l.team_id}:${l.user_id}`);
+    }
+  }
+
+  return c.json({
+    platforms: PLATFORMS,
+    play_roles: PLAY_ROLES,
+    logged_in: !!viewer,
+    players: rows.map((p) => ({
+      id: p.id,
+      username: p.username,
+      ign: p.ign,
+      avatar_at: p.avatar_at,
+      bio: p.bio,
+      platform: p.platform && p.platform in PLATFORMS ? p.platform : null,
+      play_role: p.play_role && p.play_role in PLAY_ROLES ? p.play_role : null,
+      banned: isBanned(p.banned_until),
+      joined_at: p.created_at,
+      teams: teams.filter((t) => t.user_id === p.id).map((t) => ({ id: t.id, tag: t.tag })),
+      is_self: !!viewer && viewer.id === p.id,
+      invite_teams: viewer && viewer.id !== p.id ? myTeams.filter((t) => !taken.has(`${t.id}:${p.id}`)) : [],
+    })),
+  });
+});

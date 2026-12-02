@@ -94,7 +94,7 @@
       $("name").textContent = p.username;
       $("ign").textContent = p.ign ? `In-game: ${p.ign}` : "No in-game name yet";
       $("badges").replaceChildren(...[
-        p.looking_for_team ? el("span", { class: "pill open" }, "Looking for team") : null,
+        p.looking_for_team ? el("a", { class: "pill open", href: "/free-agents" }, "Looking for team") : null,
         p.platform ? el("span", { class: "pill" }, p.platform) : null,
         p.play_role ? el("span", { class: "pill" }, p.play_role) : null,
         p.banned ? el("span", { class: "pill banned" }, "Banned") : null,
