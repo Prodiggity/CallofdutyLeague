@@ -279,7 +279,15 @@
       $("game_mode").querySelectorAll("option:not([data-multi])").forEach((o) => { o.hidden = o.disabled = long; });
       if (long) $("game_mode").value = "all";
       else if (bo1 && $("game_mode").value === "all") $("game_mode").value = "";
-      $("mode-help").textContent = long
+      // 1v1 tournaments are Search and Destroy only (Richard's rule).
+      const solo = !league && Number($("team_size").value) === 1;
+      if (solo) {
+        $("game_mode").querySelectorAll("option").forEach((o) => { if (o.value) o.hidden = o.disabled = o.value !== "snd"; });
+        $("game_mode").value = "snd";
+      }
+      $("mode-help").textContent = solo
+        ? "1v1 tournaments are always Search and Destroy. Players agree on maps from the CDL Search and Destroy pool."
+        : long
         ? "Best of 5 and 7 always play all 3 modes in the CDL order. Teams agree on maps from the CDL pool."
         : bo1
         ? "A best of 1 is one game, so pick its mode. The two teams agree on a map from that mode's CDL map pool."

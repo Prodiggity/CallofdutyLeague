@@ -399,6 +399,8 @@ events.post("/events", requireUser, async (c) => {
     if (bestOf === 1 && !["hardpoint", "snd", "hijack"].includes(gameMode))
       return fail(c, 400, "A best of 1 needs one game mode: Hardpoint, Search and Destroy or Hijack.");
     if (!(gameMode in GAME_MODES)) return fail(c, 400, "Choose the game mode: Hardpoint, Search and Destroy, Hijack or all 3.");
+    // 1v1 tournaments are Search and Destroy only (Richard's rule).
+    if (teamSize === 1 && gameMode !== "snd") return fail(c, 400, "1v1 tournaments are Search and Destroy only.");
   }
   let startsAt: number | null = null;
   if (body.starts_at !== undefined && body.starts_at !== null && body.starts_at !== "") {
