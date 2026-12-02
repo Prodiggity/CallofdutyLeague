@@ -29,6 +29,6 @@ adminRules.put("/rules", async (c) => {
   return c.json({ ok: true });
 });
 
-/** The three CDL modes a best of 1 can be played on. */
-export const BO1_MODES = { hardpoint: "Hardpoint", snd: "Search and Destroy", hijack: "Hijack" } as const;
+/** Tournament game modes: one CDL mode for every map, or all 3 in the CDL mode order (not for best of 1). */
+export const GAME_MODES = { hardpoint: "Hardpoint", snd: "Search and Destroy", hijack: "Hijack", all: "All 3 (CDL mode order)" } as const;
 

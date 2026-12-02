@@ -18,6 +18,7 @@ CREATE TABLE event_players (
 CREATE INDEX idx_event_players_team ON event_players(event_id, team_id);
 CREATE INDEX idx_event_players_user ON event_players(user_id);
 
--- Best of 1 tournaments play a single game, so the host sets its game mode: 'hardpoint', 'snd' or
--- 'hijack'. The two teams agree on a map from that mode's CDL map pool (Richard's choice).
-ALTER TABLE events ADD COLUMN bo1_mode TEXT;
+-- Tournaments: the host sets the game mode. 'hardpoint', 'snd' or 'hijack' means every map in a
+-- series is that mode; 'all' (best of 3, 5 or 7 only) follows the CDL mode order. The two teams
+-- agree on maps from the CDL map pool (Richard's choice). Leagues leave it empty: CDL mode order.
+ALTER TABLE events ADD COLUMN game_mode TEXT;

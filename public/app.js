@@ -256,9 +256,12 @@ async function showRules() {
   }
 }
 
-/** Best of 1 tournaments: the one game's mode (teams agree on a map from the CDL pool). */
-const BO1_MODES = { hardpoint: "Hardpoint", snd: "Search and Destroy", hijack: "Hijack" };
-function bo1Text(e) {
-  const mode = BO1_MODES[e.bo1_mode] || e.bo1_mode;
-  return `${mode} (teams pick a CDL ${mode} map)`;
+/** A tournament's game mode: one mode for every map, or all 3 in the CDL order. Teams pick maps from the CDL pool. */
+const GAME_MODES = { hardpoint: "Hardpoint", snd: "Search and Destroy", hijack: "Hijack" };
+function modeText(e, short = false) {
+  if (!e.game_mode) return null;
+  if (e.game_mode === "all") return short ? "All 3 modes" : "all 3 modes in the CDL order";
+  const mode = GAME_MODES[e.game_mode] || e.game_mode;
+  if (short) return `${mode} only`;
+  return e.best_of === 1 ? `${mode} (teams pick a CDL ${mode} map)` : `${mode} only (teams pick CDL ${mode} maps)`;
 }

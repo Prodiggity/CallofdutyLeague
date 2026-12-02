@@ -73,15 +73,16 @@
               <option value="7">Best of 7</option>
             </select>
           </div>
-          <div class="field" id="bo1-mode-field" hidden>
-            <label for="bo1_mode">Game mode (best of 1)</label>
-            <select id="bo1_mode" name="bo1_mode">
+          <div class="field" id="mode-field" hidden>
+            <label for="game_mode">Game mode</label>
+            <select id="game_mode" name="game_mode">
               <option value="">Choose a mode</option>
-              <option value="hardpoint">Hardpoint</option>
-              <option value="snd">Search and Destroy</option>
-              <option value="hijack">Hijack</option>
+              <option value="hardpoint">Hardpoint only</option>
+              <option value="snd">Search and Destroy only</option>
+              <option value="hijack">Hijack only</option>
+              <option value="all" data-multi>All 3 (CDL mode order)</option>
             </select>
-            <p class="muted small">The two teams agree on a map from that mode's CDL map pool.</p>
+            <p class="muted small" id="mode-help"></p>
           </div>
         </div>
         <fieldset id="league-options" hidden>
@@ -167,7 +168,7 @@
         e.max_teams ? `${e.team_count}/${e.max_teams} ${unit}` : `${e.team_count} ${unit}`,
         e.kind === "league" && e.groups > 1 ? `${e.groups} groups` : null,
         e.kind === "league" && e.playoff_format !== "none" ? `${e.playoff_format === "double" ? "double" : "single"} elimination playoffs` : null, `best of ${e.best_of}`,
-        e.best_of === 1 && e.bo1_mode ? bo1Text(e) : null,
+        e.kind === "tournament" ? modeText(e, true) : null,
         e.starts_at ? `starts ${formatDateTime(e.starts_at)}` : null, `hosted by ${e.organizer}`].filter(Boolean);
       return el("li", {},
         el("div", {},
@@ -237,9 +238,17 @@
       }
       $("league-options").hidden = !league;
       // A best of 1 is a single game: the host picks its mode; teams agree on the map.
-      const bo1 = !league && $("best_of").value === "1";
-      $("bo1-mode-field").hidden = !bo1;
-      $("bo1_mode").required = bo1;
+      // Tournaments pick one mode for every map, or all 3 in the CDL order (not for a best of 1).
+      const bo1 = $("best_of").value === "1";
+      $("mode-field").hidden = league;
+      $("game_mode").required = !league;
+      const all = $("game_mode").querySelector("[data-multi]");
+      all.hidden = all.disabled = bo1;
+      if (bo1 && $("game_mode").value === "all") $("game_mode").value = "";
+      $("mode-help").textContent = bo1
+        ? "A best of 1 is one game, so pick its mode. The two teams agree on a map from that mode's CDL map pool."
+        : $("game_mode").value === "all" ? "Maps follow the CDL mode order (Hardpoint, Search and Destroy, Hijack, ...). Teams agree on maps from the CDL pool."
+        : "Every map in a series is this mode. The two teams agree on maps from that mode's CDL map pool.";
 
       // Leagues are always 4v4 with subs; tournaments pick a format.
       $("format-field").hidden = league;
@@ -271,9 +280,9 @@
         starts_at: f.starts_at ? new Date(f.starts_at).getTime() : null,
       };
       if (!league) body.team_size = Number(f.team_size);
-      if (!league && Number(f.best_of) === 1) {
-        if (!f.bo1_mode) throw new Error("Choose the game mode for this best of 1.");
-        body.bo1_mode = f.bo1_mode;
+      if (!league) {
+        if (!f.game_mode) throw new Error("Choose the game mode.");
+        body.game_mode = f.game_mode;
       }
       if (league) Object.assign(body, {
         groups: Number(f.groups), weeks: f.weeks ? Number(f.weeks) : null,
