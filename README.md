@@ -6,7 +6,7 @@ A hub where amateur Call of Duty players sign up, build teams, and compete in le
 
 - **Accounts:** sign up with a username, in-game name (e.g. Activision ID, unique, editable in Settings), email and password; log in with username or email; log out. Older accounts without an in-game name are asked to add one, and a team can't sign up for an event until everyone on its active roster has one. Match boxes have a "Lineups" panel listing both rosters' in-game names.
 - **Player profiles** (`/player?u=<username>`, public): picture, username, in-game name, current teams and roles, member since, badges
-  (looking for team, platform, preferred role, banned while a ban is active, never the reason), social links, bio, match and map record,
+  (looking for team, platform, preferred role (SMG, AR or Flex), banned while a ban is active, never the reason), social links, bio, match and map record,
   trophy case (champion, runner-up, 3rd, top 4, top 8), events they're in now, recent matches and past teams. A match or trophy counts
   for a player if they were on that team when it happened (past teams are recorded automatically from now on). Team owners can invite
   the player from their profile. Players edit their details in Settings. Usernames across the site link to profiles. The username in
