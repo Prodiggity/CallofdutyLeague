@@ -21,7 +21,7 @@
     </div>
     <p class="error" id="ban-notice" role="status" hidden></p>
     <p class="notice" id="ign-notice" hidden>Add your in-game name (e.g. your Activision ID) in <a href="/settings#ign">Settings</a>. You need one to play in leagues and tournaments.</p>
-    <p class="muted">Your teams and invites.</p>
+    <p class="muted">Your teams and invites. <a id="my-profile" href="#">View your public profile</a></p>
 
     <div class="card" id="invites-card" hidden>
       <h2>Team invites</h2>
@@ -93,6 +93,7 @@
       const me = await requireLogin();
       renderNav(me);
       document.getElementById("welcome").textContent = `Welcome, ${me.user.username}`;
+      document.getElementById("my-profile").href = `/player?u=${encodeURIComponent(me.user.username)}`;
       document.getElementById("ign-notice").hidden = !!me.user.ign;
       const ban = document.getElementById("ban-notice");
       ban.hidden = !me.user.banned_until;
@@ -152,7 +153,7 @@
             n.message,
             el("div", { class: "muted" }, formatDateTime(n.created_at))),
           n.link ? el("a", { class: "button small secondary", href: n.link }, "Open") : null)));
-      // Seeing them here marks them read, so the count next to Dashboard clears.
+      // Seeing them here marks them read, so the count next to your username clears.
       if (notifications.some((n) => !n.read_at)) {
         await api("/notifications/read", { method: "POST", body: {} });
         renderNav({ ...me, unread_notifications: 0 });

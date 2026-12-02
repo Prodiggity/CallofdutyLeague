@@ -5,6 +5,12 @@ A hub where amateur Call of Duty players sign up, build teams, and compete in le
 ## What's here so far
 
 - **Accounts:** sign up with a username, in-game name (e.g. Activision ID, unique, editable in Settings), email and password; log in with username or email; log out. Older accounts without an in-game name are asked to add one, and a team can't sign up for an event until everyone on its active roster has one. Match boxes have a "Lineups" panel listing both rosters' in-game names.
+- **Player profiles** (`/player?u=<username>`, public): picture, username, in-game name, current teams and roles, member since, badges
+  (looking for team, platform, preferred role, banned while a ban is active, never the reason), social links, bio, match and map record,
+  trophy case (champion, runner-up, 3rd, top 4, top 8), events they're in now, recent matches and past teams. A match or trophy counts
+  for a player if they were on that team when it happened (past teams are recorded automatically from now on). Team owners can invite
+  the player from their profile. Players edit their details in Settings. Usernames across the site link to profiles. The username in
+  the menu opens your dashboard, with your unread notification count next to it.
 - **Teams:** created from the dashboard's "Create team" pop-up (name, tag, optional logo and players to invite, all checked before the team is made). Whoever creates a team is its **owner**. The owner invites players (by username or share link), removes players, hands the team
   to someone else, uploads the team logo, disbands the team, and sets the **active roster**: 4 starters and up to 2 substitutes (the owner
   can include themselves). The owner also picks the **captain** (must be on the active roster) and an optional **coach** (a different player).

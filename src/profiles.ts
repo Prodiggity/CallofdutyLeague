@@ -1,0 +1,313 @@
+import { Hono } from "hono";
+import { isBanned, requireUser } from "./auth";
+import type { AppEnv } from "./types";
+import { fail, readJson } from "./util";
+
+// Public player profiles (/player?u=<username>): anyone can view them, logged in or not.
+// Email addresses and ban reasons are never shown here.
+
+export const profiles = new Hono<AppEnv>();
+
+export const PLATFORMS = { playstation: "PlayStation", xbox: "Xbox", pc: "PC" } as const;
+export const PLAY_ROLES = { smg: "SMG", ar: "AR", sniper: "Sniper", flex: "Flex", objective: "Objective", support: "Support" } as const;
+const MAX_BIO = 300;
+const HANDLE = {
+  twitch: { re: /^[A-Za-z0-9_]{3,25}$/, help: "Twitch names are 3 to 25 letters, numbers or underscores." },
+  youtube: { re: /^[A-Za-z0-9._-]{3,30}$/, help: "YouTube handles are 3 to 30 letters, numbers, dots, dashes or underscores." },
+  x_handle: { re: /^[A-Za-z0-9_]{1,15}$/, help: "X handles are 1 to 15 letters, numbers or underscores." },
+} as const;
+
+interface MatchRow {
+  id: number;
+  event_id: number;
+  round: number;
+  team1_id: number | null;
+  team2_id: number | null;
+  score1: number | null;
+  score2: number | null;
+  winner_id: number | null;
+  is_bye: number;
+  status: string;
+  updated_at: number;
+  stage: string | null;
+  bracket: string | null;
+  label: string | null;
+}
+
+/** A spell on a team: from joined_at until left_at (null = still on it). */
+interface Stint {
+  team_id: number;
+  joined_at: number;
+  left_at: number | null;
+}
+
+function teamAt(stints: Stint[], teamIds: (number | null)[], at: number) {
+  return teamIds.find((id) => id !== null && stints.some((s) => s.team_id === id && s.joined_at <= at && (s.left_at === null || s.left_at >= at))) ?? null;
+}
+
+/**
+ * Where each team finished in a finished event: 1 (champion), 2 (runner-up), 3 (third, double
+ * elimination), 4 (top 4) or 8 (top 8). Leagues without playoffs only have a champion.
+ */
+export function placements(kind: string, championId: number | null, matches: MatchRow[]) {
+  const out = new Map<number, number>();
+  if (championId) out.set(championId, 1);
+  const elim = matches.filter((m) => (kind === "tournament" ? true : m.stage === "playoff"));
+  const decided = elim.filter((m) => m.status === "completed" && !m.is_bye && m.team1_id && m.team2_id);
+  const loser = (m: MatchRow) => (m.winner_id === m.team1_id ? m.team2_id : m.team1_id);
+  const last = [...decided].sort((a, b) => b.round - a.round)[0];
+  if (last) {
+    const l = loser(last);
+    if (l && !out.has(l)) out.set(l, 2);
+  }
+  if (kind === "tournament" && elim.length) {
+    const finalRound = Math.max(...elim.map((m) => m.round));
+    for (const m of decided) {
+      const l = loser(m);
+      if (!l || out.has(l)) continue;
+      if (m.round === finalRound - 1) out.set(l, 4);
+      else if (m.round === finalRound - 2) out.set(l, 8);
+    }
+  }
+  for (const m of decided) {
+    if (m.label === "Losers Final") {
+      const l = loser(m);
+      if (l && !out.has(l)) out.set(l, 3);
+    }
+  }
+  return out;
+}
+
+// ---- View a player's profile (public) ----
+profiles.get("/players/:username", async (c) => {
+  const db = c.env.DB;
+  const viewer = c.get("user");
+  const p = await db
+    .prepare(
+      `SELECT id, username, ign, avatar_at, created_at, bio, platform, play_role, twitch, youtube, x_handle, looking_for_team, banned_until
+         FROM users WHERE username = ?`,
+    )
+    .bind(c.req.param("username"))
+    .first<{
+      id: number; username: string; ign: string | null; avatar_at: number | null; created_at: number; bio: string | null;
+      platform: string | null; play_role: string | null; twitch: string | null; youtube: string | null; x_handle: string | null;
+      looking_for_team: number; banned_until: number | null;
+    }>();
+  if (!p) return fail(c, 404, "Player not found.");
+
+  const [current, history] = await Promise.all([
+    db
+      .prepare(
+        `SELECT t.id, t.name, t.tag, t.logo_at, t.owner_id, t.captain_id, t.coach_id, m.roster_role, m.joined_at
+           FROM team_members m JOIN teams t ON t.id = m.team_id
+          WHERE m.user_id = ? ORDER BY m.joined_at`,
+      )
+      .bind(p.id)
+      .all<{ id: number; name: string; tag: string; logo_at: number | null; owner_id: number; captain_id: number; coach_id: number | null; roster_role: string | null; joined_at: number }>(),
+    db
+      .prepare("SELECT team_id, team_name, team_tag, role, joined_at, left_at FROM team_history WHERE user_id = ? ORDER BY left_at DESC LIMIT 50")
+      .bind(p.id)
+      .all<{ team_id: number; team_name: string; team_tag: string; role: string; joined_at: number; left_at: number }>(),
+  ]);
+
+  const teams = current.results.map((t) => ({
+    id: t.id,
+    name: t.name,
+    tag: t.tag,
+    logo_at: t.logo_at,
+    joined_at: t.joined_at,
+    roles: [
+      t.owner_id === p.id ? "Owner" : null,
+      t.captain_id === p.id ? "Captain" : null,
+      t.coach_id === p.id ? "Coach" : null,
+      t.roster_role === "starter" ? "Starter" : t.roster_role === "sub" ? "Sub" : null,
+    ].filter(Boolean),
+  }));
+  const stints: Stint[] = [
+    ...current.results.map((t) => ({ team_id: t.id, joined_at: t.joined_at, left_at: null })),
+    ...history.results.map((h) => ({ team_id: h.team_id, joined_at: h.joined_at, left_at: h.left_at })),
+  ];
+  const teamIds = [...new Set(stints.map((s) => s.team_id))];
+
+  // Matches count for a player if they were on that team when the result came in.
+  let record = { wins: 0, losses: 0, maps_won: 0, maps_lost: 0 };
+  let recent: unknown[] = [];
+  let trophies: unknown[] = [];
+  if (teamIds.length) {
+    const list = JSON.stringify(teamIds);
+    const rows = await db
+      .prepare(
+        `SELECT m.id, m.event_id, m.round, m.team1_id, m.team2_id, m.score1, m.score2, m.winner_id, m.is_bye, m.status, m.updated_at,
+                m.stage, m.bracket, m.label, e.name AS event_name, e.kind
+           FROM matches m JOIN events e ON e.id = m.event_id
+          WHERE m.status = 'completed' AND m.is_bye = 0
+            AND (m.team1_id IN (SELECT value FROM json_each(?1)) OR m.team2_id IN (SELECT value FROM json_each(?1)))
+          ORDER BY m.updated_at DESC LIMIT 2000`,
+      )
+      .bind(list)
+      .all<MatchRow & { event_name: string; kind: string }>();
+    const names = await db
+      .prepare(
+        `SELECT id, name, tag FROM teams WHERE id IN (
+           SELECT team1_id FROM matches WHERE id IN (SELECT value FROM json_each(?1))
+           UNION SELECT team2_id FROM matches WHERE id IN (SELECT value FROM json_each(?1)))`,
+      )
+      .bind(JSON.stringify(rows.results.slice(0, 10).map((m) => m.id)))
+      .all<{ id: number; name: string; tag: string }>();
+    const teamName = new Map(names.results.map((t) => [t.id, t]));
+    const credited = [];
+    for (const m of rows.results) {
+      const mine = teamAt(stints, [m.team1_id, m.team2_id], m.updated_at);
+      if (mine === null) continue;
+      const first = mine === m.team1_id;
+      const [us, them] = first ? [m.score1 ?? 0, m.score2 ?? 0] : [m.score2 ?? 0, m.score1 ?? 0];
+      const won = m.winner_id === mine;
+      record = {
+        wins: record.wins + (won ? 1 : 0),
+        losses: record.losses + (won ? 0 : 1),
+        maps_won: record.maps_won + us,
+        maps_lost: record.maps_lost + them,
+      };
+      credited.push({ m, mine, us, them, won });
+    }
+    recent = credited.slice(0, 10).map(({ m, mine, us, them, won }) => {
+      const opp = first(m, mine);
+      return {
+        event_id: m.event_id,
+        event_name: m.event_name,
+        stage: m.label ?? (m.kind === "league" ? "League match" : null),
+        team: teamName.get(mine) ?? null,
+        opponent: opp ? teamName.get(opp) ?? null : null,
+        score: `${us}-${them}`,
+        won,
+        at: m.updated_at,
+      };
+    });
+
+    // Trophies: finished events where the player's team placed, counted if they were on it at the end.
+    const eventIds = [...new Set(rows.results.map((m) => m.event_id))];
+    if (eventIds.length) {
+      const evs = await db
+        .prepare("SELECT id, name, kind, champion_id FROM events WHERE status = 'completed' AND id IN (SELECT value FROM json_each(?))")
+        .bind(JSON.stringify(eventIds))
+        .all<{ id: number; name: string; kind: string; champion_id: number | null }>();
+      for (const e of evs.results) {
+        const all = await db
+          .prepare("SELECT id, event_id, round, team1_id, team2_id, score1, score2, winner_id, is_bye, status, updated_at, stage, bracket, label FROM matches WHERE event_id = ?")
+          .bind(e.id)
+          .all<MatchRow>();
+        const finishedAt = Math.max(...all.results.map((m) => m.updated_at));
+        for (const [teamId, place] of placements(e.kind, e.champion_id, all.results)) {
+          if (teamAt(stints, [teamId], finishedAt) === null) continue;
+          trophies.push({ event_id: e.id, event_name: e.name, kind: e.kind, place, at: finishedAt });
+        }
+      }
+      trophies = (trophies as { place: number; at: number }[]).sort((a, b) => a.place - b.place || b.at - a.at);
+    }
+  }
+
+  const active = teams.length
+    ? (
+        await db
+          .prepare(
+            `SELECT e.id, e.name, e.kind, et.team_id FROM event_teams et JOIN events e ON e.id = et.event_id
+              WHERE et.team_id IN (SELECT value FROM json_each(?)) AND e.status IN ('registration', 'in_progress')
+              ORDER BY e.status DESC, e.id DESC`,
+          )
+          .bind(JSON.stringify(teams.map((t) => t.id)))
+          .all<{ id: number; name: string; kind: string; team_id: number }>()
+      ).results
+    : [];
+  const eventStatus = active.length
+    ? new Map(
+        (
+          await db
+            .prepare("SELECT id, status FROM events WHERE id IN (SELECT value FROM json_each(?))")
+            .bind(JSON.stringify(active.map((a) => a.id)))
+            .all<{ id: number; status: string }>()
+        ).results.map((e) => [e.id, e.status]),
+      )
+    : new Map();
+
+  // Team owners looking at someone else's profile can invite them to one of their teams.
+  let inviteTeams: { id: number; name: string; tag: string }[] = [];
+  if (viewer && viewer.id !== p.id) {
+    inviteTeams = (
+      await db
+        .prepare(
+          `SELECT t.id, t.name, t.tag FROM teams t
+            WHERE t.owner_id = ?
+              AND NOT EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = t.id AND m.user_id = ?)
+              AND NOT EXISTS (SELECT 1 FROM team_invites i WHERE i.team_id = t.id AND i.user_id = ?)
+            ORDER BY t.name`,
+        )
+        .bind(viewer.id, p.id, p.id)
+        .all<{ id: number; name: string; tag: string }>()
+    ).results;
+  }
+
+  return c.json({
+    player: {
+      id: p.id,
+      username: p.username,
+      ign: p.ign,
+      avatar_at: p.avatar_at,
+      joined_at: p.created_at,
+      bio: p.bio,
+      platform: p.platform ? PLATFORMS[p.platform as keyof typeof PLATFORMS] ?? null : null,
+      play_role: p.play_role ? PLAY_ROLES[p.play_role as keyof typeof PLAY_ROLES] ?? null : null,
+      socials: { twitch: p.twitch, youtube: p.youtube, x: p.x_handle },
+      looking_for_team: !!p.looking_for_team,
+      banned: isBanned(p.banned_until), // the reason stays private
+    },
+    teams,
+    past_teams: history.results,
+    record,
+    recent_matches: recent,
+    trophies,
+    active_events: active.map((a) => ({ ...a, status: eventStatus.get(a.id) ?? "in_progress" })),
+    viewer: { logged_in: !!viewer, is_self: !!viewer && viewer.id === p.id, invite_teams: inviteTeams },
+  });
+
+  function first(m: MatchRow, mine: number) {
+    return m.team1_id === mine ? m.team2_id : m.team1_id;
+  }
+});
+
+// ---- Your own profile details, for the Settings page ----
+profiles.get("/me/profile", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const row = await c.env.DB.prepare("SELECT bio, platform, play_role, twitch, youtube, x_handle, looking_for_team FROM users WHERE id = ?")
+    .bind(user.id)
+    .first<Record<string, unknown>>();
+  return c.json({ profile: { ...row, looking_for_team: !!row?.looking_for_team }, platforms: PLATFORMS, play_roles: PLAY_ROLES });
+});
+
+profiles.put("/me/profile", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const body = await readJson(c);
+  const text = (v: unknown) => {
+    const s = String(v ?? "").trim();
+    return s === "" ? null : s;
+  };
+  const bio = text(body.bio);
+  if (bio && bio.length > MAX_BIO) return fail(c, 400, `Bio can be at most ${MAX_BIO} characters.`);
+  const platform = text(body.platform);
+  if (platform && !(platform in PLATFORMS)) return fail(c, 400, "Choose PlayStation, Xbox or PC.");
+  const playRole = text(body.play_role);
+  if (playRole && !(playRole in PLAY_ROLES)) return fail(c, 400, "Choose a role from the list.");
+  const handles: Record<string, string | null> = {};
+  for (const key of Object.keys(HANDLE) as (keyof typeof HANDLE)[]) {
+    // Accept a pasted link or "@name" and keep just the name.
+    let v = text(body[key]);
+    if (v) v = v.replace(/^https?:\/\/(www\.)?(twitch\.tv|youtube\.com|x\.com|twitter\.com)\//i, "").replace(/^@/, "").replace(/\/.*$/, "");
+    if (v && !HANDLE[key].re.test(v)) return fail(c, 400, HANDLE[key].help);
+    handles[key] = v || null;
+  }
+  await c.env.DB.prepare(
+    `UPDATE users SET bio = ?, platform = ?, play_role = ?, twitch = ?, youtube = ?, x_handle = ?, looking_for_team = ? WHERE id = ?`,
+  )
+    .bind(bio, platform, playRole, handles.twitch, handles.youtube, handles.x_handle, body.looking_for_team === true ? 1 : 0, user.id)
+    .run();
+  return c.json({ ok: true });
+});
