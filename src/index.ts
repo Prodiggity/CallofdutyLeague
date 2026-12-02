@@ -12,6 +12,7 @@ import { scrims } from "./scrims";
 import { expireNoShows, schedule } from "./schedule";
 import { adminRules, rules } from "./rules";
 import { matches } from "./matches";
+import { rankings } from "./rankings";
 import { messages } from "./messages";
 import { teams } from "./teams";
 import type { AppEnv, Env } from "./types";
@@ -33,6 +34,8 @@ api.route("/", images);
 api.route("/", profiles);
 api.route("/", scrims);
 api.route("/", rules);
+// Home page summary, rankings, seasons and site-wide search are public too.
+api.route("/", rankings);
 
 api.use("*", requireUser);
 api.route("/", teams);

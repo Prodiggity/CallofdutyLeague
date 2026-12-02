@@ -555,7 +555,7 @@
         event.final_best_of ? `grand final best of ${event.final_best_of}${event.game_mode && event.final_best_of !== event.best_of ? ` (${modeFor(event, event.final_best_of)})` : ""}` : null,
         event.playoff_reset ? "bracket reset" : null,
       ] : [];
-      document.getElementById("sub").textContent = [EVENT_KIND[event.kind], event.kind === "tournament" ? `${event.team_size}v${event.team_size}` : null, `best of ${event.best_of}`,
+      document.getElementById("sub").textContent = [event.season_name, EVENT_KIND[event.kind], event.kind === "tournament" ? `${event.team_size}v${event.team_size}` : null, `best of ${event.best_of}`,
         event.kind === "tournament" ? modeText(event) : null, ...leagueBits,
         event.starts_at ? `starts ${formatDateTime(event.starts_at)}` : null, `hosted by ${event.organizer}`].filter(Boolean).join(" · ");
 

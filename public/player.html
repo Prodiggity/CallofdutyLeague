@@ -146,9 +146,7 @@
 
       $("trophies-card").hidden = false;
       $("no-trophies").hidden = d.trophies.length > 0;
-      $("trophies").replaceChildren(...d.trophies.map((t) => el("li", {},
-        el("div", {}, el("strong", {}, PLACE[t.place] || `Top ${t.place}`),
-          el("div", { class: "muted" }, el("a", { href: `/event?id=${t.event_id}` }, t.event_name), ` · ${t.kind === "league" ? "League" : "Tournament"} · ${formatDate(t.at)}`)))));
+      $("trophies").replaceChildren(...trophyItems(d.trophies));
       $("active-title").hidden = d.active_events.length === 0;
       $("active").replaceChildren(...d.active_events.map((e) => el("li", {},
         el("div", {}, el("a", { href: `/event?id=${e.id}` }, el("strong", {}, e.name)),

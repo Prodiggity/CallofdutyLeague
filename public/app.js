@@ -86,8 +86,11 @@ function renderNav(me) {
   nav.append(
     el("a", { href: "/leagues", ...(here === "/leagues" ? { "aria-current": "page" } : {}) }, "Leagues"),
     el("a", { href: "/tournaments", ...(here === "/tournaments" ? { "aria-current": "page" } : {}) }, "Tournaments"),
+    el("a", { href: "/rankings", ...(here === "/rankings" ? { "aria-current": "page" } : {}) }, "Rankings"),
     el("a", { href: "/free-agents", ...(here === "/free-agents" ? { "aria-current": "page" } : {}) }, "Free Agents"),
     el("a", { href: "/scrims", ...(here === "/scrims" ? { "aria-current": "page" } : {}) }, "Scrim Finder"),
+    el("a", { href: "/search", class: "nav-search", title: "Search players, teams and events", "aria-label": "Search",
+      ...(here === "/search" ? { "aria-current": "page" } : {}) }, searchIcon()),
   );
   if (me) {
     nav.append(
@@ -272,4 +275,46 @@ function modeText(e, short = false) {
   const mode = GAME_MODES[e.game_mode] || e.game_mode;
   if (short) return `${mode} only`;
   return e.best_of === 1 ? `${mode} (teams pick a CDL ${mode} map)` : `${mode} only (teams pick CDL ${mode} maps)`;
+}
+
+/** A small magnifying glass (the Search link in the menu). */
+function searchIcon(size = 18) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  for (const [k, v] of Object.entries({ width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2.2, "stroke-linecap": "round", "aria-hidden": "true" }))
+    svg.setAttribute(k, String(v));
+  const circle = document.createElementNS(ns, "circle");
+  for (const [k, v] of Object.entries({ cx: 11, cy: 11, r: 7 })) circle.setAttribute(k, String(v));
+  const line = document.createElementNS(ns, "path");
+  line.setAttribute("d", "M20 20l-4.2-4.2");
+  svg.append(circle, line);
+  return svg;
+}
+
+/** Trophy place names, shared by profiles, team pages and rankings. */
+const PLACE_NAMES = { 1: "🏆 Champion", 2: "🥈 Runner-up", 3: "🥉 3rd place", 4: "Top 4", 8: "Top 8" };
+
+/**
+ * A trophy case grouped by season (newest season first; events from before seasons last).
+ * Returns <li> items for a ul.list: a season heading, then that season's trophies.
+ */
+function trophyItems(trophies) {
+  const groups = new Map();
+  for (const t of trophies) {
+    const key = t.season_name || "";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(t);
+  }
+  const latest = (list) => Math.max(...list.map((t) => t.at || 0));
+  const order = [...groups.entries()].sort(([a, la], [b, lb]) => (a === "") - (b === "") || latest(lb) - latest(la));
+  const showHeads = order.length > 1 || (order[0] && order[0][0] !== "");
+  const out = [];
+  for (const [season, list] of order) {
+    if (showHeads) out.push(el("li", { class: "season-head" }, season || "Before seasons"));
+    for (const t of list) out.push(el("li", {},
+      el("div", {}, el("strong", {}, PLACE_NAMES[t.place] || `Top ${t.place}`),
+        el("div", { class: "muted" }, el("a", { href: `/event?id=${t.event_id}` }, t.event_name),
+          ` · ${EVENT_KIND[t.kind] || t.kind}${t.at ? ` · ${formatDate(t.at)}` : ""}`))));
+  }
+  return out;
 }
