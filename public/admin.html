@@ -35,6 +35,31 @@
       </div>
     </div>
 
+    <div class="card" id="seasons-card">
+      <h2>Seasons</h2>
+      <p class="muted">Every league and tournament created while a season is running belongs to it. Rankings, the Leagues and Tournaments pages
+        and trophy cases can then be split by season. Starting a new season ends the current one.</p>
+      <p id="season-now"></p>
+      <form id="season-form" novalidate>
+        <div class="row">
+          <input name="name" placeholder="New season name, e.g. Season 1" aria-label="New season name" maxlength="40" required>
+          <button type="submit">Start season</button>
+        </div>
+        <label class="check"><input type="checkbox" name="include_unassigned" value="1" checked> Also add events that don't have a season yet</label>
+        <p class="error" role="alert" id="season-error"></p>
+      </form>
+      <ul class="list" id="season-list"></ul>
+      <details class="season-move">
+        <summary>Move an event to another season</summary>
+        <form id="season-move" class="row" novalidate style="margin-top:8px">
+          <select name="event" aria-label="Event" style="flex:2 1 220px;width:auto"></select>
+          <select name="season" aria-label="Season" style="flex:1 1 160px;width:auto"></select>
+          <button type="submit" class="secondary">Move</button>
+        </form>
+        <p class="error" role="alert" id="move-error"></p>
+      </details>
+    </div>
+
     <div class="card" id="rules-card">
       <h2>CDL rules</h2>
       <p class="muted">What players see under "CDL Rules" on the Leagues, Tournaments and event pages. When the CDL publishes new competitive settings, copy the changes in here.
@@ -245,7 +270,7 @@
       const me = await requireLogin();
       renderNav(me);
       if (!me.user.is_admin) { pageError.textContent = "This page is for admins only."; return; }
-      try { await load(); await loadRules(); } catch (err) { pageError.textContent = err.message; }
+      try { await load(); await loadRules(); await loadSeasons(); } catch (err) { pageError.textContent = err.message; }
     })();
     document.getElementById("search").addEventListener("input", draw);
 
@@ -263,6 +288,57 @@
         await api("/admin/rules", { method: "PUT", body: { content: document.getElementById("rules-text").value, source_url: document.getElementById("rules-source").value } });
         await loadRules();
         pageNotice.textContent = "CDL rules saved.";
+      } catch (err) { box.textContent = err.message; }
+    });
+
+    // ---- Seasons ----
+    async function loadSeasons() {
+      const [{ seasons }, { events }] = await Promise.all([api("/seasons"), api("/events")]);
+      const running = seasons.find((s) => !s.ended_at);
+      document.getElementById("season-now").replaceChildren(running
+        ? el("span", {}, "Running now: ", el("strong", {}, running.name), ` (since ${formatDate(running.started_at)})`)
+        : el("span", { class: "muted" }, "No season is running. New events won't belong to a season until you start one."));
+      document.getElementById("season-list").replaceChildren(...seasons.map((s) => el("li", {},
+        el("div", {},
+          el("strong", {}, s.name), s.ended_at ? null : el("span", { class: "pill live" }, "Running"),
+          el("div", { class: "muted small" }, `${formatDate(s.started_at)} to ${s.ended_at ? formatDate(s.ended_at) : "now"} · ` +
+            `${s.leagues} league${s.leagues === 1 ? "" : "s"}, ${s.tournaments} tournament${s.tournaments === 1 ? "" : "s"}`)),
+        el("div", { class: "row" },
+          el("button", { type: "button", class: "small secondary", onclick: () => {
+            const name = prompt("New name for this season", s.name);
+            if (name && name.trim() !== s.name) act(() => api(`/admin/seasons/${s.id}`, { method: "PUT", body: { name } }).then(loadSeasons), "Season renamed.");
+          } }, "Rename"),
+          s.ended_at ? null : el("button", { type: "button", class: "small danger", onclick: () => {
+            if (confirm(`End ${s.name}? New events won't belong to a season until you start the next one.`))
+              act(() => api(`/admin/seasons/${s.id}/end`, { method: "POST", body: {} }).then(loadSeasons), `${s.name} ended.`);
+          } }, "End season")))));
+      const move = document.getElementById("season-move");
+      move.event.replaceChildren(...events.map((e) => el("option", { value: String(e.id) },
+        `${e.name} (${EVENT_KIND[e.kind]}${e.season_name ? `, ${e.season_name}` : ", no season"})`)));
+      move.season.replaceChildren(el("option", { value: "" }, "No season"), ...seasons.map((s) => el("option", { value: String(s.id) }, s.name)));
+      move.closest("details").hidden = !events.length || !seasons.length;
+    }
+    const seasonForm = document.getElementById("season-form");
+    seasonForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const box = document.getElementById("season-error");
+      box.textContent = "";
+      try {
+        await api("/admin/seasons", { method: "POST", body: { name: seasonForm.name.value, include_unassigned: seasonForm.include_unassigned.checked } });
+        pageNotice.textContent = `${seasonForm.name.value.trim()} started.`;
+        seasonForm.reset();
+        await loadSeasons();
+      } catch (err) { box.textContent = err.message; }
+    });
+    document.getElementById("season-move").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const box = document.getElementById("move-error");
+      box.textContent = "";
+      try {
+        await api(`/admin/events/${f.event.value}/season`, { method: "PUT", body: { season_id: f.season.value ? Number(f.season.value) : null } });
+        pageNotice.textContent = "Event moved.";
+        await loadSeasons();
       } catch (err) { box.textContent = err.message; }
     });
 

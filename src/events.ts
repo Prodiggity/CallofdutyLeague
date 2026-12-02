@@ -37,6 +37,8 @@ export interface EventRow {
   kind: Kind;
   name: string;
   game: string;
+  /** The season the event was created in (null for events from before seasons). */
+  season_id: number | null;
   description: string;
   max_teams: number;
   best_of: number;
@@ -343,12 +345,14 @@ events.get("/events", async (c) => {
   const rows = await c.env.DB.prepare(
     `SELECT e.id, e.kind, e.name, e.game, e.max_teams, e.best_of, e.starts_at, e.status, e.created_at,
             e.groups, e.weeks, e.playoff_format, e.team_size, e.game_mode, u.username AS organizer,
+            e.season_id, s.name AS season_name,
             (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
             COALESCE(cu.username, ct.name) AS champion_name, ct.tag AS champion_tag
        FROM events e
        JOIN users u ON u.id = e.organizer_id
        LEFT JOIN teams ct ON ct.id = e.champion_id
        LEFT JOIN users cu ON cu.id = ct.solo_user_id
+       LEFT JOIN seasons s ON s.id = e.season_id
       ORDER BY CASE e.status WHEN 'registration' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END,
                COALESCE(e.starts_at, e.created_at) DESC
       LIMIT 200`,
@@ -428,8 +432,8 @@ events.post("/events", requireUser, async (c) => {
 
   const row = await c.env.DB.prepare(
     `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
-                         groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+                         groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode, season_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM seasons WHERE ended_at IS NULL)) RETURNING id`,
   )
     .bind(
       kind, name, game, description, maxTeams, bestOf, startsAt, user.id, Date.now(),
@@ -517,9 +521,12 @@ events.get("/events/:id", async (c) => {
     for (const r of rows.results) (starters[r.team_id] ??= []).push({ id: r.id, username: r.username, ign: r.ign, banned: isBanned(r.banned_until) });
   }
   const soloId = user ? (await db.prepare("SELECT id FROM teams WHERE solo_user_id = ?").bind(user.id).first<{ id: number }>())?.id : undefined;
+  const season = event.season_id
+    ? await db.prepare("SELECT id, name FROM seasons WHERE id = ?").bind(event.season_id).first<{ id: number; name: string }>()
+    : null;
 
   return c.json({
-    event: { ...event, organizer: organizer?.username ?? "unknown" },
+    event: { ...event, organizer: organizer?.username ?? "unknown", season_name: season?.name ?? null },
     event_admins: admins.results,
     teams,
     matches: matches.map(({ veto, report_maps, counter_maps, map_scores, ...m }) => ({

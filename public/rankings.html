@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rankings · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main>
+    <div class="page-head">
+      <h1>Rankings</h1>
+      <select id="season" aria-label="Season" style="width:auto"></select>
+    </div>
+    <p class="muted" id="intro">Every finished league and tournament match counts. Byes don't.</p>
+    <p class="error" id="page-error" role="alert"></p>
+
+    <div class="tabs" id="tabs" role="tablist">
+      <button class="small secondary" data-tab="teams" role="tab" type="button">Teams</button>
+      <button class="small secondary" data-tab="players" role="tab" type="button">Players</button>
+    </div>
+
+    <div class="card">
+      <div class="rank-tools">
+        <div class="tabs sub" id="sorts" role="tablist" aria-label="Rank by">
+          <button class="small secondary" data-sort="wins" type="button">Wins</button>
+          <button class="small secondary" data-sort="maps" type="button">Map record</button>
+          <button class="small secondary" data-sort="trophies" type="button">Trophies</button>
+        </div>
+        <input id="filter" type="search" placeholder="Find a team" aria-label="Filter by name">
+      </div>
+      <p class="muted small" id="sort-help"></p>
+      <div class="table-wrap">
+        <table class="rank-table">
+          <thead id="head"></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <p class="muted" id="empty" hidden></p>
+      <button type="button" class="secondary small" id="more" hidden>Show more</button>
+    </div>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const params = new URLSearchParams(location.search);
+    let tab = params.get("tab") === "players" ? "players" : "teams";
+    let sort = ["wins", "maps", "trophies"].includes(params.get("sort")) ? params.get("sort") : "wins";
+    let seasonParam = params.get("season") || "";
+    let data = null;
+    let shown = 50;
+
+    const SORT_HELP = {
+      wins: "Most match wins first. Ties go to fewer losses, then the better map difference.",
+      maps: "Best map difference (maps won minus maps lost) first. Ties go to more maps won.",
+      trophies: "Most titles first, then runner-up finishes, then 3rd place, top 4 and top 8.",
+    };
+    const diff = (r) => r.maps_won - r.maps_lost;
+    const SORTS = {
+      wins: (a, b) => b.wins - a.wins || a.losses - b.losses || diff(b) - diff(a) || b.firsts - a.firsts,
+      maps: (a, b) => diff(b) - diff(a) || b.maps_won - a.maps_won || b.wins - a.wins,
+      trophies: (a, b) => b.firsts - a.firsts || b.seconds - a.seconds || b.thirds - a.thirds || b.top4 - a.top4 || b.top8 - a.top8 || b.wins - a.wins,
+    };
+    const trophyCount = (r) => r.firsts + r.seconds + r.thirds + r.top4 + r.top8;
+
+    function setUrl() {
+      const url = new URL(location.href);
+      for (const [k, v, d] of [["tab", tab, "teams"], ["sort", sort, "wins"], ["season", seasonParam, ""]]) {
+        if (v && v !== d) url.searchParams.set(k, v); else url.searchParams.delete(k);
+      }
+      history.replaceState(null, "", url);
+    }
+
+    function trophiesCell(r) {
+      if (!trophyCount(r)) return el("span", { class: "muted" }, "–");
+      const bits = [];
+      if (r.firsts) bits.push(el("span", { title: "Titles" }, `🏆${r.firsts}`));
+      if (r.seconds) bits.push(el("span", { title: "Runner-up" }, `🥈${r.seconds}`));
+      if (r.thirds) bits.push(el("span", { title: "3rd place" }, `🥉${r.thirds}`));
+      if (r.top4 + r.top8) bits.push(el("span", { class: "muted", title: "Top 4 and top 8 finishes" }, `+${r.top4 + r.top8}`));
+      return el("span", { class: "trophy-bits" }, bits);
+    }
+
+    function draw() {
+      document.querySelectorAll("#tabs button").forEach((b) => {
+        const on = b.dataset.tab === tab;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-selected", String(on));
+      });
+      document.querySelectorAll("#sorts button").forEach((b) => b.classList.toggle("active", b.dataset.sort === sort));
+      $("sort-help").textContent = SORT_HELP[sort];
+      $("filter").placeholder = tab === "teams" ? "Find a team" : "Find a player";
+      if (!data) return;
+
+      const q = $("filter").value.trim().toLowerCase();
+      const all = [...data[tab]].sort(SORTS[sort]);
+      // Rank numbers come from the full list, so filtering keeps each row's real rank.
+      const ranked = all.map((r, i) => ({ r, rank: i + 1 }));
+      const list = q ? ranked.filter(({ r }) => [r.name, r.tag, r.username, r.ign].some((x) => x && x.toLowerCase().includes(q))) : ranked;
+
+      $("head").replaceChildren(el("tr", {},
+        el("th", { class: "num" }, "#"),
+        el("th", {}, tab === "teams" ? "Team" : "Player"),
+        el("th", { class: "num" + (sort === "wins" ? " sorted" : "") }, "W-L"),
+        el("th", { class: "num hide-phone" }, "Win %"),
+        el("th", { class: "num" + (sort === "maps" ? " sorted" : "") }, "Maps"),
+        el("th", { class: "num hide-phone" + (sort === "maps" ? " sorted" : "") }, "+/-"),
+        el("th", { class: sort === "trophies" ? "sorted" : "" }, "Trophies")));
+      $("rows").replaceChildren(...list.slice(0, shown).map(({ r, rank }) => {
+        const played = r.wins + r.losses;
+        const who = tab === "teams"
+          ? el("a", { href: `/team?id=${r.id}`, class: "who" }, picture("team", r.id, r.logo_at, r.tag, 28),
+              el("span", {}, el("strong", {}, r.name), " ", el("span", { class: "tag" }, r.tag)))
+          : el("a", { href: `/player?u=${encodeURIComponent(r.username)}`, class: "who" }, picture("user", r.id, r.avatar_at, r.username, 28),
+              el("span", {}, el("strong", {}, r.username), r.ign ? el("span", { class: "muted small ign-inline" }, r.ign) : null));
+        const d = diff(r);
+        return el("tr", { class: rank <= 3 ? `top top-${rank}` : "" },
+          el("td", { class: "num rank" }, String(rank)),
+          el("td", {}, who),
+          el("td", { class: "num" }, `${r.wins}-${r.losses}`),
+          el("td", { class: "num hide-phone" }, played ? `${Math.round((r.wins / played) * 100)}%` : "–"),
+          el("td", { class: "num" }, `${r.maps_won}-${r.maps_lost}`),
+          el("td", { class: `num hide-phone ${d > 0 ? "pos" : d < 0 ? "neg" : ""}` }, d > 0 ? `+${d}` : String(d)),
+          el("td", {}, trophiesCell(r)));
+      }));
+      $("empty").hidden = list.length > 0;
+      $("empty").textContent = q ? "Nobody by that name in these rankings."
+        : data.season ? `No results in ${data.season.name} yet. Rankings fill in as matches are played.`
+        : "No results yet. Rankings fill in as matches are played.";
+      $("more").hidden = list.length <= shown;
+    }
+
+    async function load() {
+      $("page-error").textContent = "";
+      data = await api(`/rankings${seasonParam ? `?season=${encodeURIComponent(seasonParam)}` : ""}`);
+      const sel = $("season");
+      sel.replaceChildren(el("option", { value: "all" }, "All time"),
+        ...data.seasons.map((s) => el("option", { value: String(s.id) }, s.ended_at ? s.name : `${s.name} (now)`)));
+      sel.value = data.season ? String(data.season.id) : "all";
+      sel.hidden = data.seasons.length === 0;
+      $("intro").textContent = (data.season ? `${data.season.name}: ` : data.seasons.length ? "All time: " : "") +
+        "every finished league and tournament match counts (byes don't). Players get the matches they played and the trophies of the team they played for.";
+      shown = 50;
+      draw();
+    }
+
+    $("tabs").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-tab]");
+      if (!b) return;
+      tab = b.dataset.tab;
+      $("filter").value = "";
+      shown = 50;
+      setUrl();
+      draw();
+    });
+    $("sorts").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-sort]");
+      if (!b) return;
+      sort = b.dataset.sort;
+      setUrl();
+      draw();
+    });
+    $("filter").addEventListener("input", () => { shown = 50; draw(); });
+    $("more").addEventListener("click", () => { shown += 50; draw(); });
+    $("season").addEventListener("change", (e) => {
+      seasonParam = e.target.value;
+      setUrl();
+      load().catch((err) => ($("page-error").textContent = err.message));
+    });
+
+    draw();
+    getMe().then(renderNav);
+    load().catch((err) => ($("page-error").textContent = err.message));
+  </script>
+</body>
+</html>
