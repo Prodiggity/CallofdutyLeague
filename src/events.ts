@@ -364,6 +364,12 @@ events.post("/events", requireUser, async (c) => {
   const bestOf = Number(body.best_of ?? DEFAULT_BEST_OF[kind]);
   if (!(BEST_OF[kind] as readonly number[]).includes(bestOf))
     return fail(c, 400, kind === "league" ? "League matches must be best of 5 or 7." : "Matches must be best of 1, 3, 5 or 7.");
+  // Tournaments can be 4v4, 3v3, 2v2 or 1v1. Leagues are always 4v4 with subs.
+  const teamSize = kind === "tournament" ? Number(body.team_size ?? 4) : 4;
+  if (!TEAM_SIZES.includes(teamSize)) return fail(c, 400, "Choose 4v4, 3v3, 2v2 or 1v1.");
+  // Richard's rule: 1v1, 2v2 and 3v3 tournaments play best of 1 or 3 only (grand final included).
+  const shortOnly = kind === "tournament" && teamSize < 4;
+  if (shortOnly && bestOf > 3) return fail(c, 400, `${teamSize}v${teamSize} tournaments are best of 1 or best of 3.`);
   let finalBestOf: number | null = null;
   if (league && league.format !== "none") {
     finalBestOf = Number(body.final_best_of ?? bestOf);
@@ -380,12 +386,10 @@ events.post("/events", requireUser, async (c) => {
     if (f === "double") {
       finalBestOf = Number(body.final_best_of ?? bestOf);
       if (!(BEST_OF.tournament as readonly number[]).includes(finalBestOf)) return fail(c, 400, "The grand final must be best of 1, 3, 5 or 7.");
+      if (shortOnly && finalBestOf > 3) return fail(c, 400, `In a ${teamSize}v${teamSize} tournament the grand final is best of 1 or best of 3.`);
       tourneyReset = body.playoff_reset === false || body.playoff_reset === 0 || body.playoff_reset === "0" ? 0 : 1;
     }
   }
-  // Tournaments can be 4v4, 3v3, 2v2 or 1v1. Leagues are always 4v4 with subs.
-  const teamSize = kind === "tournament" ? Number(body.team_size ?? 4) : 4;
-  if (!TEAM_SIZES.includes(teamSize)) return fail(c, 400, "Choose 4v4, 3v3, 2v2 or 1v1.");
   // Tournaments: a best of 1 plays one mode; a best of 3 plays one mode on every map or all 3 in the
   // CDL mode order; best of 5 and 7 always play all 3 (Richard's choice). Teams agree on maps from the
   // CDL pool. Leagues always follow the CDL mode order.

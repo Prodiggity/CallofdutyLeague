@@ -260,6 +260,15 @@
       const bo1 = $("best_of").value === "1";
       $("mode-field").hidden = league;
       $("game_mode").required = !league;
+      // 1v1, 2v2 and 3v3 tournaments are best of 1 or 3 only, grand final included (Richard's rule).
+      const small = !league && Number($("team_size").value) < 4;
+      for (const id of ["best_of", "t_final_best_of"]) {
+        const sel = $(id);
+        sel.querySelectorAll("option").forEach((o) => {
+          if (Number(o.value) > 3 && !(league && id === "best_of")) o.hidden = o.disabled = small;
+        });
+        if (small && Number(sel.value) > 3) sel.value = "3";
+      }
       // Tournaments: single or double elimination; double has its own grand final length.
       $("t-format-field").hidden = league;
       $("t-final-field").hidden = league || $("t_format").value !== "double";
