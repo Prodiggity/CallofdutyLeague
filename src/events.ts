@@ -58,7 +58,7 @@ export interface EventRow {
   playoff_reset: number;
   phase: "group" | "playoffs" | null;
   final_best_of: number | null;
-  game_mode: string | null; // tournaments: 'hardpoint', 'snd', 'hijack' or 'all' (CDL mode order); leagues: null
+  game_mode: string | null; // tournaments: 'hardpoint', 'snd' or 'all' (old events may be 'hijack') (CDL mode order); leagues: null
   team_size: number; // players per side: 4 (leagues always), or 3, 2 or 1 for tournaments
   checkin_minutes: number; // tournaments: check-in opens this many minutes before starts_at (0 = no check-in)
   checkin_opened_at: number | null;
@@ -431,9 +431,12 @@ events.post("/events", requireUser, async (c) => {
   let gameMode: string | null = null;
   if (kind === "tournament") {
     gameMode = bestOf >= 5 ? "all" : String(body.game_mode ?? "");
-    if (bestOf === 1 && !["hardpoint", "snd", "hijack"].includes(gameMode))
-      return fail(c, 400, "A best of 1 needs one game mode: Hardpoint, Search and Destroy or Hijack.");
-    if (!(gameMode in GAME_MODES)) return fail(c, 400, "Choose the game mode: Hardpoint, Search and Destroy, Hijack or all 3.");
+    // Hijack is not offered as a single-mode choice (Richard's rule); it is still played as part of
+    // "all 3". Old Hijack-only tournaments keep their mode and still display (GAME_MODES keeps it).
+    if (gameMode === "hijack") return fail(c, 400, "Hijack can't be picked on its own. Choose Hardpoint, Search and Destroy or all 3.");
+    if (bestOf === 1 && !["hardpoint", "snd"].includes(gameMode))
+      return fail(c, 400, "A best of 1 needs one game mode: Hardpoint or Search and Destroy.");
+    if (!(gameMode in GAME_MODES)) return fail(c, 400, "Choose the game mode: Hardpoint, Search and Destroy or all 3.");
     // 1v1 tournaments are Search and Destroy only (Richard's rule).
     if (teamSize === 1 && gameMode !== "snd") return fail(c, 400, "1v1 tournaments are Search and Destroy only.");
   }
