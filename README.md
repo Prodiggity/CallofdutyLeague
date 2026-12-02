@@ -28,7 +28,7 @@ A hub where amateur Call of Duty players sign up, build teams, and compete in le
     - League results lock once a playoff match has been played or reported. Before that, changing one throws the draw away and redraws it.
   - *Tournament:* single elimination. Byes go to the top seeds when the team count isn't a power of two (2, 4, 8, 16, 32...). There is no maximum team count. Winners advance automatically.
   - A team can't be disbanded while it is playing in an event.
-- **Admin page** (`/admin`): admins see every player, choose under Manage whether they can host leagues, tournaments or both, ban players (1 day to permanent, with a reason, and lift bans),
+- **Admin page** (`/admin`): admins see every player, choose under Manage whether they can host leagues, tournaments or both, ban players from leagues and tournaments (1 day to permanent, with a reason, and lift bans; banned players can still log in, get a notification with the length and reason, and can't sign teams up, report scores or create events, and a team can't sign up while a banned player is on its active roster),
   delete players (optionally also banning their email), and keep a list of banned emails that can't sign up (remove one to undo).
   - The **owner** (`users.is_owner`, the original `Prodiggity` account) is the only one who can make or remove admins, and nobody can ban,
     delete, demote or email-ban the owner. Only the owner can ban or delete another admin. Change `ADMINS_MANAGED_BY` in `src/admin.ts` to let any admin manage admins.

@@ -12,6 +12,9 @@ export interface User {
   /** Can host leagues / tournaments (admins always can). */
   can_host_leagues: boolean;
   can_host_tournaments: boolean;
+  /** Banned players can use the site but can't enter leagues or tournaments. */
+  banned_until: number | null;
+  ban_reason: string | null;
 }
 
 export type AppEnv = {

@@ -26,6 +26,16 @@ export function isBanned(bannedUntil: number | null | undefined) {
   return !!bannedUntil && bannedUntil > Date.now();
 }
 
+/** "permanently" or "until Wed, 09 Dec 2026 01:16 UTC", for messages. */
+export function banLength(bannedUntil: number) {
+  return bannedUntil >= PERMANENT_BAN ? "permanently" : `until ${new Date(bannedUntil).toUTCString().slice(0, 22)} UTC`;
+}
+
+/** The error shown when a banned player tries to take part in an event. */
+export function bannedMessage(user: { banned_until: number | null; ban_reason: string | null }) {
+  return `You're banned from leagues and tournaments ${banLength(user.banned_until!)}.${user.ban_reason ? ` Reason: ${user.ban_reason}` : ""}`;
+}
+
 /** Looks up the session cookie and puts the logged-in user (or null) on the request. */
 export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.set("user", null);
@@ -33,13 +43,14 @@ export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (token) {
     const id = await sha256Hex(token);
     const row = await c.env.DB.prepare(
-      `SELECT u.id, u.username, u.email, u.is_admin, u.is_owner, u.can_host_leagues, u.can_host_tournaments, u.banned_until, s.expires_at
+      `SELECT u.id, u.username, u.email, u.is_admin, u.is_owner, u.can_host_leagues, u.can_host_tournaments, u.banned_until, u.ban_reason, s.expires_at
          FROM sessions s JOIN users u ON u.id = s.user_id
         WHERE s.id = ?`,
     )
       .bind(id)
-      .first<{ id: number; username: string; email: string; is_admin: number; is_owner: number; can_host_leagues: number; can_host_tournaments: number; banned_until: number | null; expires_at: number }>();
-    if (row && row.expires_at > Date.now() && !isBanned(row.banned_until)) {
+      .first<{ id: number; username: string; email: string; is_admin: number; is_owner: number; can_host_leagues: number; can_host_tournaments: number; banned_until: number | null; ban_reason: string | null; expires_at: number }>();
+    // Banned players stay logged in; they just can't take part in events (see events.ts).
+    if (row && row.expires_at > Date.now()) {
       c.set("user", {
         id: row.id,
         username: row.username,
@@ -48,6 +59,8 @@ export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
         is_owner: !!row.is_owner,
         can_host_leagues: !!row.can_host_leagues,
         can_host_tournaments: !!row.can_host_tournaments,
+        banned_until: isBanned(row.banned_until) ? row.banned_until : null,
+        ban_reason: isBanned(row.banned_until) ? row.ban_reason : null,
       });
     } else if (row) {
       await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(id).run();
@@ -148,11 +161,6 @@ auth.post("/login", async (c) => {
       db.prepare("DELETE FROM login_attempts WHERE attempted_at < ?").bind(now - FAILED_LOGIN_WINDOW_MS),
     ]);
     return fail(c, 401, "Wrong username/email or password.");
-  }
-
-  if (isBanned(user.banned_until)) {
-    const until = user.banned_until! >= PERMANENT_BAN ? "permanently" : `until ${new Date(user.banned_until!).toUTCString().slice(0, 22)} UTC`;
-    return fail(c, 403, `This account is banned ${until}.${user.ban_reason ? ` Reason: ${user.ban_reason}` : ""}`);
   }
 
   await db.prepare("DELETE FROM sessions WHERE user_id = ? AND expires_at < ?").bind(user.id, now).run();

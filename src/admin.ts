@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { deleteAccount } from "./accounts";
-import { PERMANENT_BAN, isBanned } from "./auth";
+import { PERMANENT_BAN, banLength, isBanned } from "./auth";
 import type { AppEnv, User } from "./types";
 import { fail, readJson } from "./util";
 
@@ -111,10 +111,14 @@ admin.post("/users/:id/ban", async (c) => {
     until = Date.now() + Math.round(days * DAY);
   }
   const db = c.env.DB;
+  // Banned players can still use the site, but not enter leagues or tournaments. Tell them why.
+  const message =
+    `You've been banned from leagues and tournaments ${banLength(until)}.` +
+    (reason ? ` Reason: ${/[.!?]$/.test(reason) ? reason : `${reason}.`}` : "") +
+    " You can still use the rest of the site, but you can't sign teams up, report scores or create new events until the ban ends.";
   await db.batch([
     db.prepare("UPDATE users SET banned_until = ?, ban_reason = ? WHERE id = ?").bind(until, reason || null, t.id),
-    // Log them out everywhere straight away.
-    db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(t.id),
+    db.prepare("INSERT INTO notifications (user_id, message, link, created_at) VALUES (?, ?, ?, ?)").bind(t.id, message, "/dashboard", Date.now()),
   ]);
   return c.json({ ok: true, banned_until: until });
 });
@@ -122,7 +126,13 @@ admin.post("/users/:id/ban", async (c) => {
 admin.delete("/users/:id/ban", async (c) => {
   const t = await target(c, "changed");
   if (t instanceof Response) return t;
-  await c.env.DB.prepare("UPDATE users SET banned_until = NULL, ban_reason = NULL WHERE id = ?").bind(t.id).run();
+  const db = c.env.DB;
+  const r = await db.prepare("UPDATE users SET banned_until = NULL, ban_reason = NULL WHERE id = ? AND banned_until > ?").bind(t.id, Date.now()).run();
+  if (r.meta.changes)
+    await db
+      .prepare("INSERT INTO notifications (user_id, message, link, created_at) VALUES (?, ?, ?, ?)")
+      .bind(t.id, "Your ban has been lifted. You can take part in leagues and tournaments again.", "/dashboard", Date.now())
+      .run();
   return c.json({ ok: true });
 });
 

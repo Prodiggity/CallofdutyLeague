@@ -19,6 +19,7 @@
         <span>Settings</span>
       </a>
     </div>
+    <p class="error" id="ban-notice" role="status" hidden></p>
     <p class="muted">Your teams and invites.</p>
 
     <div class="card" id="invites-card" hidden>
@@ -68,6 +69,13 @@
       const me = await requireLogin();
       renderNav(me);
       document.getElementById("welcome").textContent = `Welcome, ${me.user.username}`;
+      const ban = document.getElementById("ban-notice");
+      ban.hidden = !me.user.banned_until;
+      if (me.user.banned_until) {
+        const permanent = me.user.banned_until >= 253402300799000;
+        ban.textContent = `You're banned from leagues and tournaments ${permanent ? "permanently" : `until ${formatDateTime(me.user.banned_until)}`}.` +
+          (me.user.ban_reason ? ` Reason: ${me.user.ban_reason}` : "") + " You can still use the rest of the site.";
+      }
 
 
 
