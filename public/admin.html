@@ -13,7 +13,7 @@
   </header>
   <main class="wide">
     <h1>Admin</h1>
-    <p class="muted">Every player on the site. Turn on "Can host" to let a player create leagues and tournaments. Use Manage to change admins, ban or delete a player.</p>
+    <p class="muted">Every player on the site. Use Manage to choose whether a player can host leagues, tournaments or both, change admins, or ban or delete a player.</p>
     <p class="error" id="page-error" role="alert"></p>
     <p class="notice" id="page-notice"></p>
     <div class="card">
@@ -80,6 +80,27 @@
               } }, "Make admin")));
       }
 
+      // Hosting rights, separately for leagues and tournaments (admins can always host both).
+      if (!u.is_admin) {
+        parts.push(el("div", { class: "row" },
+          el("strong", {}, "Can host:"),
+          ...[["league", "can_host_leagues", "Leagues"], ["tournament", "can_host_tournaments", "Tournaments"]].map(([kind, key, label]) =>
+            el("label", { class: "check", style: "margin:0" },
+              el("input", { type: "checkbox", checked: u[key], onchange: async (e) => {
+                pageError.textContent = "";
+                e.target.disabled = true;
+                try {
+                  await api(`/admin/users/${u.id}/host`, { method: "POST", body: { kind, allow: e.target.checked } });
+                  u[key] = e.target.checked;
+                  draw();
+                } catch (err) {
+                  e.target.checked = u[key];
+                  pageError.textContent = err.message;
+                } finally { e.target.disabled = false; }
+              } }),
+              label))));
+      }
+
       if (protectedAdmin) {
         parts.push(el("p", { class: "muted" }, "Only the site owner can ban or delete another admin."));
         return el("div", { class: "manage" }, ...parts);
@@ -133,22 +154,8 @@
           el("td", {}, formatDate(u.created_at)),
           el("td", { class: "num" }, String(u.team_count)),
           el("td", { class: "num" }, String(u.event_count)),
-          el("td", {}, u.is_admin
-            ? el("span", { class: "muted" }, "Always")
-            : el("label", { style: "display:flex;gap:6px;align-items:center;margin:0;color:inherit" },
-                el("input", { type: "checkbox", style: "width:auto", checked: u.can_host, onchange: async (e) => {
-                  pageError.textContent = "";
-                  e.target.disabled = true;
-                  try {
-                    await api(`/admin/users/${u.id}/host`, { method: "POST", body: { can_host: e.target.checked } });
-                    u.can_host = e.target.checked;
-                    draw();
-                  } catch (err) {
-                    e.target.checked = u.can_host;
-                    pageError.textContent = err.message;
-                  } finally { e.target.disabled = false; }
-                } }),
-                u.can_host ? "Yes" : "No")),
+          el("td", {}, u.is_admin ? el("span", { class: "muted" }, "Always")
+            : [u.can_host_leagues && "Leagues", u.can_host_tournaments && "Tournaments"].filter(Boolean).join(", ") || el("span", { class: "muted" }, "No")),
           el("td", {}, el("button", { class: "small secondary", type: "button", onclick: () => { open = open === u.id ? null : u.id; draw(); } },
             open === u.id ? "Close" : "Manage")),
         );

@@ -9,7 +9,9 @@ export interface User {
   email: string;
   is_admin: boolean;
   is_owner: boolean;
-  can_host: boolean;
+  /** Can host leagues / tournaments (admins always can). */
+  can_host_leagues: boolean;
+  can_host_tournaments: boolean;
 }
 
 export type AppEnv = {

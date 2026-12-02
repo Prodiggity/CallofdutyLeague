@@ -20,9 +20,10 @@
       <button class="small secondary" data-tab="open" role="tab" type="button">Open for sign-ups <span class="count"></span></button>
       <button class="small secondary" data-tab="live" role="tab" type="button">In progress <span class="count"></span></button>
       <button class="small secondary" data-tab="done" role="tab" type="button">Finished <span class="count"></span></button>
+      <button class="small secondary" data-tab="create" role="tab" type="button" id="create-tab" hidden>Create League</button>
     </div>
 
-    <div class="card">
+    <div class="card" id="list-card">
       <ul class="list" id="list"></ul>
       <p class="muted" id="list-empty" hidden></p>
     </div>
@@ -130,7 +131,9 @@
       done: { status: "completed", empty: "Nothing finished yet." },
     };
     let all = [];
-    let tab = TABS[new URLSearchParams(location.search).get("tab")] ? new URLSearchParams(location.search).get("tab") : "open";
+    let canCreateHere = false;
+    const askedTab = new URLSearchParams(location.search).get("tab");
+    let tab = TABS[askedTab] || askedTab === "create" ? askedTab : "open";
 
     const word = pageKind === "league" ? "league" : "tournament";
     document.getElementById("page-title").textContent = pageKind === "league" ? "Leagues" : "Tournaments";
@@ -139,6 +142,7 @@
       ? "Teams play everyone in their group once, ranked in a table, with optional playoffs at the end."
       : "Single elimination: lose once and you're out.";
     document.getElementById("create-title").textContent = `Host a ${word}`;
+    document.getElementById("create-tab").textContent = pageKind === "league" ? "Create League" : "Create Tournament";
     document.getElementById("name").placeholder = pageKind === "league" ? "Winter 4v4 League" : "Friday Night 4v4 Cup";
 
     function eventItem(e) {
@@ -157,13 +161,20 @@
 
     function draw() {
       const mine = all.filter((e) => e.kind === pageKind);
+      if (tab === "create" && !canCreateHere) tab = "open";
+      document.getElementById("create-tab").hidden = !canCreateHere;
       document.querySelectorAll("#tabs button").forEach((b) => {
         const on = b.dataset.tab === tab;
         b.classList.toggle("active", on);
         b.setAttribute("aria-selected", String(on));
+        if (!TABS[b.dataset.tab]) return;
         const n = mine.filter((e) => e.status === TABS[b.dataset.tab].status).length;
         b.querySelector(".count").textContent = n ? `(${n})` : "";
       });
+      // "Create League" / "Create Tournament" shows the host form instead of a list.
+      document.getElementById("create-card").hidden = tab !== "create";
+      document.getElementById("list-card").hidden = tab === "create";
+      if (tab === "create") return;
       const list = mine.filter((e) => e.status === TABS[tab].status);
       document.getElementById("list").replaceChildren(...list.map(eventItem));
       const empty = document.getElementById("list-empty");
@@ -175,7 +186,7 @@
       const [me, data] = await Promise.all([getMe(), api("/events")]);
       renderNav(me);
       all = data.events;
-      document.getElementById("create-card").hidden = !data.can_create;
+      canCreateHere = !!(data.can_create && data.can_create[pageKind]);
       draw();
     }
 

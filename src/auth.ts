@@ -33,12 +33,12 @@ export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (token) {
     const id = await sha256Hex(token);
     const row = await c.env.DB.prepare(
-      `SELECT u.id, u.username, u.email, u.is_admin, u.is_owner, u.can_host, u.banned_until, s.expires_at
+      `SELECT u.id, u.username, u.email, u.is_admin, u.is_owner, u.can_host_leagues, u.can_host_tournaments, u.banned_until, s.expires_at
          FROM sessions s JOIN users u ON u.id = s.user_id
         WHERE s.id = ?`,
     )
       .bind(id)
-      .first<{ id: number; username: string; email: string; is_admin: number; is_owner: number; can_host: number; banned_until: number | null; expires_at: number }>();
+      .first<{ id: number; username: string; email: string; is_admin: number; is_owner: number; can_host_leagues: number; can_host_tournaments: number; banned_until: number | null; expires_at: number }>();
     if (row && row.expires_at > Date.now() && !isBanned(row.banned_until)) {
       c.set("user", {
         id: row.id,
@@ -46,7 +46,8 @@ export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
         email: row.email,
         is_admin: !!row.is_admin,
         is_owner: !!row.is_owner,
-        can_host: !!row.can_host,
+        can_host_leagues: !!row.can_host_leagues,
+        can_host_tournaments: !!row.can_host_tournaments,
       });
     } else if (row) {
       await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(id).run();
