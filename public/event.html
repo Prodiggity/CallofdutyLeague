@@ -26,6 +26,12 @@
     <div class="tabs event-tabs" id="event-tabs" role="tablist" aria-label="Event sections"></div>
 
     <section data-panel="overview">
+      <div class="card checkin-card" id="checkin-card" hidden>
+        <h2 id="checkin-title">Check-in</h2>
+        <p id="checkin-status"></p>
+        <div id="checkin-body"></div>
+      </div>
+
       <div class="card" id="signup-card" hidden>
         <h2>Sign up your team</h2>
         <div id="signup-body"></div>
@@ -55,6 +61,43 @@
           <button id="start" type="button" hidden>Close sign-ups and start</button>
           <button id="delete" class="danger" type="button">Delete event</button>
         </div>
+      </div>
+
+      <div class="card" id="checkin-settings-card" hidden>
+        <h2>Start time and check-in</h2>
+        <p class="muted small">Check-in opens before the start and closes at the start time. When you start the tournament, entries that haven't checked in are dropped before the seeds are drawn. Everyone signed up gets an alert when check-in opens, and again 5 minutes before it closes if they still haven't checked in.</p>
+        <form id="checkin-form" novalidate>
+          <div class="row">
+            <input name="starts_at" type="datetime-local" aria-label="Start date and time">
+            <select name="minutes" aria-label="Check-in window" style="width:auto"></select>
+            <button type="submit">Save</button>
+          </div>
+          <p class="error" role="alert"></p>
+        </form>
+      </div>
+
+      <div class="card" id="discord-card" hidden>
+        <h2>Discord alerts</h2>
+        <p class="muted small">Post this event's alerts in your Discord server: check-in opening and closing, the bracket going up, and disputed scores or no-shows that need you. You and your event admins are @mentioned if you've connected Discord in Settings.</p>
+        <p id="discord-status"></p>
+        <form id="discord-form" class="row" novalidate>
+          <input name="url" type="url" placeholder="https://discord.com/api/webhooks/..." aria-label="Discord webhook URL" autocomplete="off">
+          <button type="submit">Save</button>
+        </form>
+        <div class="row" id="discord-actions" hidden>
+          <button type="button" class="small secondary" id="discord-test">Send a test alert</button>
+          <button type="button" class="small secondary" id="discord-remove">Turn off</button>
+        </div>
+        <details class="howto"><summary>How do I get a webhook link?</summary>
+          <ol class="small">
+            <li>In Discord, open the server and right-click the channel for alerts (or press the gear next to it).</li>
+            <li>Choose <strong>Edit Channel</strong>, then <strong>Integrations</strong>, then <strong>Webhooks</strong>.</li>
+            <li>Press <strong>New Webhook</strong>, then <strong>Copy Webhook URL</strong>, and paste it here.</li>
+          </ol>
+          <p class="muted small">You need the Manage Webhooks permission in that server. Keep the link private: anyone with it can post in the channel.</p>
+        </details>
+        <p class="error" id="discord-error" role="alert"></p>
+        <p class="notice" id="discord-notice"></p>
       </div>
 
       <div class="card" id="admins-card" hidden>
@@ -370,6 +413,7 @@
       if (event.status === "registration") {
         row("Status", "Sign-ups open", null);
         if (event.starts_at) row("Starts", formatDateTime(event.starts_at), null);
+        if (data.checkin) row("Check-in", `${checkinText()} · ${checkedInCount()} of ${data.teams.length} checked in`, ["teams", isSolo() ? "See players" : "See teams"]);
       } else if (event.kind === "league") {
         const group = matches.filter((m) => m.stage !== "playoff");
         const weekOf = (m) => m.week ?? m.round;
@@ -494,6 +538,62 @@
       body.replaceChildren(...parts);
     }
 
+    // ---- Check-in ----
+    /** The server's clock, so countdowns are right even if this device's clock is off. */
+    const serverNow = () => Date.now() + (data.server_now - fetchedAt);
+    let fetchedAt = Date.now();
+    const checkedInCount = () => data.teams.filter((t) => t.checked_in_at).length;
+    function minutesLeft(to) {
+      const m = Math.max(0, Math.ceil((to - serverNow()) / 60000));
+      return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m} min`;
+    }
+    /** The check-in state right now (it can change while the page is open). */
+    function checkinNow() {
+      const ci = data.checkin;
+      if (!ci || data.event.status !== "registration") return null;
+      const now = serverNow();
+      return now < ci.opens ? "upcoming" : now < ci.closes ? "open" : "closed";
+    }
+    function checkinText() {
+      const ci = data.checkin;
+      return { upcoming: `opens ${formatDateTime(ci.opens)} (in ${minutesLeft(ci.opens)})`, open: `open, closes in ${minutesLeft(ci.closes)}`, closed: "closed" }[checkinNow()] || "";
+    }
+    /** Entries the viewer can check in: teams they own, captain or coach, plus their own 1v1 entry. */
+    function myCheckinTeams() {
+      const v = data.viewer;
+      return data.teams.filter((t) => v.lead_team_ids.includes(t.id) || t.id === v.solo_entry_id);
+    }
+    function checkIn(teamId) { return act(() => api(`/events/${data.event.id}/checkin`, { method: "POST", body: { teamId } })); }
+    function undoCheckIn(teamId) { return act(() => api(`/events/${data.event.id}/checkin/${teamId}`, { method: "DELETE" })); }
+
+    function renderCheckin() {
+      const card = document.getElementById("checkin-card");
+      const state = checkinNow();
+      const mine = data.viewer.logged_in ? myCheckinTeams() : [];
+      card.hidden = !state || (!mine.length && !data.viewer.can_manage);
+      if (card.hidden) return;
+      const ci = data.checkin;
+      card.classList.toggle("open", state === "open");
+      document.getElementById("checkin-title").textContent = state === "open" ? "Check-in is open" : state === "upcoming" ? "Check-in" : "Check-in has closed";
+      document.getElementById("checkin-status").textContent = state === "upcoming"
+        ? `Check-in opens ${ci.minutes} minutes before the start: ${formatDateTime(ci.opens)} (in ${minutesLeft(ci.opens)}). Entries that don't check in by ${formatDateTime(ci.closes)} are dropped when the tournament starts.`
+        : state === "open"
+        ? `Check in within the next ${minutesLeft(ci.closes)} (closes ${formatDateTime(ci.closes)}). Entries that don't check in are dropped before the seeds are drawn.`
+        : `${checkedInCount()} of ${data.teams.length} checked in. Waiting for the host to start the tournament.`;
+      document.getElementById("checkin-body").replaceChildren(...[
+        ...mine.map((t) => el("div", { class: "checkin-row" },
+          el("div", { class: "who" }, ...(teamLabel(t.id) || [])),
+          t.checked_in_at
+            ? el("span", { class: "checkin-done" }, `✓ Checked in ${formatDateTime(t.checked_in_at)}`)
+            : el("span", { class: "muted" }, "Not checked in"),
+          t.checked_in_at
+            ? (state === "open" ? el("button", { type: "button", class: "small secondary", onclick: () => undoCheckIn(t.id) }, "Undo") : null)
+            : state === "open" ? el("button", { type: "button", onclick: () => checkIn(t.id) }, "Check in") : null)),
+        data.viewer.can_manage ? el("p", { class: "muted small" }, `${checkedInCount()} of ${data.teams.length} checked in. You can check entries in by hand on the `,
+          el("a", { href: "#teams", onclick: (e) => { e.preventDefault(); showTab("teams"); } }, isSolo() ? "Players tab" : "Teams tab"), ".") : null,
+      ].filter(Boolean));
+    }
+
     function renderTeams() {
       const { event, teams, viewer } = data;
       const word = isSolo() ? "Players" : "Teams";
@@ -519,6 +619,11 @@
             event.kind === "tournament" && lineup(t.id).length
               ? el("span", { class: "muted", style: "margin-left:8px" }, `Playing: ${lineup(t.id).map((p) => p.ign || p.username).join(", ")}`)
               : el("span", { class: "muted", style: "margin-left:8px" }, `${t.member_count} player${t.member_count === 1 ? "" : "s"}`)),
+          data.checkin && event.status === "registration"
+            ? el("span", { class: "checkin-pill" + (t.checked_in_at ? " in" : "") }, t.checked_in_at ? "✓ Checked in" : "Not checked in",
+                viewer.can_manage ? el("button", { class: "small secondary", type: "button", onclick: () => (t.checked_in_at ? undoCheckIn(t.id) : checkIn(t.id)) },
+                  t.checked_in_at ? "Undo" : "Check in") : null)
+            : null,
           event.status === "registration" && (viewer.can_manage || captainOf.has(t.id))
             ? el("button", { class: "small secondary", type: "button", onclick: () => {
                 if (confirm(`Take ${t.name} out of this event?`))
@@ -533,6 +638,7 @@
       renderNav(me);
       try {
         data = await api(`/events/${encodeURIComponent(eventId)}`);
+        fetchedAt = Date.now();
       } catch (err) {
         pageError.textContent = err.message;
         return;
@@ -564,6 +670,7 @@
       if (event.champion_id) champ.replaceChildren("🏆 Champion: ", ...(teamLabel(event.champion_id) || []));
 
       renderSignup();
+      renderCheckin();
       renderPlayoffs();
       renderStandings();
       renderMatches();
@@ -590,10 +697,16 @@
       document.getElementById("disputes").textContent = disputes
         ? `${disputes} match${disputes === 1 ? " needs" : "es need"} you to settle a disputed score.` : "";
       document.getElementById("start").hidden = event.status !== "registration";
+      renderHostCheckin();
+      renderDiscord();
+      // While check-in is coming up or open, keep the page fresh (other teams checking in, the countdown).
+      clearTimeout(window.checkinTimer);
+      if (data.checkin && checkinNow() && checkinNow() !== "closed") window.checkinTimer = setTimeout(render, 30000);
       document.getElementById("manage-help").textContent = {
         registration: "When everyone's in, start the event. " +
           (event.kind === "league"
             ? (event.groups > 1 ? `Teams are split into ${event.groups} groups at random and each group's` : "The full") + " schedule is created."
+            : data.checkin ? "Entries that haven't checked in are dropped, then seeds are drawn at random and the bracket is created."
             : "Seeds are drawn at random and the bracket is created.") + " Teams can't join or leave after that.",
         in_progress: "On each match page the two teams (owner, captain or coach) do the map veto, then report the score map by map and confirm each other's report. " +
           "You can set or correct scores and settle disputes, except in matches your own team plays. Add a neutral event admin for those." +
@@ -617,7 +730,11 @@
     });
 
     document.getElementById("start").addEventListener("click", () => {
-      if (confirm("Close sign-ups and start? Teams can't join or leave after this."))
+      const missing = data.checkin ? data.teams.filter((t) => !t.checked_in_at).length : 0;
+      const word = isSolo() ? (missing === 1 ? "player hasn't" : "players haven't") : (missing === 1 ? "team hasn't" : "teams haven't");
+      if (confirm(missing
+        ? `${missing} ${word} checked in and will be removed. Start with the ${data.teams.length - missing} that did? Nobody can join or leave after this.`
+        : "Close sign-ups and start? Teams can't join or leave after this."))
         act(() => api(`/events/${encodeURIComponent(eventId)}/start`, { method: "POST", body: {} }));
     });
     document.getElementById("delete").addEventListener("click", async () => {
@@ -626,6 +743,60 @@
         await api(`/events/${encodeURIComponent(eventId)}`, { method: "DELETE" });
         location.href = data && data.event.kind === "tournament" ? "/tournaments" : "/leagues";
       } catch (err) { pageError.textContent = err.message; }
+    });
+
+    // ---- Host: start time and check-in window ----
+    const checkinForm = document.getElementById("checkin-form");
+    function toLocalInput(ms) {
+      if (!ms) return "";
+      const d = new Date(ms);
+      return new Date(ms - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    }
+    function renderHostCheckin() {
+      const { event, viewer } = data;
+      const card = document.getElementById("checkin-settings-card");
+      card.hidden = !(viewer.can_manage && event.kind === "tournament" && event.status === "registration");
+      if (card.hidden || checkinForm.contains(document.activeElement)) return;
+      checkinForm.starts_at.value = toLocalInput(event.starts_at);
+      checkinForm.minutes.replaceChildren(...data.checkin_windows.map((m) =>
+        el("option", { value: m }, m ? `Check-in opens ${m} minutes before` : "No check-in")));
+      checkinForm.minutes.value = String(event.checkin_minutes || 0);
+    }
+    handleForm(checkinForm, async (f) => {
+      await api(`/events/${data.event.id}/checkin`, { method: "PUT", body: {
+        starts_at: f.starts_at ? new Date(f.starts_at).getTime() : null, minutes: Number(f.minutes),
+      } });
+      document.activeElement.blur();
+      await render();
+      alertBox("Start time and check-in saved.");
+    });
+
+    // ---- Host: Discord channel for this event ----
+    function renderDiscord() {
+      const d = data.viewer.discord;
+      document.getElementById("discord-card").hidden = !d;
+      if (!d) return;
+      document.getElementById("discord-status").replaceChildren(d.set
+        ? el("span", { class: "checkin-done" }, `✓ Alerts are posting to your Discord channel (webhook …${d.id_end}). Paste a new link to change the channel.`)
+        : el("span", { class: "muted" }, "Off. Paste a Discord webhook link to turn it on."));
+      document.getElementById("discord-actions").hidden = !d.set;
+    }
+    function discordAct(fn, done) {
+      const err = document.getElementById("discord-error"), note = document.getElementById("discord-notice");
+      err.textContent = note.textContent = "";
+      return fn().then(async (r) => { await render(); note.textContent = typeof done === "function" ? done(r) : done; }).catch((e) => (err.textContent = e.message));
+    }
+    document.getElementById("discord-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const url = e.target.url.value.trim();
+      discordAct(() => api(`/events/${data.event.id}/discord`, { method: "PUT", body: { url } }), "Saved. A welcome message was posted in the channel.")
+        .then(() => { if (!document.getElementById("discord-error").textContent) e.target.reset(); });
+    });
+    document.getElementById("discord-test").addEventListener("click", () =>
+      discordAct(() => api(`/events/${data.event.id}/discord/test`, { method: "POST", body: {} }), "Test alert sent. Check the channel."));
+    document.getElementById("discord-remove").addEventListener("click", () => {
+      if (confirm("Stop posting this event's alerts to Discord?"))
+        discordAct(() => api(`/events/${data.event.id}/discord`, { method: "DELETE" }), "Discord alerts are off.");
     });
 
     // Links to a tab (like #standings) and the browser's back button switch tabs.

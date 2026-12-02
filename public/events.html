@@ -101,6 +101,19 @@
             </select>
             <label class="check"><input type="checkbox" name="t_reset" value="1" checked> Bracket reset: if the losers-bracket team wins the grand final, play it again</label>
           </div>
+          <div class="field" id="checkin-field" hidden>
+            <label for="checkin_minutes">Check-in</label>
+            <select id="checkin_minutes" name="checkin_minutes">
+              <option value="0">Off (everyone signed up plays)</option>
+              <option value="10">Opens 10 minutes before the start</option>
+              <option value="15" selected>Opens 15 minutes before the start</option>
+              <option value="20">Opens 20 minutes before the start</option>
+              <option value="30">Opens 30 minutes before the start</option>
+              <option value="45">Opens 45 minutes before the start</option>
+              <option value="60">Opens 60 minutes before the start</option>
+            </select>
+            <p class="muted small" id="checkin-help"></p>
+          </div>
         </div>
         <fieldset id="league-options" hidden>
           <legend>League setup</legend>
@@ -272,6 +285,13 @@
       // Tournaments: single or double elimination; double has its own grand final length.
       $("t-format-field").hidden = league;
       $("t-final-field").hidden = league || $("t_format").value !== "double";
+      // Tournaments: check-in before the start. Teams that don't check in are dropped before the seeds are drawn.
+      $("checkin-field").hidden = league;
+      $("checkin-help").textContent = $("checkin_minutes").value === "0"
+        ? "Every entry that signed up goes into the bracket."
+        : !$("starts_at").value
+        ? "Check-in needs a start time above. It closes at the start time."
+        : `Entries check in on the tournament page between ${$("checkin_minutes").value} minutes before the start and the start. When you start the tournament, entries that didn't check in are dropped before the seeds are drawn.`;
       // Best of 1: one mode. Best of 3: one mode or all 3. Best of 5 and 7: always all 3.
       const long = Number($("best_of").value) >= 5;
       const all = $("game_mode").querySelector("[data-multi]");
@@ -324,6 +344,7 @@
         starts_at: f.starts_at ? new Date(f.starts_at).getTime() : null,
       };
       if (!league) body.team_size = Number(f.team_size);
+      if (!league) body.checkin_minutes = Number(f.checkin_minutes);
       if (!league) {
         if (!f.game_mode) throw new Error("Choose the game mode.");
         body.game_mode = f.game_mode;

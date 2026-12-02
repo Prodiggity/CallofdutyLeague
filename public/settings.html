@@ -82,6 +82,14 @@
       </form>
     </div>
 
+    <div class="card" id="discord">
+      <h2>Discord</h2>
+      <p class="muted">Connect your Discord account to get @mentioned when your team's or event's alerts post in Discord, and to get your alerts (match ready, no-shows, disputes, check-in, team invites) as Discord DMs.</p>
+      <div id="discord-body"></div>
+      <p class="error" id="discord-error" role="alert"></p>
+      <p class="notice" id="discord-notice"></p>
+    </div>
+
     <div class="card">
       <h2>Delete your account</h2>
       <p class="muted" id="delete-help">This removes your account for good and can't be undone. Teams you own pass to your longest-serving teammate (a team with no one else on it is removed), and any events you host are handed to the site owner.</p>
@@ -93,6 +101,7 @@
     </div>
   </main>
   <script src="/app.js"></script>
+  <script src="/settings-discord.js"></script>
   <script>
     async function render() {
       const me = await requireLogin();

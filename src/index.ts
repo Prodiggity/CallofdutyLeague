@@ -4,6 +4,8 @@ import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { auth, loadUser, requireUser } from "./auth";
 import { admin } from "./admin";
+import { checkin, checkinTick } from "./checkin";
+import { discord, flushDiscord } from "./discord";
 import { events } from "./events";
 import { images } from "./images";
 import { notifications } from "./notifications";
@@ -23,6 +25,16 @@ const api = new Hono<AppEnv>();
 api.use("*", csrf());
 api.use("*", secureHeaders());
 api.use("*", loadUser);
+// After any change, send its Discord alerts straight away (the cron catches anything left over).
+api.use("*", async (c, next) => {
+  await next();
+  if (c.req.method === "GET") return;
+  try {
+    c.executionCtx.waitUntil(flushDiscord(c.env, new URL(c.req.url).origin).catch((e) => console.error("discord", e?.stack ?? e)));
+  } catch {
+    // No execution context (tests): the cron sends them.
+  }
+});
 
 api.route("/auth", auth);
 // Leagues and tournaments can be browsed without logging in; changes need a login.
@@ -33,11 +45,13 @@ api.route("/", images);
 api.route("/", profiles);
 api.route("/", scrims);
 api.route("/", rules);
+api.route("/", checkin);
 
 api.use("*", requireUser);
 api.route("/", teams);
 api.route("/", notifications);
 api.route("/", messages);
+api.route("/", discord);
 api.route("/admin", admin);
 
 api.all("*", (c) => c.json({ error: "Not found." }, 404));
@@ -62,8 +76,16 @@ app.all("*", (c) => c.env.ASSETS.fetch(c.req.raw));
 
 export default {
   fetch: app.fetch,
-  // Every minute: no-show reports nobody disputed in time become forfeits (see src/schedule.ts).
+  // Every minute: no-show reports nobody disputed in time become forfeits (see src/schedule.ts),
+  // check-in alerts go out (src/checkin.ts) and waiting Discord alerts are sent (src/discord.ts).
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(expireNoShows(env).catch((e) => console.error("cron", e?.stack ?? e)));
+    ctx.waitUntil(
+      (async () => {
+        await expireNoShows(env).catch((e) => console.error("cron", e?.stack ?? e));
+        // Tournament check-in alerts (open, 5 minutes left, closed), then send waiting Discord alerts.
+        await checkinTick(env).catch((e) => console.error("checkin", e?.stack ?? e));
+        await flushDiscord(env).catch((e) => console.error("discord", e?.stack ?? e));
+      })(),
+    );
   },
 } satisfies ExportedHandler<Env>;

@@ -167,6 +167,30 @@
         </div>
       </div>
 
+      <div class="card" id="discord-card">
+        <h2>Discord alerts</h2>
+        <p class="muted small">Post your team's alerts in your own Discord channel: next match ready, match times proposed and agreed, no-show reports, forfeits and tournament check-in. Teammates who connect Discord in Settings get @mentioned when it's their match.</p>
+        <p id="discord-status"></p>
+        <form id="discord-form" class="row" novalidate>
+          <input name="url" type="url" placeholder="https://discord.com/api/webhooks/..." aria-label="Discord webhook URL" autocomplete="off">
+          <button type="submit">Save</button>
+        </form>
+        <div class="row" id="discord-actions" hidden>
+          <button type="button" class="small secondary" id="discord-test">Send a test alert</button>
+          <button type="button" class="small secondary" id="discord-remove">Turn off</button>
+        </div>
+        <details class="howto"><summary>How do I get a webhook link?</summary>
+          <ol class="small">
+            <li>In Discord, open your team's server and right-click the channel for alerts (or press the gear next to it).</li>
+            <li>Choose <strong>Edit Channel</strong>, then <strong>Integrations</strong>, then <strong>Webhooks</strong>.</li>
+            <li>Press <strong>New Webhook</strong>, then <strong>Copy Webhook URL</strong>, and paste it here.</li>
+          </ol>
+          <p class="muted small">You need the Manage Webhooks permission in that server. Keep the link private: anyone with it can post in the channel.</p>
+        </details>
+        <p class="error" id="discord-error" role="alert"></p>
+        <p class="notice" id="discord-notice"></p>
+      </div>
+
       <div class="card">
         <h2>Danger zone</h2>
         <button class="danger" id="disband" type="button">Disband team</button>
@@ -387,6 +411,11 @@
           $("manage-members").replaceChildren(...data.members.map(manageItem));
           renderLineup();
           $("share-link").value = `${location.origin}/join?code=${data.team.join_code}`;
+          const d = data.team.discord || { set: false };
+          $("discord-status").replaceChildren(d.set
+            ? el("span", { class: "checkin-done" }, `✓ Alerts are posting to your Discord channel (webhook …${d.id_end}). Paste a new link to change the channel.`)
+            : el("span", { class: "muted" }, "Off. Paste a Discord webhook link to turn it on."));
+          $("discord-actions").hidden = !d.set;
           $("no-pending").hidden = pending_invites.length > 0;
           $("pending").replaceChildren(
             ...pending_invites.map((inv) =>
@@ -458,6 +487,25 @@
       if (confirm("Make a new link? The current link will stop working."))
         act(() => api(`/teams/${encodeURIComponent(teamId)}/join-code`, { method: "POST", body: {} }));
     });
+    // ---- Discord alerts (owner) ----
+    function discordAct(fn, done) {
+      $("discord-error").textContent = $("discord-notice").textContent = "";
+      return fn().then(async () => { await render(); $("discord-notice").textContent = done; return true; })
+        .catch((e) => { $("discord-error").textContent = e.message; return false; });
+    }
+    $("discord-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const url = e.target.url.value.trim();
+      if (await discordAct(() => api(`/teams/${encodeURIComponent(teamId)}/discord`, { method: "PUT", body: { url } }), "Saved. A welcome message was posted in the channel."))
+        e.target.reset();
+    });
+    $("discord-test").addEventListener("click", () =>
+      discordAct(() => api(`/teams/${encodeURIComponent(teamId)}/discord/test`, { method: "POST", body: {} }), "Test alert sent. Check the channel."));
+    $("discord-remove").addEventListener("click", () => {
+      if (confirm("Stop posting this team's alerts to Discord?"))
+        discordAct(() => api(`/teams/${encodeURIComponent(teamId)}/discord`, { method: "DELETE" }), "Discord alerts are off.");
+    });
+
     document.getElementById("disband").addEventListener("click", async () => {
       if (!confirm("Disband this team for everyone? This can't be undone.")) return;
       try {
