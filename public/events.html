@@ -27,6 +27,12 @@
     </div>
 
     <div class="card" id="list-card">
+      <div class="row season-filter" id="season-row" hidden>
+        <label for="season-filter" style="margin:0">Season</label>
+        <select id="season-filter" style="width:auto">
+          <option value="">All seasons</option>
+        </select>
+      </div>
       <ul class="list" id="list"></ul>
       <p class="muted" id="list-empty" hidden></p>
     </div>
@@ -166,6 +172,8 @@
     };
     let all = [];
     let canCreateHere = false;
+    // Season filter: "" = all, "none" = from before seasons, otherwise a season id.
+    let season = new URLSearchParams(location.search).get("season") || "";
     const askedTab = new URLSearchParams(location.search).get("tab");
     let tab = TABS[askedTab] || askedTab === "create" ? askedTab : "open";
 
@@ -181,7 +189,7 @@
 
     function eventItem(e) {
       const unit = e.kind === "tournament" && e.team_size === 1 ? "players" : "teams";
-      const bits = [e.kind === "tournament" ? `${e.team_size}v${e.team_size}` : null,
+      const bits = [e.season_name, e.kind === "tournament" ? `${e.team_size}v${e.team_size}` : null,
         e.max_teams ? `${e.team_count}/${e.max_teams} ${unit}` : `${e.team_count} ${unit}`,
         e.kind === "league" && e.groups > 1 ? `${e.groups} groups` : null,
         e.kind === "league" && e.playoff_format !== "none" ? `${e.playoff_format === "double" ? "double" : "single"} elimination playoffs` : null, `best of ${e.best_of}`,
@@ -198,7 +206,7 @@
     }
 
     function draw() {
-      const mine = all.filter((e) => e.kind === pageKind);
+      const mine = all.filter((e) => e.kind === pageKind && (season === "" || (season === "none" ? !e.season_id : String(e.season_id) === season)));
       if (tab === "create" && !canCreateHere) tab = "open";
       document.getElementById("create-tab").hidden = !canCreateHere;
       document.querySelectorAll("#tabs button").forEach((b) => {
@@ -224,10 +232,29 @@
       const [me, data] = await Promise.all([getMe(), api("/events")]);
       renderNav(me);
       all = data.events;
+      // The season picker lists the seasons that have events here (newest first).
+      const seasons = new Map();
+      for (const e of all) if (e.kind === pageKind && e.season_id) seasons.set(e.season_id, e.season_name);
+      const sel = document.getElementById("season-filter");
+      const hasOld = all.some((e) => e.kind === pageKind && !e.season_id);
+      sel.replaceChildren(el("option", { value: "" }, "All seasons"),
+        ...[...seasons].sort((a, b) => b[0] - a[0]).map(([id, name]) => el("option", { value: String(id) }, name)),
+        seasons.size && hasOld ? el("option", { value: "none" }, "Before seasons") : null);
+      if (![...sel.options].some((o) => o.value === season)) season = "";
+      sel.value = season;
+      document.getElementById("season-row").hidden = seasons.size === 0;
       syncForm();
       canCreateHere = !!(data.can_create && data.can_create[pageKind]);
       draw();
     }
+
+    document.getElementById("season-filter").addEventListener("change", (e) => {
+      season = e.target.value;
+      const url = new URL(location.href);
+      if (season) url.searchParams.set("season", season); else url.searchParams.delete("season");
+      history.replaceState(null, "", url);
+      draw();
+    });
 
     document.getElementById("tabs").addEventListener("click", (e) => {
       const b = e.target.closest("button[data-tab]");

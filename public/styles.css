@@ -417,3 +417,78 @@ input[type="datetime-local"] { max-width: 100%; }
 .game-ids { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 6px 0; font-size: 0.9rem; }
 .game-ids dt { color: var(--muted); }
 .game-ids dd { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+/* Menu search link */
+header.site nav a.nav-search { display: inline-flex; align-items: center; padding: 4px; border-radius: 6px; }
+header.site nav a.nav-search[aria-current="page"] { color: var(--accent); }
+.tabs .count:empty { display: none; }
+
+/* Home page */
+.home-hero { padding: 36px 0 20px; }
+.season-flag { display: inline-flex; align-items: center; gap: 8px; margin: 0 auto 12px !important; padding: 3px 12px; border-radius: 999px;
+  border: 1px solid var(--accent); color: var(--accent) !important; font-size: 0.85rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 0 var(--accent); animation: pulse 2s infinite; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(242, 169, 0, 0.6); } 70% { box-shadow: 0 0 0 8px rgba(242, 169, 0, 0); } 100% { box-shadow: 0 0 0 0 rgba(242, 169, 0, 0); } }
+@media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
+.search-box { display: flex; gap: 8px; margin: 0 0 16px; }
+.search-box input { flex: 1 1 auto; width: auto; }
+.search-box button { display: inline-flex; align-items: center; justify-content: center; }
+.home-search { max-width: 460px; margin: 22px auto 0; }
+.home-stats { margin-bottom: 20px; }
+.home-stats .stat { align-items: center; text-align: center; }
+.home-boards { gap: 0 20px; }
+.card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.card-head h2 { margin-bottom: 4px; }
+ol.board { list-style: none; counter-reset: board; margin: 8px 0 0; padding: 0; }
+ol.board li { counter-increment: board; display: flex; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--border); }
+ol.board li:last-child { border-bottom: 0; }
+ol.board li::before { content: counter(board); width: 18px; color: var(--muted); font-weight: 700; text-align: right; }
+ol.board li:first-child::before { color: var(--accent); }
+ol.board .who { min-width: 0; flex: 1 1 auto; overflow: hidden; }
+ol.board .who strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ol.board .board-stat { white-space: nowrap; }
+ol.steps { padding-left: 20px; margin: 0; }
+ol.steps li { margin-bottom: 6px; }
+ol.steps strong { color: var(--text); }
+ol.steps .link-button { font-size: inherit; color: var(--accent); text-decoration: none; }
+ul.list li.result-row { display: block; }
+.res-line { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; color: var(--text); text-decoration: none; }
+.res-line:hover .res-score { border-color: var(--accent); }
+.res-team { display: inline-flex; align-items: center; min-width: 0; color: var(--muted); }
+.res-team .res-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.res-team.won { color: var(--text); font-weight: 700; }
+.res-line .res-team:last-child { justify-content: flex-end; flex-direction: row-reverse; }
+.res-line .res-team:last-child .pic { margin: 0 0 0 8px; }
+.res-score { font-weight: 800; font-variant-numeric: tabular-nums; background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 2px 10px; }
+.res-meta { text-align: center; margin-top: 4px; }
+
+/* Rankings */
+.rank-tools { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rank-tools .tabs { margin: 0; }
+.rank-tools input { flex: 0 1 220px; width: auto; padding: 6px 10px; font-size: 0.9rem; }
+.rank-table td.rank { color: var(--muted); font-weight: 700; width: 32px; }
+.rank-table tr.top-1 td.rank { color: var(--accent); }
+.rank-table th.sorted { color: var(--accent); }
+.rank-table td.pos { color: var(--ok); }
+.rank-table td.neg { color: var(--danger); }
+.rank-table .who { color: var(--text); text-decoration: none; }
+.rank-table .who:hover strong { color: var(--accent); }
+.ign-inline { margin-left: 8px; }
+.trophy-bits { display: inline-flex; gap: 8px; }
+@media (max-width: 560px) {
+  .hide-phone { display: none; }
+  .rank-tools input { flex: 1 1 100%; }
+  .rank-table .ign-inline, .rank-table .tag { display: none; }
+  .rank-table th, .rank-table td { padding: 8px 4px; }
+  .trophy-bits { gap: 4px; }
+  .trophy-bits .muted { display: none; }
+  .rank-table .who strong { white-space: normal; }
+}
+
+/* Search results */
+a.result-link { color: var(--text); text-decoration: none; flex: 1 1 auto; }
+a.result-link:hover strong { color: var(--accent); }
+
+/* Trophy case season headings */
+ul.list li.season-head { font-size: 0.8rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent); padding: 12px 0 4px; }
+ul.list li.season-head:first-child { padding-top: 0; }
+.season-filter { margin-bottom: 8px; }

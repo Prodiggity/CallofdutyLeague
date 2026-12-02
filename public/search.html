@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Search · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main>
+    <h1>Search</h1>
+    <form id="search-form" class="search-box" role="search">
+      <input id="q" name="q" type="search" placeholder="Players, teams or events" aria-label="Search players, teams and events" autocomplete="off" autofocus>
+      <button type="submit">Search</button>
+    </form>
+    <p class="error" id="page-error" role="alert"></p>
+
+    <div class="tabs" id="tabs" role="tablist" hidden>
+      <button class="small secondary" data-tab="players" role="tab" type="button">Players <span class="count"></span></button>
+      <button class="small secondary" data-tab="teams" role="tab" type="button">Teams <span class="count"></span></button>
+      <button class="small secondary" data-tab="events" role="tab" type="button">Events <span class="count"></span></button>
+    </div>
+    <div class="card" id="results-card" hidden>
+      <ul class="list" id="results"></ul>
+      <p class="muted" id="empty" hidden></p>
+    </div>
+    <p class="muted" id="hint">Type at least 2 letters. Players are found by username or in-game name, teams by name or tag.</p>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const PLATFORM = { playstation: "PlayStation", xbox: "Xbox", pc: "PC" };
+    const ROLE = { smg: "SMG", ar: "AR", flex: "Flex" };
+    let data = null;
+    let tab = null; // chosen by the player, else the first tab with results
+    let seq = 0;
+
+    function playerItem(p) {
+      const bits = [p.ign, PLATFORM[p.platform], ROLE[p.play_role]].filter(Boolean);
+      return el("li", {},
+        el("a", { href: `/player?u=${encodeURIComponent(p.username)}`, class: "who result-link" },
+          picture("user", p.id, p.avatar_at, p.username, 40),
+          el("span", {}, el("strong", {}, p.username), p.looking_for_team ? el("span", { class: "pill open" }, "Looking for team") : null,
+            el("div", { class: "muted small" }, bits.join(" · ") || "Player"))));
+    }
+    function teamItem(t) {
+      return el("li", {},
+        el("a", { href: `/team?id=${t.id}`, class: "who result-link" },
+          picture("team", t.id, t.logo_at, t.tag, 40),
+          el("span", {}, el("strong", {}, t.name), " ", el("span", { class: "tag" }, t.tag),
+            el("div", { class: "muted small" }, `${t.members} player${t.members === 1 ? "" : "s"}`))));
+    }
+    function eventItem(e) {
+      const statusClass = { registration: "pill open", in_progress: "pill live", completed: "pill" }[e.status];
+      const unit = e.kind === "tournament" && e.team_size === 1 ? "player" : "team";
+      return el("li", {},
+        el("a", { href: `/event?id=${e.id}`, class: "result-link" },
+          el("strong", {}, e.name), el("span", { class: statusClass }, EVENT_STATUS[e.status]),
+          el("div", { class: "muted small" }, [e.season_name, EVENT_KIND[e.kind], e.kind === "tournament" ? `${e.team_size}v${e.team_size}` : null,
+            `${e.team_count} ${unit}${e.team_count === 1 ? "" : "s"}`, e.starts_at ? `starts ${formatDateTime(e.starts_at)}` : null].filter(Boolean).join(" · "))));
+    }
+    const ITEM = { players: playerItem, teams: teamItem, events: eventItem };
+
+    function draw() {
+      const has = !!data && data.q.length >= 2;
+      $("tabs").hidden = $("results-card").hidden = !has;
+      $("hint").hidden = has;
+      if (!has) return;
+      const current = tab && data[tab].length ? tab : ["players", "teams", "events"].find((k) => data[k].length) || tab || "players";
+      document.querySelectorAll("#tabs button").forEach((b) => {
+        const k = b.dataset.tab;
+        b.classList.toggle("active", k === current);
+        b.setAttribute("aria-selected", String(k === current));
+        b.querySelector(".count").textContent = data[k].length >= 25 ? "25+" : String(data[k].length);
+      });
+      $("results").replaceChildren(...data[current].map(ITEM[current]));
+      $("empty").hidden = data[current].length > 0;
+      $("empty").textContent = `Nothing matches "${data.q}".`;
+    }
+
+    async function run(q) {
+      const mine = ++seq;
+      const url = new URL(location.href);
+      if (q) url.searchParams.set("q", q); else url.searchParams.delete("q");
+      history.replaceState(null, "", url);
+      if (q.trim().length < 2) { data = null; draw(); return; }
+      try {
+        const res = await api(`/search?q=${encodeURIComponent(q)}`);
+        if (mine !== seq) return; // a newer search already went out
+        data = res;
+        $("page-error").textContent = "";
+        draw();
+      } catch (err) { $("page-error").textContent = err.message; }
+    }
+
+    let timer = null;
+    $("q").addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => run($("q").value), 250);
+    });
+    $("search-form").addEventListener("submit", (e) => { e.preventDefault(); clearTimeout(timer); run($("q").value); });
+    $("tabs").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-tab]");
+      if (!b) return;
+      tab = b.dataset.tab;
+      draw();
+    });
+
+    getMe().then(renderNav);
+    const start = new URLSearchParams(location.search).get("q") || "";
+    $("q").value = start;
+    if (start) run(start);
+  </script>
+</body>
+</html>

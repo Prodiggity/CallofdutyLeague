@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Home · CoD Amateur League</title>
+  <meta name="description" content="Amateur Call of Duty leagues and tournaments under the official CDL rules. Build a team, sign up and climb the rankings.">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -12,30 +13,185 @@
     <nav></nav>
   </header>
   <main>
-    <section class="hero">
+    <section class="hero home-hero">
+      <p class="season-flag" id="season-flag" hidden></p>
       <h1>Compete. Climb. Win.</h1>
-      <p>The home for amateur Call of Duty players. Build your team, bring your squad together, and compete in leagues and tournaments.</p>
+      <p>The home for amateur Call of Duty players. Build your team and play leagues and tournaments under the official CDL rules.</p>
       <div class="row" style="justify-content:center" id="cta">
         <a class="button" href="/signup">Create an account</a>
         <a class="button secondary" href="/login">Log in</a>
       </div>
+      <form class="search-box home-search" action="/search" role="search">
+        <input name="q" type="search" placeholder="Find a player, team or event" aria-label="Search players, teams and events" autocomplete="off">
+        <button type="submit" class="secondary" aria-label="Search" id="home-search-btn"></button>
+      </form>
     </section>
+
+    <div class="stats home-stats" id="stats" hidden>
+      <div class="stat"><span class="stat-value" id="n-players">0</span><span class="stat-label">Players</span></div>
+      <div class="stat"><span class="stat-value" id="n-teams">0</span><span class="stat-label">Teams</span></div>
+      <div class="stat"><span class="stat-value" id="n-events">0</span><span class="stat-label">Events on now</span></div>
+      <div class="stat"><span class="stat-value" id="n-matches">0</span><span class="stat-label">Matches played</span></div>
+    </div>
+    <p class="error" id="page-error" role="alert"></p>
+
+    <div class="tabs" id="tabs" role="tablist">
+      <button class="small secondary" data-tab="upcoming" role="tab" type="button">Open for sign-ups <span class="count"></span></button>
+      <button class="small secondary" data-tab="live" role="tab" type="button">Live now <span class="count"></span></button>
+      <button class="small secondary" data-tab="results" role="tab" type="button">Recent results</button>
+      <button class="small secondary" data-tab="champions" role="tab" type="button">Champions</button>
+    </div>
     <div class="card">
+      <ul class="list" id="panel"></ul>
+      <p class="muted" id="panel-empty" hidden></p>
+      <p class="small" id="panel-more"></p>
+    </div>
+
+    <div class="grid-2 home-boards">
+      <div class="card">
+        <div class="card-head"><h2>Top teams</h2><a class="small" href="/rankings">Full rankings →</a></div>
+        <p class="muted small" id="board-note"></p>
+        <ol class="board" id="top-teams"></ol>
+        <p class="muted" id="no-teams" hidden>No results yet.</p>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Top players</h2><a class="small" href="/rankings?tab=players">Full rankings →</a></div>
+        <p class="muted small" id="board-note-2"></p>
+        <ol class="board" id="top-players"></ol>
+        <p class="muted" id="no-players" hidden>No results yet.</p>
+      </div>
+    </div>
+
+    <div class="card" id="how">
       <h2>How it works</h2>
-      <ol class="muted">
-        <li>Create your player account with a username and password.</li>
-        <li>Start a team and become its owner, or accept an invite from another team.</li>
-        <li>Invite players by username, or share your team's join link in Discord.</li>
-        <li>Sign your team up for a <a href="/leagues">league</a> or <a href="/tournaments">tournament</a> and climb the standings.</li>
+      <ol class="muted steps">
+        <li><strong>Make an account</strong> with a username, your in-game name and a password.</li>
+        <li><strong>Build a team</strong> and invite players by username or a join link, or switch on "Looking for team" and show up on <a href="/free-agents">Free Agents</a>.</li>
+        <li><strong>Sign up</strong> for a <a href="/leagues">league</a> or <a href="/tournaments">tournament</a>. Every event plays the official <button type="button" class="link-button" onclick="showRules()">CDL rules</button>.</li>
+        <li><strong>Play your matches</strong>: run the map veto, report the score, and climb the <a href="/rankings">rankings</a>.</li>
       </ol>
     </div>
   </main>
   <script src="/app.js"></script>
   <script>
-    getMe().then((me) => {
+    const $ = (id) => document.getElementById(id);
+    $("home-search-btn").append(searchIcon());
+    let data = null;
+    let tab = "upcoming";
+
+    function eventRow(e) {
+      const unit = e.kind === "tournament" && e.team_size === 1 ? "players" : "teams";
+      const bits = [e.season_name, EVENT_KIND[e.kind], e.kind === "tournament" ? `${e.team_size}v${e.team_size}` : null,
+        e.max_teams ? `${e.team_count}/${e.max_teams} ${unit}` : `${e.team_count} ${unit}`, `best of ${e.best_of}`,
+        e.kind === "tournament" ? modeText(e, true) : null,
+        e.status === "registration" && e.starts_at ? `starts ${formatDateTime(e.starts_at)}` : null,
+        e.status === "in_progress" && e.kind === "league" ? (e.phase === "playoffs" ? "playoffs" : "league play") : null].filter(Boolean);
+      const full = e.max_teams && e.team_count >= e.max_teams;
+      return el("li", {},
+        el("div", {}, el("a", { href: `/event?id=${e.id}` }, el("strong", {}, e.name)),
+          full && e.status === "registration" ? el("span", { class: "pill" }, "Full") : null,
+          el("div", { class: "muted small" }, bits.join(" · "))),
+        el("a", { class: "button small secondary", href: `/event?id=${e.id}` }, e.status === "registration" && !full ? "Sign up" : "View"));
+    }
+
+    function side(m, n) {
+      const solo = m[`team${n}_solo`];
+      const name = m[`team${n}_name`];
+      const id = m[`team${n}_id`];
+      const pic = solo ? picture("user", solo, null, name, 22) : picture("team", id, m[`team${n}_logo_at`], m[`team${n}_tag`], 22);
+      return el("span", { class: `res-team${m.winner_id === id ? " won" : ""}` }, pic, el("span", { class: "res-name" }, name));
+    }
+    function resultRow(m) {
+      const stage = m.label || (m.kind === "league" ? (m.week ? `Week ${m.week}` : "League match") : "Bracket");
+      return el("li", { class: "result-row" },
+        el("a", { href: `/match?id=${m.id}`, class: "res-line" },
+          side(m, 1),
+          el("span", { class: "res-score" }, m.forfeit_team_id ? "FF" : `${m.score1 ?? 0} - ${m.score2 ?? 0}`),
+          side(m, 2)),
+        el("div", { class: "muted small res-meta" }, el("a", { href: `/event?id=${m.event_id}` }, m.event_name), ` · ${stage} · ${formatDate(m.updated_at)}`));
+    }
+    function championRow(e) {
+      const pic = e.champion_solo ? picture("user", e.champion_solo, e.champion_avatar_at, e.champion_name, 36)
+        : picture("team", e.team_id, e.champion_logo_at, e.champion_tag, 36);
+      const link = e.champion_solo ? `/player?u=${encodeURIComponent(e.champion_name)}` : `/team?id=${e.team_id}`;
+      return el("li", {},
+        el("div", { class: "who" }, pic,
+          el("span", {}, "🏆 ", el("a", { href: link }, el("strong", {}, e.champion_name)), e.champion_solo ? null : el("span", { class: "tag", style: "margin-left:6px" }, e.champion_tag),
+            el("div", { class: "muted small" }, el("a", { href: `/event?id=${e.id}` }, e.name),
+              ` · ${[e.season_name, EVENT_KIND[e.kind], e.finished_at ? formatDate(e.finished_at) : null].filter(Boolean).join(" · ")}`))));
+    }
+
+    const PANELS = {
+      upcoming: { rows: () => data.upcoming, item: eventRow, empty: "Nothing is open for sign-ups right now. Check back soon.",
+        more: () => el("span", {}, "See all open ", el("a", { href: "/leagues" }, "leagues"), " and ", el("a", { href: "/tournaments" }, "tournaments"), ".") },
+      live: { rows: () => data.live, item: eventRow, empty: "Nothing is being played right now.",
+        more: () => el("span", {}, "See all ", el("a", { href: "/leagues?tab=live" }, "leagues"), " and ", el("a", { href: "/tournaments?tab=live" }, "tournaments"), " in progress.") },
+      results: { rows: () => data.results, item: resultRow, empty: "No matches have been played yet.", more: () => null },
+      champions: { rows: () => data.champions, item: championRow, empty: "No event has finished yet.",
+        more: () => el("span", {}, "Past events are under Finished on the ", el("a", { href: "/leagues?tab=done" }, "Leagues"), " and ", el("a", { href: "/tournaments?tab=done" }, "Tournaments"), " pages.") },
+    };
+
+    function drawPanel() {
+      document.querySelectorAll("#tabs button").forEach((b) => {
+        const on = b.dataset.tab === tab;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-selected", String(on));
+        const count = b.querySelector(".count");
+        if (count && data) count.textContent = data[b.dataset.tab].length ? String(data[b.dataset.tab].length) : "";
+      });
+      if (!data) return;
+      const p = PANELS[tab];
+      const rows = p.rows();
+      $("panel").replaceChildren(...rows.map(p.item));
+      $("panel-empty").hidden = rows.length > 0;
+      $("panel-empty").textContent = p.empty;
+      $("panel-more").replaceChildren(p.more() || "");
+    }
+
+    function boardRow(r, kind) {
+      const who = kind === "teams"
+        ? el("a", { href: `/team?id=${r.id}`, class: "who" }, picture("team", r.id, r.logo_at, r.tag, 28), el("strong", {}, r.name))
+        : el("a", { href: `/player?u=${encodeURIComponent(r.username)}`, class: "who" }, picture("user", r.id, r.avatar_at, r.username, 28), el("strong", {}, r.username));
+      return el("li", {}, who,
+        el("span", { class: "muted small board-stat" }, `${r.wins}-${r.losses}`, r.firsts ? ` · 🏆${r.firsts}` : ""));
+    }
+
+    async function load() {
+      const [me, d] = await Promise.all([getMe(), api("/home")]);
       renderNav(me);
-      if (me) document.getElementById("cta").replaceChildren(el("a", { class: "button", href: "/dashboard" }, "Go to your dashboard"));
+      data = d;
+      if (me) {
+        $("cta").replaceChildren(el("a", { class: "button", href: "/dashboard" }, "Go to your dashboard"),
+          el("a", { class: "button secondary", href: "/scrims" }, "Find a scrim"));
+        $("how").hidden = true;
+      }
+      if (d.season) {
+        $("season-flag").hidden = false;
+        $("season-flag").replaceChildren(el("span", { class: "live-dot", "aria-hidden": "true" }), `${d.season.name} is live`);
+      }
+      $("stats").hidden = false;
+      $("n-players").textContent = d.counts.players.toLocaleString();
+      $("n-teams").textContent = d.counts.teams.toLocaleString();
+      $("n-events").textContent = d.counts.active_events.toLocaleString();
+      $("n-matches").textContent = d.counts.matches_played.toLocaleString();
+      // Open the busiest useful tab: sign-ups if any are open, else what's live, else results.
+      tab = d.upcoming.length ? "upcoming" : d.live.length ? "live" : d.results.length ? "results" : "upcoming";
+      drawPanel();
+      const note = d.top.season ? `${d.top.season.name}, by match wins` : "All time, by match wins";
+      $("board-note").textContent = $("board-note-2").textContent = note;
+      $("top-teams").replaceChildren(...d.top.teams.map((r) => boardRow(r, "teams")));
+      $("top-players").replaceChildren(...d.top.players.map((r) => boardRow(r, "players")));
+      $("no-teams").hidden = d.top.teams.length > 0;
+      $("no-players").hidden = d.top.players.length > 0;
+    }
+
+    $("tabs").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-tab]");
+      if (!b) return;
+      tab = b.dataset.tab;
+      drawPanel();
     });
+    load().catch((err) => ($("page-error").textContent = err.message));
   </script>
 </body>
 </html>
