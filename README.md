@@ -4,7 +4,7 @@ A hub where amateur Call of Duty players sign up, build teams, and compete in le
 
 ## What's here so far
 
-- **Accounts:** sign up with a username, email and password; log in with username or email; log out.
+- **Accounts:** sign up with a username, in-game name (e.g. Activision ID, unique, editable in Settings), email and password; log in with username or email; log out. Older accounts without an in-game name are asked to add one, and a team can't sign up for an event until everyone on its active roster has one. Match boxes have a "Lineups" panel listing both rosters' in-game names.
 - **Teams:** whoever creates a team is its **owner**. The owner invites players (by username or share link), removes players, hands the team
   to someone else, uploads the team logo, disbands the team, and sets the **active roster**: 4 starters and up to 2 substitutes (the owner
   can include themselves). The owner also picks the **captain** (must be on the active roster) and an optional **coach** (a different player).

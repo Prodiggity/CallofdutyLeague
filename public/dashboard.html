@@ -20,6 +20,7 @@
       </a>
     </div>
     <p class="error" id="ban-notice" role="status" hidden></p>
+    <p class="notice" id="ign-notice" hidden>Add your in-game name (e.g. your Activision ID) in <a href="/settings#ign">Settings</a>. You need one to play in leagues and tournaments.</p>
     <p class="muted">Your teams and invites.</p>
 
     <div class="card" id="invites-card" hidden>
@@ -69,6 +70,7 @@
       const me = await requireLogin();
       renderNav(me);
       document.getElementById("welcome").textContent = `Welcome, ${me.user.username}`;
+      document.getElementById("ign-notice").hidden = !!me.user.ign;
       const ban = document.getElementById("ban-notice");
       ban.hidden = !me.user.banned_until;
       if (me.user.banned_until) {

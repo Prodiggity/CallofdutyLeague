@@ -150,13 +150,13 @@ teams.get("/teams/:id", async (c) => {
   const db = c.env.DB;
   const members = await db
     .prepare(
-      `SELECT u.id, u.username, u.avatar_at, m.joined_at, m.roster_role
+      `SELECT u.id, u.username, u.ign, u.avatar_at, m.joined_at, m.roster_role
          FROM team_members m JOIN users u ON u.id = m.user_id
         WHERE m.team_id = ?
         ORDER BY CASE m.roster_role WHEN 'starter' THEN 0 WHEN 'sub' THEN 1 ELSE 2 END, m.joined_at`,
     )
     .bind(team.id)
-    .all<{ id: number; username: string; avatar_at: number | null; joined_at: number; roster_role: string | null }>();
+    .all<{ id: number; username: string; ign: string | null; avatar_at: number | null; joined_at: number; roster_role: string | null }>();
   const isOwner = team.owner_id === user.id;
   const amMember = members.results.some((m) => m.id === user.id);
 

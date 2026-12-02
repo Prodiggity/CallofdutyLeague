@@ -212,3 +212,10 @@ details.week > summary { cursor: pointer; padding: 4px 0; }
 details.week > div { margin-top: 8px; }
 header.site nav a[aria-current="page"] { color: var(--text); font-weight: 600; }
 .tabs #create-tab { margin-left: auto; }
+
+/* Lineups with in-game names on match boxes */
+details.lineups { margin-top: 6px; font-size: 0.85rem; }
+details.lineups > summary { cursor: pointer; color: var(--muted); }
+.lineup-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
+ul.lineup { list-style: none; margin: 2px 0 0; padding: 0; }
+ul.lineup li { padding: 1px 0; word-break: break-word; }

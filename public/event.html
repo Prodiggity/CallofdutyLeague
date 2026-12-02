@@ -99,6 +99,23 @@
       return t ? [picture("team", t.id, t.logo_at, t.tag, 22), el("span", { class: "tag" }, t.tag), t.name] : ["Disbanded team"];
     }
 
+    /** Both teams' active rosters with in-game names, to check who is in the lobby. */
+    function lineups(m) {
+      const team = (id) => {
+        const t = data.teams.find((x) => x.id === id);
+        const players = (data.rosters || {})[id] || [];
+        return el("div", {},
+          el("strong", {}, t ? t.tag : "?"),
+          players.length
+            ? el("ul", { class: "lineup" }, ...players.map((p) => el("li", {},
+                p.ign ? el("span", {}, p.ign) : el("span", { class: "muted" }, "no in-game name"),
+                el("span", { class: "muted" }, ` (${p.username}${p.role === "sub" ? ", sub" : ""})`))))
+            : el("p", { class: "muted small" }, "No active roster set."));
+      };
+      return el("details", { class: "lineups" }, el("summary", {}, "Lineups (in-game names)"),
+        el("div", { class: "lineup-grid" }, team(m.team1_id), team(m.team2_id)));
+    }
+
     function matchBox(m) {
       const { event, viewer } = data;
       const side = (teamId, score) => {
@@ -111,6 +128,7 @@
       const box = el("div", { class: "match" + (m.disputed ? " disputed" : "") }, side(m.team1_id, m.score1), side(m.team2_id, m.score2));
       const playable = !m.is_bye && m.team1_id !== null && m.team2_id !== null && event.status !== "registration";
       if (!playable) return box;
+      box.append(lineups(m));
       const tagOf = (id) => (data.teams.find((t) => t.id === id) || { tag: "?" }).tag;
       const t1 = tagOf(m.team1_id), t2 = tagOf(m.team2_id);
       const fmt = (a, b) => `${t1} ${a}–${b} ${t2}`;

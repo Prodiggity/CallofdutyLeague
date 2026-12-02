@@ -19,6 +19,14 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD = 8;
 const MAX_PASSWORD = 200;
 
+/** In-game names: 2 to 40 characters, letters, numbers, spaces and # _ - . (e.g. "Prodiggity#1234567"). */
+const IGN_RE = /^[\p{L}\p{N}][\p{L}\p{N} #_.-]{0,38}[\p{L}\p{N}]$/u;
+export const IGN_HELP = "In-game name must be 2 to 40 characters: letters, numbers, spaces and # _ - . (for example Prodiggity#1234567).";
+export function cleanIgn(raw: unknown) {
+  const ign = String(raw ?? "").trim().replace(/\s+/g, " ");
+  return IGN_RE.test(ign) ? ign : null;
+}
+
 /** Ban end time used for permanent bans (year 9999). */
 export const PERMANENT_BAN = 253402300799000;
 
@@ -43,12 +51,12 @@ export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (token) {
     const id = await sha256Hex(token);
     const row = await c.env.DB.prepare(
-      `SELECT u.id, u.username, u.email, u.is_admin, u.is_owner, u.can_host_leagues, u.can_host_tournaments, u.banned_until, u.ban_reason, s.expires_at
+      `SELECT u.id, u.username, u.email, u.is_admin, u.is_owner, u.can_host_leagues, u.can_host_tournaments, u.banned_until, u.ban_reason, u.ign, s.expires_at
          FROM sessions s JOIN users u ON u.id = s.user_id
         WHERE s.id = ?`,
     )
       .bind(id)
-      .first<{ id: number; username: string; email: string; is_admin: number; is_owner: number; can_host_leagues: number; can_host_tournaments: number; banned_until: number | null; ban_reason: string | null; expires_at: number }>();
+      .first<{ id: number; username: string; email: string; is_admin: number; is_owner: number; can_host_leagues: number; can_host_tournaments: number; banned_until: number | null; ban_reason: string | null; ign: string | null; expires_at: number }>();
     // Banned players stay logged in; they just can't take part in events (see events.ts).
     if (row && row.expires_at > Date.now()) {
       c.set("user", {
@@ -61,6 +69,7 @@ export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
         can_host_tournaments: !!row.can_host_tournaments,
         banned_until: isBanned(row.banned_until) ? row.banned_until : null,
         ban_reason: isBanned(row.banned_until) ? row.ban_reason : null,
+        ign: row.ign,
       });
     } else if (row) {
       await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(id).run();
@@ -98,9 +107,11 @@ auth.post("/signup", async (c) => {
   const username = String(body.username ?? "").trim();
   const email = String(body.email ?? "").trim().toLowerCase();
   const password = String(body.password ?? "");
+  const ign = cleanIgn(body.ign);
 
   if (!USERNAME_RE.test(username))
     return fail(c, 400, "Username must be 3 to 20 characters: letters, numbers and underscores only.");
+  if (!ign) return fail(c, 400, IGN_HELP);
   if (!EMAIL_RE.test(email) || email.length > 254) return fail(c, 400, "Please enter a valid email address.");
   if (password.length < MIN_PASSWORD) return fail(c, 400, `Password must be at least ${MIN_PASSWORD} characters.`);
   if (password.length > MAX_PASSWORD) return fail(c, 400, "Password is too long.");
@@ -115,19 +126,21 @@ auth.post("/signup", async (c) => {
     if (taken.username.toLowerCase() === username.toLowerCase()) return fail(c, 409, "That username is taken.");
     return fail(c, 409, "An account with that email already exists.");
   }
+  if (await c.env.DB.prepare("SELECT 1 AS x FROM users WHERE ign = ? COLLATE NOCASE").bind(ign).first())
+    return fail(c, 409, "Another player already uses that in-game name.");
 
   const passwordHash = await hashPassword(password);
   let userId: number;
   try {
     const res = await c.env.DB.prepare(
-      "INSERT INTO users (username, email, password_hash, created_at) VALUES (?, ?, ?, ?) RETURNING id",
+      "INSERT INTO users (username, email, password_hash, created_at, ign) VALUES (?, ?, ?, ?, ?) RETURNING id",
     )
-      .bind(username, email, passwordHash, Date.now())
+      .bind(username, email, passwordHash, Date.now(), ign)
       .first<{ id: number }>();
     userId = res!.id;
   } catch {
     // Someone else grabbed the same name a moment ago.
-    return fail(c, 409, "That username or email is already in use.");
+    return fail(c, 409, "That username, email or in-game name is already in use.");
   }
 
   await startSession(c, userId);
@@ -208,6 +221,22 @@ auth.post("/username", requireUser, async (c) => {
     return fail(c, 409, "That username is taken.");
   }
   return c.json({ ok: true, username });
+});
+
+// ---- Set or change your in-game name (any time; it must not belong to another player) ----
+auth.post("/ign", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const ign = cleanIgn((await readJson(c)).ign);
+  if (!ign) return fail(c, 400, IGN_HELP);
+  const db = c.env.DB;
+  const taken = await db.prepare("SELECT 1 AS x FROM users WHERE ign = ? COLLATE NOCASE AND id != ?").bind(ign, user.id).first();
+  if (taken) return fail(c, 409, "Another player already uses that in-game name.");
+  try {
+    await db.prepare("UPDATE users SET ign = ? WHERE id = ?").bind(ign, user.id).run();
+  } catch {
+    return fail(c, 409, "Another player already uses that in-game name.");
+  }
+  return c.json({ ok: true, ign });
 });
 
 // ---- Delete your own account (password required) ----

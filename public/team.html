@@ -117,7 +117,7 @@
       return el("li", {},
         el("div", { class: "who" }, picture("user", m.id, m.avatar_at, m.username, 36),
           el("div", {}, el("strong", {}, m.username), ...badges(m),
-            el("div", { class: "muted" }, `Joined ${formatDate(m.joined_at)}`))),
+            el("div", { class: "muted" }, m.ign ? `In-game: ${m.ign}` : "No in-game name yet", ` · Joined ${formatDate(m.joined_at)}`))),
         viewer.is_owner && !m.is_owner
           ? el("div", { class: "row" },
               el("button", { class: "small secondary", onclick: () => {

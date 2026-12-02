@@ -31,6 +31,15 @@
       </form>
       <p class="error" id="username-error" role="alert"></p>
       <p class="notice" id="username-notice"></p>
+
+      <h3 id="ign" style="margin-top:18px">In-game name</h3>
+      <p class="muted" id="ign-help">Your in-game name (e.g. your Activision ID) is shown next to your username on rosters, so opponents can check who is in the lobby. You need one to play in leagues and tournaments.</p>
+      <form id="change-ign" class="row" novalidate>
+        <input name="ign" placeholder="Prodiggity#1234567" aria-label="In-game name" required minlength="2" maxlength="40" autocomplete="off">
+        <button type="submit">Save in-game name</button>
+      </form>
+      <p class="error" id="ign-error" role="alert"></p>
+      <p class="notice" id="ign-notice"></p>
     </div>
 
     <div class="card">
@@ -49,6 +58,9 @@
       const me = await requireLogin();
       renderNav(me);
       document.getElementById("email-line").textContent = `Signed in as ${me.user.username} (${me.user.email}).`;
+      ignForm.ign.value = me.user.ign || "";
+      document.getElementById("ign").textContent = me.user.ign ? `In-game name: ${me.user.ign}` : "In-game name (required)";
+      if (!me.user.ign && location.hash === "#ign") ignForm.ign.focus();
       if (me.user.is_owner) {
         document.getElementById("delete-help").textContent = "You're the site owner, so your account can't be deleted.";
         document.getElementById("delete-account").hidden = true;
@@ -90,6 +102,21 @@
       }
     });
 
+
+    const ignForm = document.getElementById("change-ign");
+    ignForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errorBox = document.getElementById("ign-error");
+      const notice = document.getElementById("ign-notice");
+      errorBox.textContent = notice.textContent = "";
+      try {
+        const { ign } = await api("/auth/ign", { method: "POST", body: { ign: ignForm.ign.value.trim() } });
+        notice.textContent = `Saved. Your in-game name is ${ign}.`;
+        await render();
+      } catch (err) {
+        errorBox.textContent = err.message;
+      }
+    });
 
     const deleteForm = document.getElementById("delete-account");
     deleteForm.addEventListener("submit", async (e) => {
