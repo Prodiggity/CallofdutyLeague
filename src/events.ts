@@ -5,6 +5,7 @@ import type { AppEnv, User } from "./types";
 import { fail, readJson } from "./util";
 import { dependents, doubleElimination, finalMatch, resolvePlayoffs, singleElimination, srcToText } from "./playoffs";
 import type { PMatch, PlanMatch } from "./playoffs";
+import { BO1_MODES } from "./rules";
 
 // Leagues: teams are split into one or more groups; every team plays every other team in its group
 // once, ranked in a standings table per group. A league can end with playoffs (single or double
@@ -50,6 +51,7 @@ interface EventRow {
   playoff_reset: number;
   phase: "group" | "playoffs" | null;
   final_best_of: number | null;
+  bo1_mode: string | null; // best of 1 tournaments: 'hardpoint', 'snd' or 'hijack'
   team_size: number; // players per side: 4 (leagues always), or 3, 2 or 1 for tournaments
 }
 
@@ -322,7 +324,7 @@ events.get("/events", async (c) => {
   const user = c.get("user");
   const rows = await c.env.DB.prepare(
     `SELECT e.id, e.kind, e.name, e.game, e.max_teams, e.best_of, e.starts_at, e.status, e.created_at,
-            e.groups, e.weeks, e.playoff_format, e.team_size, u.username AS organizer,
+            e.groups, e.weeks, e.playoff_format, e.team_size, e.bo1_mode, u.username AS organizer,
             (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
             COALESCE(cu.username, ct.name) AS champion_name, ct.tag AS champion_tag
        FROM events e
@@ -333,7 +335,8 @@ events.get("/events", async (c) => {
                COALESCE(e.starts_at, e.created_at) DESC
       LIMIT 200`,
   ).all();
-  return c.json({ events: rows.results, can_create: { league: canCreate(user, "league"), tournament: canCreate(user, "tournament") }, limits: LIMITS, best_of_options: BEST_OF, default_best_of: DEFAULT_BEST_OF, final_best_of_options: FINAL_BEST_OF });
+  return c.json({ events: rows.results, can_create: { league: canCreate(user, "league"), tournament: canCreate(user, "tournament") }, limits: LIMITS, best_of_options: BEST_OF, default_best_of: DEFAULT_BEST_OF, final_best_of_options: FINAL_BEST_OF,
+    bo1_modes: BO1_MODES });
 });
 
 // ---- Create an event ----
@@ -369,6 +372,13 @@ events.post("/events", requireUser, async (c) => {
   // Tournaments can be 4v4, 3v3, 2v2 or 1v1. Leagues are always 4v4 with subs.
   const teamSize = kind === "tournament" ? Number(body.team_size ?? 4) : 4;
   if (!TEAM_SIZES.includes(teamSize)) return fail(c, 400, "Choose 4v4, 3v3, 2v2 or 1v1.");
+  // A best of 1 is a single game, so the host sets its mode. The teams agree on a map from that
+  // mode's CDL map pool (Richard's choice: the host doesn't set the map).
+  let bo1Mode: string | null = null;
+  if (bestOf === 1) {
+    bo1Mode = String(body.bo1_mode ?? "");
+    if (!(bo1Mode in BO1_MODES)) return fail(c, 400, "A best of 1 needs a game mode: Hardpoint, Search and Destroy or Hijack.");
+  }
   let startsAt: number | null = null;
   if (body.starts_at !== undefined && body.starts_at !== null && body.starts_at !== "") {
     startsAt = Number(body.starts_at);
@@ -377,12 +387,12 @@ events.post("/events", requireUser, async (c) => {
 
   const row = await c.env.DB.prepare(
     `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
-                         groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+                         groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, bo1_mode)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
     .bind(
       kind, name, game, description, maxTeams, bestOf, startsAt, user.id, Date.now(),
-      league?.groups ?? 1, league?.weeks ?? null, league?.format ?? "none", league?.wb ?? 0, league?.lb ?? 0, league?.reset ?? 1, finalBestOf, teamSize,
+      league?.groups ?? 1, league?.weeks ?? null, league?.format ?? "none", league?.wb ?? 0, league?.lb ?? 0, league?.reset ?? 1, finalBestOf, teamSize, bo1Mode,
     )
     .first<{ id: number }>();
   return c.json({ event: { id: row!.id } }, 201);

@@ -353,3 +353,4 @@ ul.team-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(mi
 ul.glance li { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .leaders { display: inline-flex; flex-wrap: wrap; gap: 6px 14px; }
 #page-error:empty, #page-notice:empty { display: none; }
+.game-note { margin: 0 0 12px; }

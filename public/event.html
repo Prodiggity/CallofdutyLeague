@@ -267,8 +267,10 @@
       if (event.kind === "tournament") {
         const rounds = [...new Set(matches.map((m) => m.round))];
         document.getElementById("matches-title").textContent = "Bracket";
+        const game = event.best_of === 1 && event.bo1_mode
+          ? el("p", { class: "muted small game-note" }, `Every match is one game: ${bo1Text(event)}.`) : null;
         const total = Math.max(...rounds);
-        wrap.replaceChildren(el("div", { class: "bracket" },
+        wrap.replaceChildren(game || "", el("div", { class: "bracket" },
           ...rounds.map((r) => el("div", { class: "round" },
             el("h3", {}, roundName(r, total)),
             ...matches.filter((m) => m.round === r).map(matchBox)))));
@@ -375,7 +377,9 @@
       document.getElementById("mine-card").hidden = event.status !== "in_progress" || !mine.length;
       document.getElementById("mine-title").textContent = mine.length === 1 ? "Your next match" : "Your next matches";
       document.getElementById("mine").replaceChildren(...mine.map((m) => el("div", {},
-        el("div", { class: "muted small" }, m.stage === "playoff" ? (m.label || "Playoffs") : `Week ${m.week ?? m.round}${m.group_no && event.groups > 1 ? ` · Group ${m.group_no}` : ""}`),
+        el("div", { class: "muted small" }, event.kind === "tournament"
+          ? (event.best_of === 1 && event.bo1_mode ? bo1Text(event) : `Best of ${event.best_of}`)
+          : m.stage === "playoff" ? (m.label || "Playoffs") : `Week ${m.week ?? m.round}${m.group_no && event.groups > 1 ? ` · Group ${m.group_no}` : ""}`),
         matchBox(m))));
       const disputed = viewer.can_manage ? matches.filter((m) => ready(m) && m.disputed) : [];
       document.getElementById("attention-card").hidden = !disputed.length;
@@ -385,6 +389,7 @@
       const row = (label, value, go) => items.push(el("li", {}, el("span", { class: "muted" }, label),
         el("span", {}, value, go ? el("button", { type: "button", class: "small secondary", style: "margin-left:10px", onclick: () => showTab(go[0]) }, go[1]) : null)));
       row(isSolo() ? "Players" : "Teams", event.max_teams ? `${data.teams.length} of ${event.max_teams}` : String(data.teams.length), ["teams", isSolo() ? "See players" : "See teams"]);
+      if (event.best_of === 1 && event.bo1_mode) row("Game", `Best of 1 · ${bo1Text(event)}`, null);
       if (event.status === "registration") {
         row("Status", "Sign-ups open", null);
         if (event.starts_at) row("Starts", formatDateTime(event.starts_at), null);
@@ -568,7 +573,8 @@
         event.final_best_of && event.final_best_of !== event.best_of
           ? `${event.playoff_format === "double" ? "grand final" : "final"} best of ${event.final_best_of}` : null,
       ] : [];
-      document.getElementById("sub").textContent = [EVENT_KIND[event.kind], event.kind === "tournament" ? `${event.team_size}v${event.team_size}` : null, `best of ${event.best_of}`, ...leagueBits,
+      document.getElementById("sub").textContent = [EVENT_KIND[event.kind], event.kind === "tournament" ? `${event.team_size}v${event.team_size}` : null, `best of ${event.best_of}`,
+        event.best_of === 1 && event.bo1_mode ? bo1Text(event) : null, ...leagueBits,
         event.starts_at ? `starts ${formatDateTime(event.starts_at)}` : null, `hosted by ${event.organizer}`].filter(Boolean).join(" · ");
 
       const champ = document.getElementById("champion");

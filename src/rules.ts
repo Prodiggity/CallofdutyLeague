@@ -28,3 +28,7 @@ adminRules.put("/rules", async (c) => {
     .run();
   return c.json({ ok: true });
 });
+
+/** The three CDL modes a best of 1 can be played on. */
+export const BO1_MODES = { hardpoint: "Hardpoint", snd: "Search and Destroy", hijack: "Hijack" } as const;
+

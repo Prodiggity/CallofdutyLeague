@@ -255,3 +255,10 @@ async function showRules() {
     document.getElementById("rules-meta").textContent = err.message;
   }
 }
+
+/** Best of 1 tournaments: the one game's mode (teams agree on a map from the CDL pool). */
+const BO1_MODES = { hardpoint: "Hardpoint", snd: "Search and Destroy", hijack: "Hijack" };
+function bo1Text(e) {
+  const mode = BO1_MODES[e.bo1_mode] || e.bo1_mode;
+  return `${mode} (teams pick a CDL ${mode} map)`;
+}
