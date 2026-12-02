@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { requireUser } from "./auth";
+import { bannedMessage, isBanned, requireUser } from "./auth";
 import type { AppEnv, User } from "./types";
 import { fail, readJson } from "./util";
 import { dependents, doubleElimination, finalMatch, resolvePlayoffs, singleElimination, srcToText } from "./playoffs";
@@ -319,6 +319,7 @@ events.post("/events", requireUser, async (c) => {
   if (kind !== "league" && kind !== "tournament") return fail(c, 400, "Choose league or tournament.");
   if (!canCreate(user, kind))
     return fail(c, 403, `Only admins and players approved to host ${kind}s can create one.`);
+  if (isBanned(user.banned_until)) return fail(c, 403, bannedMessage(user));
   const name = String(body.name ?? "").trim().replace(/\s+/g, " ");
   if (!EVENT_NAME_RE.test(name))
     return fail(c, 400, "Name must be 3 to 60 characters (letters, numbers, spaces and simple punctuation).");
@@ -416,6 +417,10 @@ events.get("/events/:id", async (c) => {
   });
 });
 
+// Banned players can't sign teams up. With this on, a team also can't sign up while a banned
+// player is one of its starters or subs.
+const BLOCK_TEAMS_WITH_BANNED_PLAYERS = true;
+
 // ---- Captain signs a team up ----
 events.post("/events/:id/teams", requireUser, async (c) => {
   const user = c.get("user")!;
@@ -434,6 +439,18 @@ events.post("/events/:id/teams", requireUser, async (c) => {
   if (!team) return fail(c, 404, "Team not found.");
   if (team.owner_id !== user.id && team.captain_id !== user.id)
     return fail(c, 403, "Only the team owner or captain can sign the team up.");
+  if (isBanned(user.banned_until)) return fail(c, 403, bannedMessage(user));
+  if (BLOCK_TEAMS_WITH_BANNED_PLAYERS) {
+    const banned = await db
+      .prepare(
+        `SELECT GROUP_CONCAT(u.username, ', ') AS names FROM team_members m JOIN users u ON u.id = m.user_id
+          WHERE m.team_id = ? AND m.roster_role IS NOT NULL AND u.banned_until > ?`,
+      )
+      .bind(team.id, Date.now())
+      .first<{ names: string | null }>();
+    if (banned?.names)
+      return fail(c, 403, `${team.name} can't sign up while a banned player is on its active roster (${banned.names}). Take them off the starters and subs, or wait for the ban to end.`);
+  }
 
   const count = await db.prepare("SELECT COUNT(*) AS n FROM event_teams WHERE event_id = ?").bind(event.id).first<{ n: number }>();
   if (event.max_teams > 0 && (count?.n ?? 0) >= event.max_teams) return fail(c, 409, "This event is full.");
@@ -776,6 +793,7 @@ events.post(
   handle(async (c) => {
     const user = c.get("user")!;
     const { match, event } = await loadMatch(c);
+    if (isBanned(user.banned_until)) return fail(c, 403, bannedMessage(user));
     checkPlayable(event, match);
     if (event.status !== "in_progress") return fail(c, 409, "This event is finished. Ask the host to fix any scores.");
     if (match.status === "completed") return fail(c, 409, "This match already has a final score. Ask the host if it's wrong.");

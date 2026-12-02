@@ -123,7 +123,7 @@
           el("button", { class: "small danger", type: "button", onclick: () => {
             const days = len.value === "custom" ? Number(custom.value) : len.value;
             const label = len.value === "permanent" ? "permanently" : `for ${days} day${days == 1 ? "" : "s"}`;
-            if (confirm(`Ban ${u.username} ${label}? They'll be logged out and can't log in until the ban ends.`))
+            if (confirm(`Ban ${u.username} ${label}? They can still use the site but can't enter leagues or tournaments until the ban ends. They'll get a notification with the length and reason.`))
               act(() => api(`/admin/users/${u.id}/ban`, { method: "POST", body: { days, reason: reason.value } }), `${u.username} is banned ${label}.`);
           } }, "Ban player")));
       }
