@@ -323,7 +323,8 @@ events.post("/events", requireUser, async (c) => {
   const name = String(body.name ?? "").trim().replace(/\s+/g, " ");
   if (!EVENT_NAME_RE.test(name))
     return fail(c, 400, "Name must be 3 to 60 characters (letters, numbers, spaces and simple punctuation).");
-  const game = String(body.game ?? "").trim().slice(0, 60);
+  // Every event is for the current Call of Duty, so there is no game to pick (the old column stays empty).
+  const game = "";
   const description = String(body.description ?? "").trim().slice(0, 1000);
   const maxTeams = Number(body.max_teams);
   const { min, max } = LIMITS[kind];
