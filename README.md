@@ -10,7 +10,7 @@ A hub where amateur Call of Duty players sign up, build teams, and compete in le
   trophy case (champion, runner-up, 3rd, top 4, top 8), events they're in now, recent matches and the 5 most recent past teams. A match or trophy counts
   for a player if they were on that team when it happened (past teams are recorded automatically from now on). Team owners can invite
   the player from their profile. Players edit their details in Settings. Usernames across the site link to profiles. The username in
-  the menu opens your dashboard, with your unread notification count next to it.
+  the menu opens your dashboard, with a number next to it counting unread notifications, unread messages and team invites waiting for an answer.
 - **Free Agents** (`/free-agents`, public, in the top menu): every player with "Looking for team" switched on in Settings, with
   picture, username, in-game name, platform, role, current team tags and bio. Search by name and filter by platform and role.
   Team owners can invite a player straight from the list. Banned players are hidden until their ban ends.
