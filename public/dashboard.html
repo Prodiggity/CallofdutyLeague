@@ -51,8 +51,8 @@
     </div>
 
     <div class="card" id="report-card" hidden>
-      <h2>Match scores to report</h2>
-      <p class="muted">As your team's owner, captain or coach, open each match to do the map veto and report the score map by map. The other team confirms it.</p>
+      <h2>Your matches</h2>
+      <p class="muted">As your team's owner, captain or coach, open each match to agree a time (leagues), do the map veto and report the score map by map. The other team confirms it. No-show reports show up here too.</p>
       <ul class="list" id="to-report"></ul>
     </div>
 
@@ -139,12 +139,14 @@
 
       const toReport = me.matches_to_report;
       document.getElementById("report-card").hidden = toReport.length === 0;
-      const stateText = { report: "Report the score", confirm: "Confirm their score", waiting: "Waiting for the other team", disputed: "Disputed, the host will settle it" };
+      const stateText = { report: "Report the score", confirm: "Confirm their score", waiting: "Waiting for the other team", disputed: "Disputed, the host will settle it",
+        noshow: "Answer the no-show report", noshow_wait: "No-show report open", time: "Accept the match time" };
+      const urgent = ["report", "confirm", "noshow", "time"];
       document.getElementById("to-report").replaceChildren(...toReport.map((m) =>
         el("li", {},
           el("div", {}, el("strong", {}, `${m.my_team} vs ${m.opponent}`),
-            el("div", { class: "muted" }, `${m.event_name} · ${m.where}`)),
-          el("a", { class: m.state === "report" || m.state === "confirm" ? "button small" : "button small secondary", href: `/match?id=${m.id}` }, stateText[m.state]))));
+            el("div", { class: "muted" }, `${m.event_name} · ${m.where}`, m.sched_at ? ` · ${formatDateTime(m.sched_at)}` : "")),
+          el("a", { class: urgent.includes(m.state) ? "button small" : "button small secondary", href: `/match?id=${m.id}${m.state.startsWith("noshow") || m.state === "time" ? "#time" : ""}` }, stateText[m.state]))));
 
       document.getElementById("no-teams").hidden = me.teams.length > 0;
       document.getElementById("teams").replaceChildren(

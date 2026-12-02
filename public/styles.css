@@ -402,3 +402,13 @@ ul.lineup li.subbed-out { text-decoration: line-through; color: var(--muted); }
 table.map-table { table-layout: fixed; }
 .map-table td.map-name { white-space: normal; overflow-wrap: anywhere; }
 @media (max-width: 560px) { .map-table th, .map-table td { padding: 6px 2px; } }
+
+/* Match time and no-shows */
+.banner[hidden] { display: none; }
+.banner { border: 1px solid var(--danger); border-radius: 8px; padding: 10px 12px; margin: 0 0 14px; background: var(--panel-2); }
+.proposal { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin: 10px 0 14px; background: var(--panel-2); }
+.proposal.mine { border-color: var(--accent); }
+.proposal p { margin: 0 0 6px; }
+.agreed-time { font-size: 1.1em; }
+input[type="datetime-local"] { max-width: 100%; }
+.match .when { font-size: 12px; padding: 4px 8px 0; }

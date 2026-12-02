@@ -17,3 +17,8 @@ binding = "DB"
 database_name = "cod-amateur-league-db"
 database_id = "3b5b4fe3-4c53-4e23-83f9-4adc78b9c91e"
 migrations_dir = "migrations"
+
+# Every minute the Worker checks for no-show reports whose time to dispute has run out and
+# records the forfeit (match pages also check when they load).
+[triggers]
+crons = ["* * * * *"]
