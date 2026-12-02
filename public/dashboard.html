@@ -20,6 +20,7 @@
       </a>
     </div>
     <p class="error" id="ban-notice" role="status" hidden></p>
+    <p class="notice" id="ign-notice" hidden>Add your in-game name (e.g. your Activision ID) in <a href="/settings#ign">Settings</a>. You need one to play in leagues and tournaments.</p>
     <p class="muted">Your teams and invites.</p>
 
     <div class="card" id="invites-card" hidden>
@@ -41,26 +42,49 @@
     </div>
 
     <div class="card">
-      <h2>Your teams</h2>
+      <h2>Teams</h2>
       <ul class="list" id="teams"></ul>
-      <p class="muted" id="no-teams" hidden>You're not on a team yet. Create one below, or ask a team owner to invite you.</p>
+      <p class="muted" id="no-teams" hidden>You're not on a team yet. Create one, or ask a team owner to invite you.</p>
+      <button type="button" id="open-create-team">Create team</button>
     </div>
 
-    <div class="card">
-      <h2>Create a team</h2>
+    <dialog id="create-team-dialog" class="modal" aria-labelledby="create-team-title">
       <form id="create-team" novalidate>
-        <div class="field">
-          <label for="team-name">Team name</label>
-          <input id="team-name" name="name" required minlength="3" maxlength="30">
+        <div class="modal-head">
+          <h2 id="create-team-title">Create a team</h2>
+          <button type="button" class="small secondary" id="close-create-team" aria-label="Close">✕</button>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="team-name">Team name</label>
+            <input id="team-name" name="name" required minlength="3" maxlength="30">
+          </div>
+          <div class="field">
+            <label for="team-tag">Tag (2 to 5 letters or numbers, e.g. NOX)</label>
+            <input id="team-tag" name="tag" required minlength="2" maxlength="5">
+          </div>
         </div>
         <div class="field">
-          <label for="team-tag">Tag (2 to 5 letters or numbers, e.g. NOX)</label>
-          <input id="team-tag" name="tag" required minlength="2" maxlength="5">
+          <label>Team logo (optional)</label>
+          <div class="row" style="align-items:center">
+            <span id="logo-preview" class="logo-preview" aria-hidden="true"></span>
+            <button type="button" class="small secondary" id="pick-logo">Choose logo</button>
+            <button type="button" class="small secondary" id="clear-logo" hidden>Remove</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="invite-name">Invite players (optional)</label>
+          <div class="row">
+            <input id="invite-name" placeholder="Their username" autocomplete="off">
+            <button type="button" class="small secondary" id="add-invite">Add</button>
+          </div>
+          <ul class="chips" id="invite-list"></ul>
+          <p class="muted small">They'll get an invite to join once the team is created.</p>
         </div>
         <button type="submit">Create team</button>
         <p class="error" role="alert"></p>
       </form>
-    </div>
+    </dialog>
 
   </main>
   <script src="/app.js"></script>
@@ -69,6 +93,7 @@
       const me = await requireLogin();
       renderNav(me);
       document.getElementById("welcome").textContent = `Welcome, ${me.user.username}`;
+      document.getElementById("ign-notice").hidden = !!me.user.ign;
       const ban = document.getElementById("ban-notice");
       ban.hidden = !me.user.banned_until;
       if (me.user.banned_until) {
@@ -145,8 +170,57 @@
       }
     }
 
-    handleForm(document.getElementById("create-team"), async ({ name, tag }) => {
-      const { team } = await api("/teams", { method: "POST", body: { name, tag } });
+    // ---- Create team pop-up: name, tag, optional logo, optional invites, all in one go ----
+    const dialog = document.getElementById("create-team-dialog");
+    const createForm = document.getElementById("create-team");
+    let logoBlob = null;
+    let invitees = [];
+    function drawCreateExtras() {
+      const preview = document.getElementById("logo-preview");
+      preview.replaceChildren(logoBlob ? el("img", { src: URL.createObjectURL(logoBlob), alt: "" }) : "Logo");
+      document.getElementById("clear-logo").hidden = !logoBlob;
+      document.getElementById("invite-list").replaceChildren(...invitees.map((u) =>
+        el("li", {}, u, el("button", { type: "button", class: "chip-x", "aria-label": `Don't invite ${u}`, onclick: () => {
+          invitees = invitees.filter((x) => x !== u); drawCreateExtras();
+        } }, "✕"))));
+    }
+    document.getElementById("open-create-team").addEventListener("click", () => {
+      createForm.reset(); logoBlob = null; invitees = [];
+      createForm.querySelector(".error").textContent = "";
+      drawCreateExtras();
+      dialog.showModal();
+    });
+    document.getElementById("close-create-team").addEventListener("click", () => dialog.close());
+    document.getElementById("pick-logo").addEventListener("click", () => {
+      const input = el("input", { type: "file", accept: IMAGE_TYPES });
+      input.addEventListener("change", async () => {
+        const file = input.files && input.files[0];
+        if (!file) return;
+        try { logoBlob = await shrinkImage(file); } catch (err) { createForm.querySelector(".error").textContent = err.message; }
+        drawCreateExtras();
+      });
+      input.click();
+    });
+    document.getElementById("clear-logo").addEventListener("click", () => { logoBlob = null; drawCreateExtras(); });
+    const inviteInput = document.getElementById("invite-name");
+    function addInvite() {
+      const u = inviteInput.value.trim();
+      if (u && !invitees.some((x) => x.toLowerCase() === u.toLowerCase())) invitees.push(u);
+      inviteInput.value = "";
+      drawCreateExtras();
+      inviteInput.focus();
+    }
+    document.getElementById("add-invite").addEventListener("click", addInvite);
+    inviteInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addInvite(); } });
+
+    handleForm(createForm, async ({ name, tag }) => {
+      if (inviteInput.value.trim()) addInvite();
+      // Invites are checked and sent along with the team, so a wrong username stops it here.
+      const { team } = await api("/teams", { method: "POST", body: { name, tag, invites: invitees } });
+      // The logo goes up once the team exists; if that fails, the team page says so.
+      const problems = [];
+      if (logoBlob) await uploadImage(`/teams/${team.id}/logo`, logoBlob).catch((err) => problems.push(`Logo: ${err.message}`));
+      try { if (problems.length) sessionStorage.setItem("team-create-problems", JSON.stringify(problems)); } catch {}
       location.href = `/team?id=${team.id}`;
     });
 

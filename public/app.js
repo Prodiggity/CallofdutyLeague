@@ -125,26 +125,41 @@ function picture(kind, id, at, name, size = 32) {
 }
 
 /** Lets the user pick a picture, shrinks it to a 256x256 square in the browser, and uploads it. */
+const IMAGE_TYPES = "image/png,image/jpeg,image/webp,image/gif";
+
+/** Crops a picture file to a square and shrinks it to 256x256 (WebP, or JPEG where WebP isn't supported). */
+async function shrinkImage(file) {
+  try {
+    const bmp = await createImageBitmap(file);
+    const side = Math.min(bmp.width, bmp.height);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 256;
+    canvas.getContext("2d").drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, 256, 256);
+    let blob = await new Promise((r) => canvas.toBlob(r, "image/webp", 0.85));
+    if (!blob || blob.type !== "image/webp") blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.85));
+    return blob;
+  } catch (err) {
+    throw err.message === "The source image could not be decoded." ? new Error("That file isn't a picture we can read.") : err;
+  }
+}
+
+async function uploadImage(path, blob) {
+  const res = await fetch(`/api${path}`, { method: "PUT", body: blob, headers: { "Content-Type": blob.type }, credentials: "same-origin" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Upload failed.");
+}
+
 function pickAndUpload(path) {
   return new Promise((resolve, reject) => {
-    const input = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/gif" });
+    const input = el("input", { type: "file", accept: IMAGE_TYPES });
     input.addEventListener("change", async () => {
       const file = input.files && input.files[0];
       if (!file) return resolve(false);
       try {
-        const bmp = await createImageBitmap(file);
-        const side = Math.min(bmp.width, bmp.height);
-        const canvas = document.createElement("canvas");
-        canvas.width = canvas.height = 256;
-        canvas.getContext("2d").drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, 256, 256);
-        let blob = await new Promise((r) => canvas.toBlob(r, "image/webp", 0.85));
-        if (!blob || blob.type !== "image/webp") blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.85));
-        const res = await fetch(`/api${path}`, { method: "PUT", body: blob, headers: { "Content-Type": blob.type }, credentials: "same-origin" });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || "Upload failed.");
+        await uploadImage(path, await shrinkImage(file));
         resolve(true);
       } catch (err) {
-        reject(err.message === "The source image could not be decoded." ? new Error("That file isn't a picture we can read.") : err);
+        reject(err);
       }
     });
     input.click();

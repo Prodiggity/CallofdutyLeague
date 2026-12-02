@@ -15,6 +15,8 @@ export interface User {
   /** Banned players can use the site but can't enter leagues or tournaments. */
   banned_until: number | null;
   ban_reason: string | null;
+  /** In-game name (e.g. Activision ID). Null for older accounts that haven't added one. */
+  ign: string | null;
 }
 
 export type AppEnv = {

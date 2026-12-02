@@ -372,6 +372,18 @@ events.get("/events/:id", async (c) => {
     .prepare("SELECT u.id, u.username FROM event_admins a JOIN users u ON u.id = a.user_id WHERE a.event_id = ? ORDER BY a.added_at")
     .bind(event.id)
     .all<{ id: number; username: string }>();
+  // Active rosters (starters and subs) with in-game names, so teams can check who is in the lobby.
+  const rosterRows = await db
+    .prepare(
+      `SELECT m.team_id, u.username, u.ign, m.roster_role
+         FROM event_teams et JOIN team_members m ON m.team_id = et.team_id JOIN users u ON u.id = m.user_id
+        WHERE et.event_id = ? AND m.roster_role IS NOT NULL
+        ORDER BY m.team_id, CASE m.roster_role WHEN 'starter' THEN 0 ELSE 1 END, u.username`,
+    )
+    .bind(event.id)
+    .all<{ team_id: number; username: string; ign: string | null; roster_role: string }>();
+  const rosters: Record<number, { username: string; ign: string | null; role: string }[]> = {};
+  for (const r of rosterRows.results) (rosters[r.team_id] ??= []).push({ username: r.username, ign: r.ign, role: r.roster_role });
   const [organizer, teamRows, matchRows, myTeams] = await Promise.all([
     db.prepare("SELECT username FROM users WHERE id = ?").bind(event.organizer_id).first<{ username: string }>(),
     db
@@ -402,6 +414,7 @@ events.get("/events/:id", async (c) => {
     event_admins: admins.results,
     teams,
     matches: matches.map((m) => ({ ...m, is_bye: !!m.is_bye, disputed: !!m.disputed })),
+    rosters,
     standings: event.kind === "league" && event.status !== "registration" ? computeStandings([...registered], groupStage(matches)) : null,
     group_standings:
       event.kind === "league" && event.status !== "registration"
@@ -440,6 +453,17 @@ events.post("/events/:id/teams", requireUser, async (c) => {
   if (team.owner_id !== user.id && team.captain_id !== user.id)
     return fail(c, 403, "Only the team owner or captain can sign the team up.");
   if (isBanned(user.banned_until)) return fail(c, 403, bannedMessage(user));
+  if (!user.ign) return fail(c, 403, "Add your in-game name in Settings before signing a team up.");
+  // Everyone on the active roster needs an in-game name so opponents can check the lobby.
+  const noIgn = await db
+    .prepare(
+      `SELECT GROUP_CONCAT(u.username, ', ') AS names FROM team_members m JOIN users u ON u.id = m.user_id
+        WHERE m.team_id = ? AND m.roster_role IS NOT NULL AND (u.ign IS NULL OR u.ign = '')`,
+    )
+    .bind(team.id)
+    .first<{ names: string | null }>();
+  if (noIgn?.names)
+    return fail(c, 403, `Everyone on ${team.name}'s active roster needs an in-game name on their profile first. Missing: ${noIgn.names}.`);
   if (BLOCK_TEAMS_WITH_BANNED_PLAYERS) {
     const banned = await db
       .prepare(
