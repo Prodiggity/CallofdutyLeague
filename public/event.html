@@ -47,18 +47,22 @@
       <p class="error" id="admin-error" role="alert"></p>
     </div>
 
+    <div class="card" id="playoffs-card" hidden>
+      <h2>Playoffs</h2>
+      <div id="playoffs"></div>
+    </div>
+
     <div class="card" id="standings-card" hidden>
-      <h2>Standings</h2>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>#</th><th>Team</th><th class="num">Played</th><th class="num">W</th><th class="num">L</th><th class="num">Maps</th><th class="num">+/-</th></tr></thead>
-          <tbody id="standings"></tbody>
-        </table>
-      </div>
+      <h2 id="standings-title">Standings</h2>
+      <p class="muted small" id="standings-key"></p>
+      <div id="standings" class="groups"></div>
     </div>
 
     <div class="card" id="matches-card" hidden>
-      <h2 id="matches-title">Matches</h2>
+      <div class="row" style="justify-content:space-between;align-items:center">
+        <h2 id="matches-title">Matches</h2>
+        <select id="group-filter" aria-label="Show group" hidden></select>
+      </div>
       <div id="matches"></div>
     </div>
 
@@ -167,39 +171,102 @@
     }
 
     function renderMatches() {
-      const { event, matches } = data;
+      const { event } = data;
+      const matches = data.matches.filter((m) => m.stage !== "playoff");
       const wrap = document.getElementById("matches");
       document.getElementById("matches-card").hidden = matches.length === 0;
       if (!matches.length) return;
-      const rounds = [...new Set(matches.map((m) => m.round))];
       if (event.kind === "tournament") {
+        const rounds = [...new Set(matches.map((m) => m.round))];
         document.getElementById("matches-title").textContent = "Bracket";
         const total = Math.max(...rounds);
         wrap.replaceChildren(el("div", { class: "bracket" },
           ...rounds.map((r) => el("div", { class: "round" },
             el("h3", {}, roundName(r, total)),
             ...matches.filter((m) => m.round === r).map(matchBox)))));
-      } else {
-        document.getElementById("matches-title").textContent = "Schedule";
-        wrap.replaceChildren(...rounds.map((r) =>
-          el("div", { style: "margin-bottom:16px" },
-            el("h3", {}, `Week ${r}`),
-            el("div", { class: "grid-2", style: "gap:8px 14px" }, ...matches.filter((m) => m.round === r).map(matchBox)))));
+        return;
       }
+      document.getElementById("matches-title").textContent = event.phase === "playoffs" ? "League schedule" : "Schedule";
+      const filter = document.getElementById("group-filter");
+      const groups = event.groups || 1;
+      filter.hidden = groups < 2;
+      if (groups > 1 && filter.options.length !== groups + 1) {
+        filter.replaceChildren(el("option", { value: "" }, "All groups"),
+          ...Array.from({ length: groups }, (_, i) => el("option", { value: i + 1 }, `Group ${i + 1}`)));
+        const mine = data.teams.find((t) => data.viewer.member_team_ids.includes(t.id) && t.group_no);
+        if (mine) filter.value = String(mine.group_no);
+      }
+      const shown = matches.filter((m) => !filter.value || (m.group_no ?? 1) === Number(filter.value));
+      const weekOf = (m) => m.week ?? m.round;
+      const weeks = [...new Set(shown.map(weekOf))].sort((a, b) => a - b);
+      // Open the first week that still has games to play.
+      const current = weeks.find((w) => shown.some((m) => weekOf(m) === w && m.status === "pending"));
+      wrap.replaceChildren(...weeks.map((w) => {
+        const games = shown.filter((m) => weekOf(m) === w);
+        const left = games.filter((m) => m.status === "pending").length;
+        return el("details", { class: "week", ...(w === current ? { open: "" } : {}) },
+          el("summary", {}, el("strong", {}, `Week ${w}`),
+            el("span", { class: "muted" }, left ? ` · ${left} of ${games.length} to play` : " · done")),
+          el("div", { class: "grid-2", style: "gap:8px 14px" }, ...games.map((m) =>
+            groups > 1 && !filter.value ? el("div", {}, el("div", { class: "muted small" }, `Group ${m.group_no ?? 1}`), matchBox(m)) : matchBox(m))));
+      }));
+    }
+
+    function renderPlayoffs() {
+      const card = document.getElementById("playoffs-card");
+      const po = data.matches.filter((m) => m.stage === "playoff");
+      card.hidden = po.length === 0;
+      if (!po.length) return;
+      const section = (title, list) => {
+        if (!list.length) return null;
+        const rounds = [...new Set(list.map((m) => m.bround))].sort((a, b) => a - b);
+        return el("div", { style: "margin-bottom:18px" },
+          title ? el("h3", {}, title) : null,
+          el("div", { class: "bracket" }, ...rounds.map((r) => {
+            const ms = list.filter((m) => m.bround === r);
+            return el("div", { class: "round" }, el("h3", {}, ms[0].label || `Round ${r}`), ...ms.map((m) =>
+              m.bracket === "GF" && m.bround === 2 && m.is_bye
+                ? el("div", { class: "match" }, el("div", { class: "side tbd" }, "Not needed: the winners-bracket team won"))
+                : matchBox(m)));
+          })));
+      };
+      const double = po.some((m) => m.bracket === "L" || m.bracket === "GF");
+      document.getElementById("playoffs").replaceChildren(...[
+        section(double ? "Winners bracket" : null, po.filter((m) => m.bracket === "W")),
+        section("Losers bracket", po.filter((m) => m.bracket === "L")),
+        section(null, po.filter((m) => m.bracket === "GF")),
+      ].filter(Boolean));
     }
 
     function renderStandings() {
+      const { event } = data;
       const card = document.getElementById("standings-card");
-      card.hidden = !data.standings;
-      if (!data.standings) return;
-      document.getElementById("standings").replaceChildren(...data.standings.map((s, i) => {
-        const diff = s.maps_won - s.maps_lost;
-        return el("tr", {},
-          el("td", {}, String(i + 1)), el("td", {}, teamLabel(s.team_id)),
-          el("td", { class: "num" }, String(s.played)), el("td", { class: "num" }, String(s.wins)),
-          el("td", { class: "num" }, String(s.losses)), el("td", { class: "num" }, `${s.maps_won}-${s.maps_lost}`),
-          el("td", { class: "num" }, diff > 0 ? `+${diff}` : String(diff)));
-      }));
+      const groups = data.group_standings;
+      card.hidden = !groups;
+      if (!groups) return;
+      const many = groups.length > 1;
+      document.getElementById("standings-title").textContent = many ? "Group standings" : "Standings";
+      const wb = event.playoff_format === "none" ? 0 : event.playoff_wb_per_group;
+      const lb = event.playoff_format === "double" ? event.playoff_lb_per_group : 0;
+      document.getElementById("standings-key").replaceChildren(...(wb ? [
+        el("span", { class: "key wb" }), event.playoff_format === "double" ? ` Top ${wb} per group start in the winners bracket` : ` Top ${wb} per group make the playoffs`,
+        ...(lb ? [" · ", el("span", { class: "key lb" }), ` next ${lb} start in the losers bracket`] : []),
+      ] : []));
+      document.getElementById("standings").replaceChildren(...groups.map((g) =>
+        el("div", { class: "table-wrap" },
+          many ? el("h3", {}, `Group ${g.group}`) : null,
+          el("table", {},
+            el("thead", {}, el("tr", {}, el("th", {}, "#"), el("th", {}, "Team"), el("th", { class: "num" }, "Played"),
+              el("th", { class: "num" }, "W"), el("th", { class: "num" }, "L"), el("th", { class: "num" }, "Maps"), el("th", { class: "num" }, "+/-"))),
+            el("tbody", {}, ...g.standings.map((s, i) => {
+              const diff = s.maps_won - s.maps_lost;
+              const cls = i < wb ? "q-wb" : i < wb + lb ? "q-lb" : "";
+              return el("tr", { class: cls },
+                el("td", {}, String(i + 1)), el("td", {}, teamLabel(s.team_id)),
+                el("td", { class: "num" }, String(s.played)), el("td", { class: "num" }, String(s.wins)),
+                el("td", { class: "num" }, String(s.losses)), el("td", { class: "num" }, `${s.maps_won}-${s.maps_lost}`),
+                el("td", { class: "num" }, diff > 0 ? `+${diff}` : String(diff)));
+            }))))));
     }
 
     function renderSignup() {
@@ -208,7 +275,7 @@
       const body = document.getElementById("signup-body");
       card.hidden = event.status !== "registration";
       if (card.hidden) return;
-      const full = teams.length >= event.max_teams;
+      const full = event.max_teams > 0 && teams.length >= event.max_teams;
       if (!viewer.logged_in) {
         body.replaceChildren(el("p", {}, el("a", { href: `/login?next=${encodeURIComponent(location.pathname + location.search)}` }, "Log in"),
           " to sign up your team. Only a team's owner or captain can sign it up."));
@@ -244,7 +311,12 @@
       document.title = `${event.name} · CoD Amateur League`;
       const statusClass = { registration: "pill open", in_progress: "pill live", completed: "pill" }[event.status];
       document.getElementById("title").replaceChildren(event.name, el("span", { class: statusClass }, EVENT_STATUS[event.status]));
-      document.getElementById("sub").textContent = [EVENT_KIND[event.kind], event.game, `best of ${event.best_of}`,
+      const leagueBits = event.kind === "league" ? [
+        event.groups > 1 ? `${event.groups} groups` : null,
+        event.weeks ? `${event.weeks} week${event.weeks === 1 ? "" : "s"} of league play` : null,
+        event.playoff_format === "none" ? null : `${event.playoff_format === "double" ? "double" : "single"} elimination playoffs`,
+      ] : [];
+      document.getElementById("sub").textContent = [EVENT_KIND[event.kind], event.game, `best of ${event.best_of}`, ...leagueBits,
         event.starts_at ? `starts ${formatDateTime(event.starts_at)}` : null, `hosted by ${event.organizer}`].filter(Boolean).join(" · ");
       document.getElementById("description").textContent = event.description;
 
@@ -253,16 +325,18 @@
       if (event.champion_id) champ.replaceChildren("🏆 Champion: ", ...(teamLabel(event.champion_id) || []));
 
       renderSignup();
+      renderPlayoffs();
       renderStandings();
       renderMatches();
 
-      document.getElementById("teams-title").textContent = `Teams (${teams.length}/${event.max_teams})`;
+      document.getElementById("teams-title").textContent = event.max_teams ? `Teams (${teams.length}/${event.max_teams})` : `Teams (${teams.length})`;
       document.getElementById("no-teams").hidden = teams.length > 0;
       const captainOf = new Set(viewer.captain_teams.map((t) => t.id));
       document.getElementById("teams").replaceChildren(...teams.map((t) =>
         el("li", {},
           el("div", { class: "who" }, picture("team", t.id, t.logo_at, t.tag, 32), el("span", { class: "tag" }, t.tag), el("a", { href: `/team?id=${t.id}` }, t.name),
-            t.seed ? el("span", { class: "pill" }, `Seed ${t.seed}`) : null,
+            event.kind === "league" && event.groups > 1 && t.group_no ? el("span", { class: "pill" }, `Group ${t.group_no}`)
+              : t.seed && event.kind === "tournament" ? el("span", { class: "pill" }, `Seed ${t.seed}`) : null,
             el("span", { class: "muted", style: "margin-left:8px" }, `${t.member_count} player${t.member_count === 1 ? "" : "s"}`)),
           event.status === "registration" && (viewer.can_manage || captainOf.has(t.id))
             ? el("button", { class: "small secondary", type: "button", onclick: () => {
@@ -291,11 +365,15 @@
         ? `${disputes} match${disputes === 1 ? " needs" : "es need"} you to settle a disputed score.` : "";
       document.getElementById("start").hidden = event.status !== "registration";
       document.getElementById("manage-help").textContent = {
-        registration: "When everyone's in, start the event. Seeds are drawn at random and the " +
-          (event.kind === "league" ? "full schedule" : "bracket") + " is created. Teams can't join or leave after that.",
+        registration: "When everyone's in, start the event. " +
+          (event.kind === "league"
+            ? (event.groups > 1 ? `Teams are split into ${event.groups} groups at random and each group's` : "The full") + " schedule is created."
+            : "Seeds are drawn at random and the bracket is created.") + " Teams can't join or leave after that.",
         in_progress: "The two teams in each match (owner or captain) report the score and confirm each other's report. " +
           "You can set or correct scores and settle disputes, except in matches your own team plays. Add a neutral event admin for those." +
-          (event.kind === "tournament" ? " Winners move on through the bracket automatically." : " The table updates automatically."),
+          (event.kind === "tournament" ? " Winners move on through the bracket automatically."
+            : event.playoff_format === "none" ? " The table updates automatically."
+            : " The tables update automatically, and the playoff bracket is drawn as soon as every league match has a result. League results lock once a playoff match is played."),
         completed: "This event is finished. You can still correct a score if needed.",
       }[event.status];
     }
@@ -312,6 +390,7 @@
       } catch (err) { box.textContent = err.message; }
     });
 
+    document.getElementById("group-filter").addEventListener("change", renderMatches);
     document.getElementById("start").addEventListener("click", () => {
       if (confirm("Close sign-ups and start? Teams can't join or leave after this."))
         act(() => api(`/events/${encodeURIComponent(eventId)}/start`, { method: "POST", body: {} }));

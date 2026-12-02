@@ -13,7 +13,7 @@
   </header>
   <main>
     <h1>Leagues &amp; Tournaments</h1>
-    <p class="muted">Leagues: every team plays every other team once, ranked in a table. Tournaments: single elimination, lose once and you're out.</p>
+    <p class="muted">Leagues: teams play everyone in their group once, ranked in a table, with optional playoffs at the end. Tournaments: single elimination, lose once and you're out.</p>
     <p class="error" id="page-error" role="alert"></p>
 
     <div class="tabs" id="filters">
@@ -64,6 +64,7 @@
           <div class="field">
             <label for="max_teams">Maximum teams</label>
             <input id="max_teams" name="max_teams" type="number" value="8" min="2" max="64">
+            <label class="check" id="unlimited-row" hidden><input type="checkbox" id="unlimited" name="unlimited"> No limit</label>
           </div>
           <div class="field">
             <label for="best_of">Each match is</label>
@@ -75,6 +76,46 @@
             </select>
           </div>
         </div>
+        <fieldset id="league-options" hidden>
+          <legend>League setup</legend>
+          <div class="grid-2">
+            <div class="field">
+              <label for="groups">Number of groups</label>
+              <input id="groups" name="groups" type="number" value="1" min="1" max="64">
+              <p class="muted small">Teams are split evenly into groups when you start. Each team plays every team in its group once.</p>
+            </div>
+            <div class="field">
+              <label for="weeks">League play lasts (weeks, optional)</label>
+              <input id="weeks" name="weeks" type="number" min="1" max="104" placeholder="e.g. 7">
+              <p class="muted small">If there are more match rounds than weeks, some weeks get more than one match.</p>
+            </div>
+            <div class="field">
+              <label for="playoff_format">Playoffs after league play</label>
+              <select id="playoff_format" name="playoff_format">
+                <option value="none">No playoffs (top of the table wins)</option>
+                <option value="single">Single elimination</option>
+                <option value="double">Double elimination</option>
+              </select>
+            </div>
+            <div class="field" data-playoffs>
+              <label for="playoff_wb_per_group" id="wb-label">Teams per group that make the playoffs</label>
+              <input id="playoff_wb_per_group" name="playoff_wb_per_group" type="number" value="2" min="1" max="64">
+            </div>
+            <div class="field" data-double>
+              <label for="playoff_lb_per_group">Teams per group that start in the losers bracket</label>
+              <input id="playoff_lb_per_group" name="playoff_lb_per_group" type="number" value="0" min="0" max="64">
+              <p class="muted small">The next places after the winners-bracket spots. They start with one life left.</p>
+            </div>
+            <div class="field" data-double>
+              <label for="playoff_reset">Grand final</label>
+              <select id="playoff_reset" name="playoff_reset">
+                <option value="1">Reset if the losers-bracket team wins (they must beat them twice)</option>
+                <option value="0">One match decides it</option>
+              </select>
+            </div>
+          </div>
+          <p class="muted" id="playoff-summary" aria-live="polite"></p>
+        </fieldset>
         <div class="field">
           <label for="description">Rules and details (optional)</label>
           <textarea id="description" name="description" maxlength="1000" placeholder="Modes, maps, banned weapons, where to find you on Discord..."></textarea>
@@ -90,7 +131,9 @@
     let filter = "all";
 
     function eventItem(e) {
-      const bits = [EVENT_KIND[e.kind], e.game, `${e.team_count}/${e.max_teams} teams`, `best of ${e.best_of}`,
+      const bits = [EVENT_KIND[e.kind], e.game, e.max_teams ? `${e.team_count}/${e.max_teams} teams` : `${e.team_count} teams (no limit)`,
+        e.kind === "league" && e.groups > 1 ? `${e.groups} groups` : null,
+        e.kind === "league" && e.playoff_format !== "none" ? `${e.playoff_format === "double" ? "double" : "single"} elimination playoffs` : null, `best of ${e.best_of}`,
         e.starts_at ? `starts ${formatDateTime(e.starts_at)}` : null, `hosted by ${e.organizer}`].filter(Boolean);
       return el("li", {},
         el("div", {},
@@ -128,17 +171,43 @@
 
     const kind = document.getElementById("kind");
     const maxTeams = document.getElementById("max_teams");
-    kind.addEventListener("change", () => {
-      maxTeams.max = kind.value === "league" ? 20 : 64;
+    const unlimited = document.getElementById("unlimited");
+    const $ = (id) => document.getElementById(id);
+    function syncForm() {
+      const league = kind.value === "league";
+      maxTeams.max = league ? 1024 : 64;
       if (Number(maxTeams.value) > Number(maxTeams.max)) maxTeams.value = maxTeams.max;
-    });
+      $("unlimited-row").hidden = !league;
+      if (!league) unlimited.checked = false;
+      maxTeams.disabled = unlimited.checked;
+      $("league-options").hidden = !league;
+      const format = $("playoff_format").value;
+      document.querySelectorAll("[data-playoffs]").forEach((x) => (x.hidden = format === "none"));
+      document.querySelectorAll("[data-double]").forEach((x) => (x.hidden = format !== "double"));
+      $("wb-label").textContent = format === "double" ? "Teams per group that start in the winners bracket" : "Teams per group that make the playoffs";
+      const g = Number($("groups").value) || 1;
+      const wb = Number($("playoff_wb_per_group").value) || 0;
+      const lb = format === "double" ? Number($("playoff_lb_per_group").value) || 0 : 0;
+      $("playoff-summary").textContent = format === "none" ? "" :
+        `${g * (wb + lb)} teams make the playoffs: ${g * wb} start in the ${format === "double" ? "winners bracket" : "bracket"}` +
+        (lb ? ` and ${g * lb} in the losers bracket` : "") + ". Playoffs start automatically when every league match has a result.";
+    }
+    document.getElementById("create-event").addEventListener("input", syncForm);
+    syncForm();
 
     handleForm(document.getElementById("create-event"), async (f) => {
+      const league = f.kind === "league";
       const body = {
         kind: f.kind, name: f.name, game: f.game, description: f.description,
-        max_teams: Number(f.max_teams), best_of: Number(f.best_of),
+        max_teams: league && unlimited.checked ? 0 : Number(f.max_teams), best_of: Number(f.best_of),
         starts_at: f.starts_at ? new Date(f.starts_at).getTime() : null,
       };
+      if (league) Object.assign(body, {
+        groups: Number(f.groups), weeks: f.weeks ? Number(f.weeks) : null,
+        playoff_format: f.playoff_format,
+        playoff_wb_per_group: Number(f.playoff_wb_per_group), playoff_lb_per_group: Number(f.playoff_lb_per_group),
+        playoff_reset: f.playoff_reset === "1",
+      });
       const { event } = await api("/events", { method: "POST", body });
       location.href = `/event?id=${event.id}`;
     });
