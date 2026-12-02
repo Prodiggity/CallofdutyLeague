@@ -29,6 +29,21 @@
       <p class="error" id="invite-error" role="alert"></p>
     </div>
 
+    <div class="card" id="inbox-card">
+      <div class="page-head">
+        <h2 style="margin:0">Inbox <span class="count" id="inbox-unread" hidden></span></h2>
+        <a class="button small secondary" href="/inbox">Open inbox</a>
+      </div>
+      <form class="row new-dm" id="new-dm" novalidate style="margin-top:10px">
+        <input id="new-dm-name" placeholder="Message a player (username)" autocomplete="off" aria-label="Username to message">
+        <button type="submit" class="small">Message</button>
+      </form>
+      <p class="error" id="new-dm-error" role="alert"></p>
+      <ul class="chat-list" id="chats"></ul>
+      <p class="muted" id="no-chats" hidden>No messages yet. Message a player above or from their profile. Your team chats and match chats show up here too.</p>
+      <p class="muted small" id="more-chats" hidden></p>
+    </div>
+
     <div class="card">
       <h2>Notifications</h2>
       <ul class="list" id="notifications"></ul>
@@ -105,6 +120,8 @@
 
 
 
+      loadInbox(me).catch(() => {});
+
       const invitesCard = document.getElementById("invites-card");
       invitesCard.hidden = me.invites.length === 0;
       document.getElementById("invites").replaceChildren(
@@ -157,8 +174,35 @@
       if (notifications.some((n) => !n.read_at)) {
         await api("/notifications/read", { method: "POST", body: {} });
         renderNav({ ...me, unread_notifications: 0 });
+        me.unread_notifications = 0;
       }
     }
+
+    // ---- Inbox: your most recent conversations; opening one goes to the chat page ----
+    const INBOX_SHOWN = 8;
+    async function loadInbox(me) {
+      const { chats } = await api("/chats");
+      const unread = chats.reduce((n, c) => n + (c.unread || 0), 0);
+      const badge = document.getElementById("inbox-unread");
+      badge.hidden = unread === 0;
+      badge.textContent = unread > 99 ? "99+" : String(unread);
+      document.getElementById("no-chats").hidden = chats.length > 0;
+      document.getElementById("chats").replaceChildren(...chats.slice(0, INBOX_SHOWN).map((c) => chatListItem(c, me.user.username)));
+      const more = document.getElementById("more-chats");
+      more.hidden = chats.length <= INBOX_SHOWN;
+      more.textContent = `Showing your ${INBOX_SHOWN} most recent conversations. Open inbox to see all ${chats.length}.`;
+    }
+    document.getElementById("new-dm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const box = document.getElementById("new-dm-error");
+      box.textContent = "";
+      const username = document.getElementById("new-dm-name").value.trim();
+      if (!username) return;
+      try {
+        const { id } = await api("/chats/dm", { method: "POST", body: { username } });
+        location.href = `/inbox?c=${id}`;
+      } catch (err) { box.textContent = err.message; }
+    });
 
     async function respond(id, action) {
       const box = document.getElementById("invite-error");

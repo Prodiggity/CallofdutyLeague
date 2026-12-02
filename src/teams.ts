@@ -3,6 +3,7 @@ import type { Context } from "hono";
 import { nextUsernameChange, USERNAME_CHANGE_DAYS } from "./auth";
 import { randomToken } from "./crypto";
 import { unreadCount } from "./notifications";
+import { unreadMessages } from "./messages";
 import { activeEventsForTeam, matchesToReport } from "./events";
 import type { AppEnv } from "./types";
 import { fail, readJson } from "./util";
@@ -104,6 +105,7 @@ teams.get("/me", async (c) => {
     },
     matches_to_report: await matchesToReport(db, user.id),
     unread_notifications: await unreadCount(db, user.id),
+    unread_messages: await unreadMessages(db, user.id),
     avatar_at: (await db.prepare("SELECT avatar_at FROM users WHERE id = ?").bind(user.id).first<{ avatar_at: number | null }>())?.avatar_at ?? null,
     username_change: { every_days: USERNAME_CHANGE_DAYS, next_allowed_at: await nextUsernameChange(db, user.id) },
     teams: myTeams.results.map((t) => ({ ...t, is_owner: !!t.is_owner, is_captain: !!t.is_captain, is_coach: !!t.is_coach })),

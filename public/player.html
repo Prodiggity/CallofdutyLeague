@@ -108,7 +108,8 @@
       // Actions: edit your own profile, or invite this player to a team you own.
       const actions = [];
       if (d.viewer.is_self) actions.push(el("a", { class: "button small secondary", href: "/settings" }, "Edit profile"));
-      else if (d.viewer.invite_teams.length) {
+      if (!d.viewer.is_self && d.viewer.logged_in) actions.push(el("a", { class: "button small", href: `/inbox?to=${encodeURIComponent(p.username)}` }, "Message"));
+      if (!d.viewer.is_self && d.viewer.invite_teams.length) {
         const select = el("select", { "aria-label": "Team to invite to" }, ...d.viewer.invite_teams.map((t) => el("option", { value: t.id }, `[${t.tag}] ${t.name}`)));
         actions.push(el("div", { class: "row" }, select, el("button", { class: "small", type: "button", onclick: async () => {
           $("page-error").textContent = $("page-notice").textContent = "";

@@ -16,6 +16,12 @@
     <p class="muted">Every player on the site. Use Manage to choose whether a player can host leagues, tournaments or both, change admins, or ban or delete a player.</p>
     <p class="error" id="page-error" role="alert"></p>
     <p class="notice" id="page-notice"></p>
+    <div class="card" id="reports" hidden>
+      <h2>Reported messages <span class="count" id="report-count" hidden></span></h2>
+      <p class="muted">Messages players have reported, oldest first, with the few messages before each one. Delete the message or dismiss the report. To ban the sender, use Manage on them in the players list below.</p>
+      <div id="report-list"></div>
+      <p class="muted" id="no-reports" hidden>No reported messages right now.</p>
+    </div>
     <div class="card">
       <div class="row" style="margin-bottom:12px">
         <input id="search" placeholder="Search by username or email" aria-label="Search players">
@@ -176,6 +182,41 @@
     async function load() {
       data = await api("/admin/users");
       draw();
+      await loadReports();
+    }
+
+    const KIND = { dm: "Direct message", team: "Team chat", match: "Match chat" };
+    async function loadReports() {
+      const { reports } = await api("/admin/reports");
+      document.getElementById("reports").hidden = false;
+      document.getElementById("no-reports").hidden = reports.length > 0;
+      const count = document.getElementById("report-count");
+      count.hidden = reports.length === 0;
+      count.textContent = String(reports.length);
+      document.getElementById("report-list").replaceChildren(...reports.map((r) => {
+        const settle = (action, done) => act(async () => {
+          await api(`/admin/reports/${r.message_id}`, { method: "POST", body: { action } });
+        }, done);
+        return el("div", { class: "report-item" },
+          el("div", { class: "muted small" }, `${KIND[r.kind] || r.kind} · reported ${r.reports.length} time${r.reports.length === 1 ? "" : "s"}`),
+          r.context.length ? el("div", { class: "report-context" }, ...r.context.map((m) =>
+            el("div", { class: "muted small" }, el("strong", {}, m.username), ": ", m.body === null ? "(deleted)" : m.body))) : null,
+          el("blockquote", { class: "quote reported" }, el("strong", {}, r.sender.username), r.sender.banned ? " (banned)" : "", ": ",
+            r.deleted ? el("em", {}, "(already deleted by the sender)") : r.body,
+            el("div", { class: "muted small" }, formatDateTime(r.sent_at))),
+          el("ul", { class: "muted small report-reasons" }, ...r.reports.map((x) =>
+            el("li", {}, `${x.reporter}: ${x.reason || "no reason given"} (${formatDateTime(x.at)})`))),
+          el("div", { class: "row" },
+            el("button", { class: "small danger", type: "button", onclick: () => settle("delete", "Message deleted.") }, "Delete message"),
+            el("button", { class: "small secondary", type: "button", onclick: () => settle("dismiss", "Report dismissed.") }, "Dismiss report"),
+            el("button", { class: "small secondary", type: "button", onclick: () => {
+              const s = document.getElementById("search");
+              s.value = r.sender.username;
+              draw();
+              s.scrollIntoView({ behavior: "smooth", block: "center" });
+            } }, `Find ${r.sender.username} in players`)));
+      }));
+      if (location.hash === "#reports" && reports.length) document.getElementById("reports").scrollIntoView();
     }
 
     (async () => {

@@ -178,3 +178,71 @@ admin.delete("/banned-emails/:email", async (c) => {
   if (!r.meta.changes) return fail(c, 404, "That email isn't banned.");
   return c.json({ ok: true });
 });
+
+// ---- Reported messages ----
+// Open reports, one entry per reported message, with a few messages before it for context.
+admin.get("/reports", async (c) => {
+  const db = c.env.DB;
+  const rows = (
+    await db
+      .prepare(
+        `SELECT r.message_id, MIN(r.created_at) AS first_reported_at, COUNT(*) AS report_count,
+                json_group_array(json_object('reporter', ru.username, 'reason', r.reason, 'at', r.created_at)) AS reports,
+                msg.body, msg.created_at, msg.deleted_at, msg.conversation_id, su.id AS sender_id, su.username AS sender,
+                su.banned_until AS sender_banned_until, cv.kind
+           FROM message_reports r
+           JOIN messages msg ON msg.id = r.message_id
+           JOIN users su ON su.id = msg.sender_id
+           JOIN users ru ON ru.id = r.reporter_id
+           JOIN conversations cv ON cv.id = msg.conversation_id
+          WHERE r.resolved_at IS NULL
+          GROUP BY r.message_id
+          ORDER BY first_reported_at
+          LIMIT 100`,
+      )
+      .all<{
+        message_id: number; first_reported_at: number; report_count: number; reports: string; body: string; created_at: number;
+        deleted_at: number | null; conversation_id: number; sender_id: number; sender: string; sender_banned_until: number | null; kind: string;
+      }>()
+  ).results;
+  const out = [];
+  for (const r of rows) {
+    const context = (
+      await db
+        .prepare(
+          `SELECT * FROM (SELECT u.username, msg.body, msg.created_at, msg.deleted_at FROM messages msg JOIN users u ON u.id = msg.sender_id
+             WHERE msg.conversation_id = ? AND msg.created_at < ? ORDER BY msg.created_at DESC LIMIT 5) ORDER BY created_at`,
+        )
+        .bind(r.conversation_id, r.created_at)
+        .all<{ username: string; body: string; created_at: number; deleted_at: number | null }>()
+    ).results.map((m) => ({ username: m.username, body: m.deleted_at ? null : m.body, created_at: m.created_at }));
+    out.push({
+      message_id: r.message_id,
+      kind: r.kind,
+      body: r.body,
+      deleted: !!r.deleted_at,
+      sent_at: r.created_at,
+      sender: { id: r.sender_id, username: r.sender, banned: !!r.sender_banned_until && r.sender_banned_until > Date.now() },
+      reports: JSON.parse(r.reports),
+      context,
+    });
+  }
+  return c.json({ reports: out });
+});
+
+// Settle every open report on a message: dismiss them, or delete the message.
+admin.post("/reports/:messageId", async (c) => {
+  const me = c.get("user")!;
+  const db = c.env.DB;
+  const messageId = Number(c.req.param("messageId"));
+  const action = String((await readJson(c)).action ?? "");
+  if (action !== "dismiss" && action !== "delete") return fail(c, 400, "Choose dismiss or delete.");
+  const now = Date.now();
+  const r = await db
+    .prepare("UPDATE message_reports SET resolved_at = ?, resolved_by = ?, outcome = ? WHERE message_id = ? AND resolved_at IS NULL")
+    .bind(now, me.id, action === "delete" ? "deleted" : "dismissed", messageId)
+    .run();
+  if (!r.meta.changes) return fail(c, 404, "That report has already been handled.");
+  if (action === "delete") await db.prepare("UPDATE messages SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL").bind(now, messageId).run();
+  return c.json({ ok: true });
+});
