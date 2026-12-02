@@ -11,6 +11,8 @@ export const profiles = new Hono<AppEnv>();
 export const PLATFORMS = { playstation: "PlayStation", xbox: "Xbox", pc: "PC" } as const;
 export const PLAY_ROLES = { smg: "SMG", ar: "AR", flex: "Flex" } as const;
 const MAX_BIO = 300;
+/** How many past teams a profile lists. */
+const MAX_PAST_TEAMS = 5;
 const HANDLE = {
   twitch: { re: /^[A-Za-z0-9_]{3,25}$/, help: "Twitch names are 3 to 25 letters, numbers or underscores." },
   youtube: { re: /^[A-Za-z0-9._-]{3,30}$/, help: "YouTube handles are 3 to 30 letters, numbers, dots, dashes or underscores." },
@@ -261,7 +263,8 @@ profiles.get("/players/:username", async (c) => {
       banned: isBanned(p.banned_until), // the reason stays private
     },
     teams,
-    past_teams: history.results,
+    // Only the 5 most recent past teams, each team once (its latest spell).
+    past_teams: history.results.filter((h, i, all) => all.findIndex((x) => x.team_id === h.team_id) === i).slice(0, MAX_PAST_TEAMS),
     record,
     recent_matches: recent,
     trophies,
