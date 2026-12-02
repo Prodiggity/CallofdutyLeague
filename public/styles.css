@@ -413,6 +413,10 @@ table.map-table { table-layout: fixed; }
 input[type="datetime-local"] { max-width: 100%; }
 .match .when { font-size: 12px; padding: 4px 8px 0; }
 
+/* Game IDs on player profiles */
+.game-ids { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 6px 0; font-size: 0.9rem; }
+.game-ids dt { color: var(--muted); }
+.game-ids dd { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
 /* Menu search link */
 header.site nav a.nav-search { display: inline-flex; align-items: center; padding: 4px; border-radius: 6px; }
 header.site nav a.nav-search[aria-current="page"] { color: var(--accent); }

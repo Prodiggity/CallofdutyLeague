@@ -20,7 +20,13 @@
       </a>
     </div>
     <p class="error" id="ban-notice" role="status" hidden></p>
-    <p class="notice" id="ign-notice" hidden>Add your in-game name (e.g. your Activision ID) in <a href="/settings#ign">Settings</a>. You need one to play in leagues and tournaments.</p>
+    <p class="notice" id="ign-notice" hidden>Add your in-game name in <a href="/settings#ign">Settings</a>. You need one to play in leagues and tournaments.</p>
+    <p class="notice" id="activision-notice" hidden>Add your Activision ID in <a href="/settings#game-ids">Settings &gt; Game IDs</a>. You need one to play in leagues and tournaments.</p>
+    <div class="notice" id="verify-notice" hidden>
+      Please confirm your email address. We sent a link to <strong id="verify-email"></strong>. You need to confirm it before signing up for events.
+      <button class="small secondary" id="verify-resend" type="button">Send a new link</button>
+      <span id="verify-status" role="status"></span>
+    </div>
     <p class="muted">Your teams and invites. <a id="my-profile" href="#">View your public profile</a></p>
 
     <div class="card" id="invites-card" hidden>
@@ -110,6 +116,9 @@
       document.getElementById("welcome").textContent = `Welcome, ${me.user.username}`;
       document.getElementById("my-profile").href = `/player?u=${encodeURIComponent(me.user.username)}`;
       document.getElementById("ign-notice").hidden = !!me.user.ign;
+      document.getElementById("activision-notice").hidden = !me.account.activision_required || !!me.user.activision_id;
+      document.getElementById("verify-notice").hidden = !me.account.email_enabled || me.user.email_verified;
+      document.getElementById("verify-email").textContent = me.user.email;
       const ban = document.getElementById("ban-notice");
       ban.hidden = !me.user.banned_until;
       if (me.user.banned_until) {
@@ -269,6 +278,19 @@
       if (logoBlob) await uploadImage(`/teams/${team.id}/logo`, logoBlob).catch((err) => problems.push(`Logo: ${err.message}`));
       try { if (problems.length) sessionStorage.setItem("team-create-problems", JSON.stringify(problems)); } catch {}
       location.href = `/team?id=${team.id}`;
+    });
+
+    document.getElementById("verify-resend").addEventListener("click", async (e) => {
+      const status = document.getElementById("verify-status");
+      e.target.disabled = true;
+      try {
+        await api("/auth/verify/resend", { method: "POST", body: {} });
+        status.textContent = "Sent. Check your inbox (and spam folder).";
+      } catch (err) {
+        status.textContent = err.message;
+      } finally {
+        e.target.disabled = false;
+      }
     });
 
     render();

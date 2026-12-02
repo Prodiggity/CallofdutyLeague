@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { bannedMessage, isBanned, requireUser } from "./auth";
+import { REQUIRE_ACTIVISION_ID, bannedMessage, isBanned, requireUser, verificationProblem } from "./auth";
 import { expireNoShows } from "./schedule";
 import type { AppEnv, User } from "./types";
 import { fail, readJson } from "./util";
@@ -128,8 +128,12 @@ export async function isEventAdmin(c: Context<AppEnv>, user: User | null, event:
   return !!r;
 }
 
-/** Host, site admin, or one of this event's admins: can start it, remove teams and set or settle scores. */
+/**
+ * Host, site admin, or one of this event's admins: can start it, remove teams and set or settle scores.
+ * A banned host or event admin can't run the event while the ban lasts (site admins still can).
+ */
 export async function canManage(c: Context<AppEnv>, user: User | null, event: EventRow) {
+  if (user && !user.is_admin && isBanned(user.banned_until)) return false;
   return isOwner(user, event) || (await isEventAdmin(c, user, event));
 }
 
@@ -370,6 +374,8 @@ events.post("/events", requireUser, async (c) => {
   if (!canCreate(user, kind))
     return fail(c, 403, `Only admins and players approved to host ${kind}s can create one.`);
   if (isBanned(user.banned_until)) return fail(c, 403, bannedMessage(user));
+  const unverified = verificationProblem(c.env, user);
+  if (unverified) return fail(c, 403, unverified);
   const name = String(body.name ?? "").trim().replace(/\s+/g, " ");
   if (!EVENT_NAME_RE.test(name))
     return fail(c, 400, "Name must be 3 to 60 characters (letters, numbers, spaces and simple punctuation).");
@@ -509,16 +515,19 @@ events.get("/events/:id", async (c) => {
   const registered = new Set(teams.map((t) => t.id));
   const matches = matchRows.results;
   // Starters of the viewer's teams, so the sign-up box can ask which of them will play (team tournaments).
-  const starters: Record<number, { id: number; username: string; ign: string | null; banned: boolean }[]> = {};
+  const starters: Record<number, { id: number; username: string; ign: string | null; banned: boolean; no_activision: boolean }[]> = {};
   if (event.kind === "tournament" && event.team_size > 1 && event.status === "registration" && myTeams.results.length) {
     const rows = await db
       .prepare(
-        `SELECT m.team_id, u.id, u.username, u.ign, u.banned_until FROM team_members m JOIN users u ON u.id = m.user_id
+        `SELECT m.team_id, u.id, u.username, u.ign, u.activision_id, u.banned_until FROM team_members m JOIN users u ON u.id = m.user_id
           WHERE m.roster_role = 'starter' AND m.team_id IN (SELECT value FROM json_each(?)) ORDER BY u.username`,
       )
       .bind(JSON.stringify(myTeams.results.map((t) => t.id)))
-      .all<{ team_id: number; id: number; username: string; ign: string | null; banned_until: number | null }>();
-    for (const r of rows.results) (starters[r.team_id] ??= []).push({ id: r.id, username: r.username, ign: r.ign, banned: isBanned(r.banned_until) });
+      .all<{ team_id: number; id: number; username: string; ign: string | null; activision_id: string | null; banned_until: number | null }>();
+    for (const r of rows.results)
+      (starters[r.team_id] ??= []).push({
+        id: r.id, username: r.username, ign: r.ign, banned: isBanned(r.banned_until), no_activision: REQUIRE_ACTIVISION_ID && !r.activision_id,
+      });
   }
   const soloId = user ? (await db.prepare("SELECT id FROM teams WHERE solo_user_id = ?").bind(user.id).first<{ id: number }>())?.id : undefined;
   const season = event.season_id
@@ -545,6 +554,7 @@ events.get("/events/:id", async (c) => {
       logged_in: !!user,
       can_manage: await canManage(c, user, event),
       is_owner: isOwner(user, event),
+      can_delete: isOwner(user, event) && (event.status === "registration" || !!user?.is_admin),
       // The host and event admins can read the match chats (site admins only see reported messages).
       match_chat_official: !!user && (event.organizer_id === user.id || (await isEventAdmin(c, user, event))),
       member_team_ids: memberOf.results.map((r) => r.team_id),
@@ -579,6 +589,8 @@ events.post("/events/:id/teams", requireUser, async (c) => {
   const db = c.env.DB;
   if (isBanned(user.banned_until)) return fail(c, 403, bannedMessage(user));
   if (!user.ign) return fail(c, 403, "Add your in-game name in Settings before signing up.");
+  const unverified = verificationProblem(c.env, user);
+  if (unverified) return fail(c, 403, unverified);
   const full = async () => {
     const count = await db.prepare("SELECT COUNT(*) AS n FROM event_teams WHERE event_id = ?").bind(event.id).first<{ n: number }>();
     return event.max_teams > 0 && (count?.n ?? 0) >= event.max_teams;
@@ -586,6 +598,7 @@ events.post("/events/:id/teams", requireUser, async (c) => {
 
   // 1v1: players enter on their own, no team needed.
   if (event.kind === "tournament" && event.team_size === 1) {
+    if (REQUIRE_ACTIVISION_ID && !user.activision_id) return fail(c, 403, "Add your Activision ID in Settings (Game IDs) before signing up.");
     if (await full()) return fail(c, 409, "This tournament is full.");
     const teamId = await soloTeam(db, user);
     const r = await db
@@ -619,15 +632,17 @@ events.post("/events/:id/teams", requireUser, async (c) => {
       return fail(c, 400, `Pick exactly ${size} starters to play in this ${size}v${size} tournament.`);
     const rows = await db
       .prepare(
-        `SELECT u.id, u.username, u.ign, u.banned_until FROM team_members m JOIN users u ON u.id = m.user_id
+        `SELECT u.id, u.username, u.ign, u.activision_id, u.banned_until FROM team_members m JOIN users u ON u.id = m.user_id
           WHERE m.team_id = ? AND m.roster_role = 'starter' AND u.id IN (SELECT value FROM json_each(?))`,
       )
       .bind(team.id, JSON.stringify(players))
-      .all<{ id: number; username: string; ign: string | null; banned_until: number | null }>();
+      .all<{ id: number; username: string; ign: string | null; activision_id: string | null; banned_until: number | null }>();
     if (rows.results.length !== size)
       return fail(c, 400, `Only players in ${team.name}'s starting lineup can play. Subs aren't allowed in tournaments.`);
     const noIgn = rows.results.filter((r) => !r.ign).map((r) => r.username);
     if (noIgn.length) return fail(c, 403, `Every picked player needs an in-game name on their profile first. Missing: ${noIgn.join(", ")}.`);
+    const noAct = REQUIRE_ACTIVISION_ID ? rows.results.filter((r) => !r.activision_id).map((r) => r.username) : [];
+    if (noAct.length) return fail(c, 403, `Every picked player needs an Activision ID on their profile first (Settings > Game IDs). Missing: ${noAct.join(", ")}.`);
     const banned = rows.results.filter((r) => isBanned(r.banned_until)).map((r) => r.username);
     if (banned.length) return fail(c, 403, `Banned players can't play (${banned.join(", ")}). Pick someone else or wait for the ban to end.`);
     const taken = await db
@@ -646,6 +661,17 @@ events.post("/events/:id/teams", requireUser, async (c) => {
       .first<{ names: string | null }>();
     if (noIgn?.names)
       return fail(c, 403, `Everyone on ${team.name}'s active roster needs an in-game name on their profile first. Missing: ${noIgn.names}.`);
+    if (REQUIRE_ACTIVISION_ID) {
+      const noAct = await db
+        .prepare(
+          `SELECT GROUP_CONCAT(u.username, ', ') AS names FROM team_members m JOIN users u ON u.id = m.user_id
+            WHERE m.team_id = ? AND m.roster_role IS NOT NULL AND u.activision_id IS NULL`,
+        )
+        .bind(team.id)
+        .first<{ names: string | null }>();
+      if (noAct?.names)
+        return fail(c, 403, `Everyone on ${team.name}'s active roster needs an Activision ID on their profile first (Settings > Game IDs). Missing: ${noAct.names}.`);
+    }
     if (BLOCK_TEAMS_WITH_BANNED_PLAYERS) {
       const banned = await db
         .prepare(
@@ -1383,6 +1409,9 @@ events.delete("/events/:id", requireUser, async (c) => {
   const event = await getEvent(c, idParam(c, "id"));
   if (!event) return fail(c, 404, "Event not found.");
   if (!isOwner(user, event)) return fail(c, 403, "Only the host can delete this event.");
+  // Once it has started, deleting it would wipe results, records and trophies, so only site admins can.
+  if (event.status !== "registration" && !user.is_admin)
+    return fail(c, 403, "This event has started, so only a site admin can delete it.");
   const db = c.env.DB;
   await db.batch([
     db.prepare("DELETE FROM match_subs WHERE match_id IN (SELECT id FROM matches WHERE event_id = ?)").bind(event.id),

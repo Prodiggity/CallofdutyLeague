@@ -3,7 +3,9 @@ import type { Context, MiddlewareHandler } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { deleteAccount } from "./accounts";
 import { DUMMY_HASH, hashPassword, randomToken, sha256Hex, verifyPassword } from "./crypto";
-import type { AppEnv } from "./types";
+import { emailEnabled, sendEmail } from "./email";
+import { HOUR, hit, rateLimit } from "./ratelimit";
+import type { AppEnv, Env, User } from "./types";
 import { readJson, fail } from "./util";
 
 export const SESSION_COOKIE = "session";
@@ -18,6 +20,19 @@ const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD = 8;
 const MAX_PASSWORD = 200;
+/** A few passwords people pick all the time; anything on this list is refused. */
+const COMMON_PASSWORDS = new Set([
+  "password", "password1", "password123", "12345678", "123456789", "1234567890", "qwerty123", "qwertyuiop",
+  "11111111", "iloveyou", "abc12345", "baseball", "football", "letmein1", "welcome1", "callofduty", "warzone1",
+]);
+
+/** Why a new password isn't allowed, or null if it's fine. */
+export function passwordProblem(password: string) {
+  if (password.length < MIN_PASSWORD) return `Password must be at least ${MIN_PASSWORD} characters.`;
+  if (password.length > MAX_PASSWORD) return "Password is too long.";
+  if (COMMON_PASSWORDS.has(password.toLowerCase())) return "That password is too easy to guess. Please choose another.";
+  return null;
+}
 
 /** In-game names: 2 to 40 characters, letters, numbers, spaces and # _ - . (e.g. "Prodiggity#1234567"). */
 const IGN_RE = /^[\p{L}\p{N}][\p{L}\p{N} #_.-]{0,38}[\p{L}\p{N}]$/u;
@@ -26,6 +41,12 @@ export function cleanIgn(raw: unknown) {
   const ign = String(raw ?? "").trim().replace(/\s+/g, " ");
   return IGN_RE.test(ign) ? ign : null;
 }
+
+/**
+ * Richard chose this on 2026-12-02: everyone who
+ * plays in an event needs an Activision ID on their profile, like the in-game name rule.
+ */
+export const REQUIRE_ACTIVISION_ID = true;
 
 /** Ban end time used for permanent bans (year 9999). */
 export const PERMANENT_BAN = 253402300799000;
@@ -51,12 +72,12 @@ export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (token) {
     const id = await sha256Hex(token);
     const row = await c.env.DB.prepare(
-      `SELECT u.id, u.username, u.email, u.is_admin, u.is_owner, u.can_host_leagues, u.can_host_tournaments, u.banned_until, u.ban_reason, u.ign, s.expires_at
+      `SELECT u.id, u.username, u.email, u.is_admin, u.is_owner, u.can_host_leagues, u.can_host_tournaments, u.banned_until, u.ban_reason, u.ign, u.email_verified_at, u.activision_id, s.expires_at
          FROM sessions s JOIN users u ON u.id = s.user_id
         WHERE s.id = ?`,
     )
       .bind(id)
-      .first<{ id: number; username: string; email: string; is_admin: number; is_owner: number; can_host_leagues: number; can_host_tournaments: number; banned_until: number | null; ban_reason: string | null; ign: string | null; expires_at: number }>();
+      .first<{ id: number; username: string; email: string; is_admin: number; is_owner: number; can_host_leagues: number; can_host_tournaments: number; banned_until: number | null; ban_reason: string | null; ign: string | null; email_verified_at: number | null; activision_id: string | null; expires_at: number }>();
     // Banned players stay logged in; they just can't take part in events (see events.ts).
     if (row && row.expires_at > Date.now()) {
       c.set("user", {
@@ -70,6 +91,8 @@ export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
         banned_until: isBanned(row.banned_until) ? row.banned_until : null,
         ban_reason: isBanned(row.banned_until) ? row.ban_reason : null,
         ign: row.ign,
+        email_verified: !!row.email_verified_at,
+        activision_id: row.activision_id,
       });
     } else if (row) {
       await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(id).run();
@@ -100,9 +123,60 @@ async function startSession(c: Context<AppEnv>, userId: number) {
   });
 }
 
+// ---- One-time links: verify an email address, reset a password ----
+const VERIFY_MS = 48 * HOUR;
+const RESET_MS = HOUR;
+/** Reset links an admin makes by hand (to send the player another way) last a day. */
+const ADMIN_RESET_MS = 24 * HOUR;
+
+/** Makes a one-time link token. Only its hash is stored. */
+export async function makeToken(db: D1Database, userId: number, kind: "verify" | "reset", ttlMs: number, email: string | null, madeBy: number | null = null) {
+  const token = randomToken();
+  const now = Date.now();
+  await db.batch([
+    // One live link of each kind per player: a new one replaces the old.
+    db.prepare("DELETE FROM account_tokens WHERE user_id = ? AND kind = ?").bind(userId, kind),
+    db
+      .prepare("INSERT INTO account_tokens (id, user_id, kind, email, made_by, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(await sha256Hex(token), userId, kind, email, madeBy, now + ttlMs, now),
+  ]);
+  return token;
+}
+
+export const ADMIN_RESET_HOURS = ADMIN_RESET_MS / HOUR;
+
+/** Emails a verification link to the player's current address. Returns true if it was sent. */
+async function sendVerification(c: Context<AppEnv>, user: { id: number; username: string; email: string }) {
+  if (!emailEnabled(c.env)) return false;
+  const token = await makeToken(c.env.DB, user.id, "verify", VERIFY_MS, user.email);
+  return sendEmail(
+    c.env,
+    user.email,
+    "Confirm your email for CoD Amateur League",
+    [`Hi ${user.username},`, "Please confirm this is your email address. The link works for 48 hours.", "If you didn't make an account, you can ignore this email."],
+    { text: "Confirm my email", url: `${new URL(c.req.url).origin}/verify?token=${token}` },
+  );
+}
+
+/**
+ * Players must confirm their email before signing up for events or hosting them, but only once the
+ * site can send email (see src/email.ts). Returns the message to show, or null if they're fine.
+ */
+export function verificationProblem(env: Env, user: User) {
+  if (user.email_verified || !emailEnabled(env)) return null;
+  return "Please confirm your email address first. We sent you a link; you can send a new one from your dashboard.";
+}
+
+/** Reads a token from the body and returns its hash, or null if it isn't the right shape. */
+async function tokenHash(body: Record<string, unknown>) {
+  const token = String(body.token ?? "");
+  return /^[A-Za-z0-9_-]{20,100}$/.test(token) ? sha256Hex(token) : null;
+}
+
 export const auth = new Hono<AppEnv>();
 
-auth.post("/signup", async (c) => {
+// At most 5 new accounts per hour from one IP address.
+auth.post("/signup", rateLimit("signup", 5, HOUR, "ip"), async (c) => {
   const body = await readJson(c);
   const username = String(body.username ?? "").trim();
   const email = String(body.email ?? "").trim().toLowerCase();
@@ -113,8 +187,8 @@ auth.post("/signup", async (c) => {
     return fail(c, 400, "Username must be 3 to 20 characters: letters, numbers and underscores only.");
   if (!ign) return fail(c, 400, IGN_HELP);
   if (!EMAIL_RE.test(email) || email.length > 254) return fail(c, 400, "Please enter a valid email address.");
-  if (password.length < MIN_PASSWORD) return fail(c, 400, `Password must be at least ${MIN_PASSWORD} characters.`);
-  if (password.length > MAX_PASSWORD) return fail(c, 400, "Password is too long.");
+  const weak = passwordProblem(password);
+  if (weak) return fail(c, 400, weak);
 
   const emailBanned = await c.env.DB.prepare("SELECT 1 AS x FROM banned_emails WHERE email = ?").bind(email).first();
   if (emailBanned) return fail(c, 403, "This email address can't be used to sign up.");
@@ -144,10 +218,12 @@ auth.post("/signup", async (c) => {
   }
 
   await startSession(c, userId);
-  return c.json({ user: { id: userId, username, email } }, 201);
+  const sent = await sendVerification(c, { id: userId, username, email });
+  return c.json({ user: { id: userId, username, email }, verification_sent: sent }, 201);
 });
 
-auth.post("/login", async (c) => {
+// At most 30 login tries per 15 minutes from one IP address (on top of the per-account limit below).
+auth.post("/login", rateLimit("login", 30, FAILED_LOGIN_WINDOW_MS, "ip"), async (c) => {
   const body = await readJson(c);
   const login = String(body.login ?? "").trim();
   const password = String(body.password ?? "");
@@ -155,22 +231,24 @@ auth.post("/login", async (c) => {
 
   const db = c.env.DB;
   const now = Date.now();
+  const user = await db
+    .prepare("SELECT id, username, email, password_hash FROM users WHERE username = ? OR email = ?")
+    .bind(login, login.toLowerCase())
+    .first<{ id: number; username: string; email: string; password_hash: string }>();
+  // Failed tries are counted per account (whether they typed the username or the email), or per
+  // typed name when there's no such account.
+  const key = user ? `#${user.id}` : login;
   const recent = await db
     .prepare("SELECT COUNT(*) AS n FROM login_attempts WHERE login = ? AND attempted_at > ?")
-    .bind(login, now - FAILED_LOGIN_WINDOW_MS)
+    .bind(key, now - FAILED_LOGIN_WINDOW_MS)
     .first<{ n: number }>();
   if ((recent?.n ?? 0) >= MAX_FAILED_LOGINS)
-    return fail(c, 429, "Too many failed attempts. Please wait 15 minutes and try again.");
-
-  const user = await db
-    .prepare("SELECT id, username, email, password_hash, banned_until, ban_reason FROM users WHERE username = ? OR email = ?")
-    .bind(login, login.toLowerCase())
-    .first<{ id: number; username: string; email: string; password_hash: string; banned_until: number | null; ban_reason: string | null }>();
+    return fail(c, 429, "Too many failed attempts. Please wait 15 minutes and try again, or reset your password.");
 
   const ok = await verifyPassword(password.slice(0, MAX_PASSWORD), user?.password_hash ?? DUMMY_HASH);
   if (!user || !ok) {
     await db.batch([
-      db.prepare("INSERT INTO login_attempts (login, attempted_at) VALUES (?, ?)").bind(login, now),
+      db.prepare("INSERT INTO login_attempts (login, attempted_at) VALUES (?, ?)").bind(key, now),
       db.prepare("DELETE FROM login_attempts WHERE attempted_at < ?").bind(now - FAILED_LOGIN_WINDOW_MS),
     ]);
     return fail(c, 401, "Wrong username/email or password.");
@@ -186,6 +264,170 @@ auth.post("/logout", async (c) => {
   if (token) await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(await sha256Hex(token)).run();
   deleteCookie(c, SESSION_COOKIE, { path: "/" });
   return c.json({ ok: true });
+});
+
+// Log out on every other device (keeps this one).
+auth.post("/logout-others", requireUser, async (c) => {
+  const token = getCookie(c, SESSION_COOKIE) ?? "";
+  const r = await c.env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND id != ?").bind(c.get("user")!.id, await sha256Hex(token)).run();
+  return c.json({ ok: true, ended: r.meta.changes });
+});
+
+// ---- Forgot password: email a reset link ----
+// The answer is the same whether or not the account exists, so this can't be used to find accounts.
+auth.post("/forgot", rateLimit("forgot", 5, HOUR, "ip"), async (c) => {
+  const login = String((await readJson(c)).login ?? "").trim();
+  if (!login) return fail(c, 400, "Enter your username or email.");
+  if (!emailEnabled(c.env))
+    return fail(c, 503, "This site can't send email yet. Ask a site admin for a password reset link.");
+  const db = c.env.DB;
+  const user = await db
+    .prepare("SELECT id, username, email FROM users WHERE username = ? OR email = ?")
+    .bind(login, login.toLowerCase())
+    .first<{ id: number; username: string; email: string }>();
+  // At most 3 reset emails per account per hour, so nobody can flood someone's inbox.
+  if (user && (await hit(db, `forgot:u:${user.id}`, 3, HOUR)) === null) {
+    const token = await makeToken(db, user.id, "reset", RESET_MS, user.email);
+    await sendEmail(
+      c.env,
+      user.email,
+      "Reset your CoD Amateur League password",
+      [`Hi ${user.username},`, "Someone (hopefully you) asked to reset your password. The link works for 1 hour and only once.", "If it wasn't you, ignore this email and your password stays the same."],
+      { text: "Choose a new password", url: `${new URL(c.req.url).origin}/reset?token=${token}` },
+    );
+  }
+  return c.json({ ok: true });
+});
+
+// The reset page checks its link first, to show whose password is being reset.
+auth.post("/reset/check", rateLimit("reset", 30, HOUR, "ip"), async (c) => {
+  const id = await tokenHash(await readJson(c));
+  const row = id
+    ? await c.env.DB.prepare(
+        "SELECT u.username, t.expires_at FROM account_tokens t JOIN users u ON u.id = t.user_id WHERE t.id = ? AND t.kind = 'reset'",
+      )
+        .bind(id)
+        .first<{ username: string; expires_at: number }>()
+    : null;
+  if (!row || row.expires_at < Date.now()) return fail(c, 404, "This reset link has expired or was already used. Ask for a new one.");
+  return c.json({ username: row.username });
+});
+
+auth.post("/reset", rateLimit("reset", 30, HOUR, "ip"), async (c) => {
+  const body = await readJson(c);
+  const password = String(body.password ?? "");
+  const weak = passwordProblem(password);
+  if (weak) return fail(c, 400, weak);
+  const id = await tokenHash(body);
+  const db = c.env.DB;
+  // Used up straight away, so a link only ever works once.
+  const t = id
+    ? await db
+        .prepare("DELETE FROM account_tokens WHERE id = ? AND kind = 'reset' RETURNING user_id, email, made_by, expires_at")
+        .bind(id)
+        .first<{ user_id: number; email: string | null; made_by: number | null; expires_at: number }>()
+    : null;
+  if (!t || t.expires_at < Date.now()) return fail(c, 404, "This reset link has expired or was already used. Ask for a new one.");
+  const now = Date.now();
+  await db.batch([
+    db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").bind(await hashPassword(password), t.user_id),
+    // An emailed link proves they own the address.
+    db
+      .prepare("UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ? AND email = ? AND ? IS NULL")
+      .bind(now, t.user_id, t.email ?? "", t.made_by),
+    // Log out everywhere (whoever knew the old password is kicked out) and clear failed tries.
+    db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(t.user_id),
+    db.prepare("DELETE FROM login_attempts WHERE login = ?").bind(`#${t.user_id}`),
+    db
+      .prepare("INSERT INTO notifications (user_id, message, link, created_at) VALUES (?, ?, ?, ?)")
+      .bind(t.user_id, "Your password was reset and every other device was logged out. If this wasn't you, tell a site admin.", "/settings#account", now),
+  ]);
+  await startSession(c, t.user_id);
+  return c.json({ ok: true });
+});
+
+// ---- Email verification ----
+// Works without being logged in, so the link can be opened on another device.
+auth.post("/verify", rateLimit("verify", 30, HOUR, "ip"), async (c) => {
+  const id = await tokenHash(await readJson(c));
+  const db = c.env.DB;
+  const t = id
+    ? await db
+        .prepare("DELETE FROM account_tokens WHERE id = ? AND kind = 'verify' RETURNING user_id, email, expires_at")
+        .bind(id)
+        .first<{ user_id: number; email: string | null; expires_at: number }>()
+    : null;
+  if (!t || t.expires_at < Date.now()) return fail(c, 404, "This link has expired or was already used. Send a new one from your dashboard.");
+  // Only counts if it's still the player's email (they may have changed it since).
+  const r = await db
+    .prepare("UPDATE users SET email_verified_at = ? WHERE id = ? AND email = ?")
+    .bind(Date.now(), t.user_id, t.email ?? "")
+    .run();
+  if (!r.meta.changes) return fail(c, 409, "Your email address has changed since this link was sent. Use the newest link.");
+  return c.json({ ok: true });
+});
+
+auth.post("/verify/resend", requireUser, rateLimit("verify-resend", 3, HOUR), async (c) => {
+  const user = c.get("user")!;
+  if (user.email_verified) return fail(c, 400, "Your email is already confirmed.");
+  if (!emailEnabled(c.env)) return fail(c, 503, "This site can't send email yet.");
+  if (!(await sendVerification(c, user))) return fail(c, 502, "The email couldn't be sent. Please try again later.");
+  return c.json({ ok: true });
+});
+
+// ---- Change password (Settings > Account) ----
+auth.post("/password", requireUser, rateLimit("password", 10, FAILED_LOGIN_WINDOW_MS), async (c) => {
+  const user = c.get("user")!;
+  const body = await readJson(c);
+  const db = c.env.DB;
+  const row = await db.prepare("SELECT password_hash FROM users WHERE id = ?").bind(user.id).first<{ password_hash: string }>();
+  if (!row || !(await verifyPassword(String(body.current ?? "").slice(0, MAX_PASSWORD), row.password_hash)))
+    return fail(c, 401, "Your current password isn't right.");
+  const password = String(body.password ?? "");
+  const weak = passwordProblem(password);
+  if (weak) return fail(c, 400, weak);
+  const token = getCookie(c, SESSION_COOKIE) ?? "";
+  await db.batch([
+    db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").bind(await hashPassword(password), user.id),
+    // Every other device has to log in again with the new password.
+    db.prepare("DELETE FROM sessions WHERE user_id = ? AND id != ?").bind(user.id, await sha256Hex(token)),
+    db.prepare("DELETE FROM account_tokens WHERE user_id = ? AND kind = 'reset'").bind(user.id),
+  ]);
+  return c.json({ ok: true });
+});
+
+// ---- Change email (Settings > Account): password required, and the new address must be confirmed ----
+auth.post("/email", requireUser, rateLimit("password", 10, FAILED_LOGIN_WINDOW_MS), async (c) => {
+  const user = c.get("user")!;
+  const body = await readJson(c);
+  const email = String(body.email ?? "").trim().toLowerCase();
+  if (!EMAIL_RE.test(email) || email.length > 254) return fail(c, 400, "Please enter a valid email address.");
+  if (email === user.email.toLowerCase()) return fail(c, 400, "That's already your email address.");
+  const db = c.env.DB;
+  const row = await db.prepare("SELECT password_hash FROM users WHERE id = ?").bind(user.id).first<{ password_hash: string }>();
+  if (!row || !(await verifyPassword(String(body.password ?? "").slice(0, MAX_PASSWORD), row.password_hash)))
+    return fail(c, 401, "That password isn't right.");
+  if (await db.prepare("SELECT 1 AS x FROM banned_emails WHERE email = ?").bind(email).first())
+    return fail(c, 403, "This email address can't be used.");
+  if (await db.prepare("SELECT 1 AS x FROM users WHERE email = ? AND id != ?").bind(email, user.id).first())
+    return fail(c, 409, "Another account already uses that email.");
+  try {
+    await db.batch([
+      db.prepare("UPDATE users SET email = ?, email_verified_at = NULL WHERE id = ?").bind(email, user.id),
+      db.prepare("DELETE FROM account_tokens WHERE user_id = ?").bind(user.id),
+    ]);
+  } catch {
+    return fail(c, 409, "Another account already uses that email.");
+  }
+  // Let the old address know, in case someone else made the change.
+  c.executionCtx.waitUntil(
+    sendEmail(c.env, user.email, "Your CoD Amateur League email was changed", [
+      `Hi ${user.username},`,
+      `The email on your account was changed to ${email}. If you didn't do this, contact a site admin straight away.`,
+    ]),
+  );
+  const sent = await sendVerification(c, { id: user.id, username: user.username, email });
+  return c.json({ ok: true, email, verification_sent: sent });
 });
 
 // ---- Change username (once every 30 days, if the new name is free) ----
@@ -244,7 +486,7 @@ auth.post("/ign", requireUser, async (c) => {
 });
 
 // ---- Delete your own account (password required) ----
-auth.post("/delete-account", requireUser, async (c) => {
+auth.post("/delete-account", requireUser, rateLimit("password", 10, FAILED_LOGIN_WINDOW_MS), async (c) => {
   const user = c.get("user")!;
   if (user.is_owner) return fail(c, 403, "The site owner's account can't be deleted.");
   const body = await readJson(c);
