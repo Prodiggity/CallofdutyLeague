@@ -205,3 +205,53 @@ function pickAndUpload(path) {
     input.click();
   });
 }
+
+/**
+ * The official CDL rules every league and tournament plays under, in a pop-up.
+ * Rules text: "# Section", "## Subsection", "### Heading" and "- item" lines (anything else is a paragraph).
+ */
+function rulesContent(text) {
+  const out = [];
+  let list = null;
+  for (const raw of String(text).split("\n")) {
+    const line = raw.trim();
+    if (!line) { list = null; continue; }
+    const m = line.match(/^(#{1,3})\s+(.*)$/);
+    if (m) {
+      list = null;
+      out.push(el(["h3", "h4", "h5"][m[1].length - 1], { class: "rules-h" }, m[2]));
+    } else if (line.startsWith("- ")) {
+      if (!list) { list = el("ul", { class: "rules-list" }); out.push(list); }
+      list.append(el("li", {}, line.slice(2)));
+    } else {
+      list = null;
+      out.push(el("p", {}, line));
+    }
+  }
+  return out;
+}
+
+async function showRules() {
+  let dialog = document.getElementById("rules-dialog");
+  if (!dialog) {
+    dialog = el("dialog", { id: "rules-dialog", class: "modal rules-modal", "aria-labelledby": "rules-title" },
+      el("div", { class: "modal-head" },
+        el("h2", { id: "rules-title" }, "CDL Rules"),
+        el("button", { type: "button", class: "small secondary", "aria-label": "Close", onclick: () => dialog.close() }, "✕")),
+      el("p", { class: "muted small", id: "rules-meta" }, "Loading…"),
+      el("div", { class: "rules-body", id: "rules-body" }));
+    dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); });
+    document.body.append(dialog);
+  }
+  dialog.showModal();
+  try {
+    const { rules } = await api("/rules");
+    document.getElementById("rules-meta").replaceChildren(
+      `Last updated ${formatDate(rules.updated_at)}${rules.updated_by ? ` (${rules.updated_by})` : ""}. `,
+      el("a", { href: rules.source_url, target: "_blank", rel: "noopener noreferrer" }, "Official CDL competitive settings"),
+      " always win if anything here differs.");
+    document.getElementById("rules-body").replaceChildren(...rulesContent(rules.content));
+  } catch (err) {
+    document.getElementById("rules-meta").textContent = err.message;
+  }
+}

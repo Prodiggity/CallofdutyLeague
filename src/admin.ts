@@ -3,6 +3,7 @@ import type { Context } from "hono";
 import { deleteAccount } from "./accounts";
 import { PERMANENT_BAN, banLength, isBanned } from "./auth";
 import type { AppEnv, User } from "./types";
+import { adminRules } from "./rules";
 import { fail, readJson } from "./util";
 
 // Admin-only tools. Admins can see every player, approve hosts, ban and delete players, and ban emails.
@@ -246,3 +247,6 @@ admin.post("/reports/:messageId", async (c) => {
   if (action === "delete") await db.prepare("UPDATE messages SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL").bind(now, messageId).run();
   return c.json({ ok: true });
 });
+
+// ---- CDL rules shown in the "CDL Rules" pop-up ----
+admin.route("/", adminRules);

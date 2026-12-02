@@ -13,10 +13,12 @@
   </header>
   <main>
     <p><a href="/leagues" id="back">&larr; All leagues</a></p>
-    <h1 id="title">Event</h1>
+    <div class="page-head">
+      <h1 id="title">Event</h1>
+      <button type="button" class="secondary small" onclick="showRules()">CDL Rules</button>
+    </div>
     <p class="muted" id="sub"></p>
     <p id="champion" class="champion" hidden></p>
-    <p id="description"></p>
     <p class="error" id="page-error" role="alert"></p>
     <p class="notice" id="page-notice"></p>
 
@@ -348,7 +350,6 @@
       ] : [];
       document.getElementById("sub").textContent = [EVENT_KIND[event.kind], `best of ${event.best_of}`, ...leagueBits,
         event.starts_at ? `starts ${formatDateTime(event.starts_at)}` : null, `hosted by ${event.organizer}`].filter(Boolean).join(" · ");
-      document.getElementById("description").textContent = event.description;
 
       const champ = document.getElementById("champion");
       champ.hidden = !event.champion_id;

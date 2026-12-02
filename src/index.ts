@@ -9,6 +9,7 @@ import { images } from "./images";
 import { notifications } from "./notifications";
 import { profiles } from "./profiles";
 import { scrims } from "./scrims";
+import { adminRules, rules } from "./rules";
 import { messages } from "./messages";
 import { teams } from "./teams";
 import type { AppEnv } from "./types";
@@ -27,6 +28,7 @@ api.route("/", events);
 api.route("/", images);
 api.route("/", profiles);
 api.route("/", scrims);
+api.route("/", rules);
 
 api.use("*", requireUser);
 api.route("/", teams);
