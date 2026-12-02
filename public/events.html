@@ -64,7 +64,6 @@
           <div class="field">
             <label for="max_teams">Maximum teams</label>
             <input id="max_teams" name="max_teams" type="number" value="8" min="2" max="64">
-            <label class="check" id="unlimited-row" hidden><input type="checkbox" id="unlimited" name="unlimited"> No limit</label>
           </div>
           <div class="field">
             <label for="best_of">Each match is</label>
@@ -178,7 +177,6 @@
 
     const kind = document.getElementById("kind");
     const maxTeams = document.getElementById("max_teams");
-    const unlimited = document.getElementById("unlimited");
     const $ = (id) => document.getElementById(id);
     let lastKind = null;
     function syncForm() {
@@ -190,11 +188,12 @@
         bestOf.value = league ? "5" : "3";
         lastKind = kind.value;
       }
-      maxTeams.max = league ? 1024 : 64;
-      if (Number(maxTeams.value) > Number(maxTeams.max)) maxTeams.value = maxTeams.max;
-      $("unlimited-row").hidden = !league;
-      if (!league) unlimited.checked = false;
-      maxTeams.disabled = unlimited.checked;
+      // Leagues: the host sets any number of teams. Tournaments: up to 64.
+      if (league) maxTeams.removeAttribute("max");
+      else {
+        maxTeams.max = 64;
+        if (Number(maxTeams.value) > 64) maxTeams.value = 64;
+      }
       $("league-options").hidden = !league;
       const format = $("playoff_format").value;
       document.querySelectorAll("[data-playoffs]").forEach((x) => (x.hidden = format === "none"));
@@ -215,7 +214,7 @@
       const league = f.kind === "league";
       const body = {
         kind: f.kind, name: f.name, game: f.game, description: f.description,
-        max_teams: league && unlimited.checked ? 0 : Number(f.max_teams), best_of: Number(f.best_of),
+        max_teams: Number(f.max_teams), best_of: Number(f.best_of),
         starts_at: f.starts_at ? new Date(f.starts_at).getTime() : null,
       };
       if (league) Object.assign(body, {

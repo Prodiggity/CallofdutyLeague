@@ -19,8 +19,10 @@ const MAX_GROUPS = 64;
 const MAX_WEEKS = 104;
 const MAX_LEAGUE_MATCHES = 3000;
 const PLAYOFF_ROUND_BASE = 1000; // playoff matches are stored after every group round
-export const LIMITS = {
-  league: { min: 2, max: 1024 }, // max_teams = 0 means no limit
+// Leagues have no upper limit: the host sets whatever team count they want. (Older leagues may
+// have max_teams = 0, which means no limit.)
+export const LIMITS: Record<"league" | "tournament", { min: number; max: number | null }> = {
+  league: { min: 2, max: null },
   tournament: { min: 2, max: 64 },
 } as const;
 
@@ -321,11 +323,10 @@ events.post("/events", requireUser, async (c) => {
     return fail(c, 400, "Name must be 3 to 60 characters (letters, numbers, spaces and simple punctuation).");
   const game = String(body.game ?? "").trim().slice(0, 60);
   const description = String(body.description ?? "").trim().slice(0, 1000);
-  const unlimited = body.max_teams === 0 || body.max_teams === "0" || body.max_teams === "" || body.max_teams == null;
-  const maxTeams = kind === "league" && unlimited ? 0 : Number(body.max_teams);
+  const maxTeams = Number(body.max_teams);
   const { min, max } = LIMITS[kind];
-  if (!(kind === "league" && maxTeams === 0) && (!Number.isInteger(maxTeams) || maxTeams < min || maxTeams > max))
-    return fail(c, 400, `A ${kind} can have between ${min} and ${max} teams${kind === "league" ? ", or no limit" : ""}.`);
+  if (!Number.isSafeInteger(maxTeams) || maxTeams < min || (max !== null && maxTeams > max))
+    return fail(c, 400, max === null ? `Enter how many teams can join (at least ${min}).` : `A ${kind} can have between ${min} and ${max} teams.`);
   const league = kind === "league" ? checkLeagueOptions(body, maxTeams) : null;
   if (typeof league === "string") return fail(c, 400, league);
   const bestOf = Number(body.best_of ?? DEFAULT_BEST_OF[kind]);
