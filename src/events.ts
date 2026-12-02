@@ -19,11 +19,11 @@ const MAX_GROUPS = 64;
 const MAX_WEEKS = 104;
 const MAX_LEAGUE_MATCHES = 3000;
 const PLAYOFF_ROUND_BASE = 1000; // playoff matches are stored after every group round
-// Leagues have no upper limit: the host sets whatever team count they want. (Older leagues may
-// have max_teams = 0, which means no limit.)
+// No upper limit: the host sets whatever team count they want. (Older leagues may have
+// max_teams = 0, which means no limit.)
 export const LIMITS: Record<"league" | "tournament", { min: number; max: number | null }> = {
   league: { min: 2, max: null },
-  tournament: { min: 2, max: 64 },
+  tournament: { min: 2, max: null },
 } as const;
 
 type Kind = "league" | "tournament";

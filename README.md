@@ -26,7 +26,7 @@ A hub where amateur Call of Duty players sign up, build teams, and compete in le
     - Leagues have no upper team limit: the host sets whatever maximum they want. The host picks a number of groups (teams are dealt into groups at random when the league starts; each team plays everyone in its group once) and, optionally, how many weeks league play lasts (rounds are spread over those weeks).
     - Optional playoffs, drawn automatically once every league match has a result: single or double elimination. The host sets how many teams per group make it; for double elimination also how many per group start in the losers bracket, and whether the grand final resets if the losers-bracket team wins. Group winners are seeded first (best record first), then second places, and so on.
     - League results lock once a playoff match has been played or reported. Before that, changing one throws the draw away and redraws it.
-  - *Tournament:* single elimination. Byes go to the top seeds when the team count isn't 2, 4, 8, 16, 32 or 64. Winners advance automatically.
+  - *Tournament:* single elimination. Byes go to the top seeds when the team count isn't a power of two (2, 4, 8, 16, 32...). There is no maximum team count. Winners advance automatically.
   - A team can't be disbanded while it is playing in an event.
 - **Admin page** (`/admin`): admins see every player, switch on "Can host", ban players (1 day to permanent, with a reason, and lift bans),
   delete players (optionally also banning their email), and keep a list of banned emails that can't sign up (remove one to undo).

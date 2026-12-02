@@ -63,7 +63,7 @@
           </div>
           <div class="field">
             <label for="max_teams">Maximum teams</label>
-            <input id="max_teams" name="max_teams" type="number" value="8" min="2" max="64">
+            <input id="max_teams" name="max_teams" type="number" value="8" min="2">
           </div>
           <div class="field">
             <label for="best_of">Each match is</label>
@@ -187,12 +187,6 @@
         bestOf.querySelectorAll("[data-tournament-only]").forEach((o) => { o.hidden = league; o.disabled = league; });
         bestOf.value = league ? "5" : "3";
         lastKind = kind.value;
-      }
-      // Leagues: the host sets any number of teams. Tournaments: up to 64.
-      if (league) maxTeams.removeAttribute("max");
-      else {
-        maxTeams.max = 64;
-        if (Number(maxTeams.value) > 64) maxTeams.value = 64;
       }
       $("league-options").hidden = !league;
       const format = $("playoff_format").value;
