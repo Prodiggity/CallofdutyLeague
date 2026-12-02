@@ -69,8 +69,8 @@
           <div class="field">
             <label for="best_of">Each match is</label>
             <select id="best_of" name="best_of">
-              <option value="1">Best of 1</option>
-              <option value="3" selected>Best of 3</option>
+              <option value="1" data-tournament-only>Best of 1</option>
+              <option value="3" data-tournament-only selected>Best of 3</option>
               <option value="5">Best of 5</option>
               <option value="7">Best of 7</option>
             </select>
@@ -106,8 +106,15 @@
               <input id="playoff_lb_per_group" name="playoff_lb_per_group" type="number" value="0" min="0" max="64">
               <p class="muted small">The next places after the winners-bracket spots. They start with one life left.</p>
             </div>
+            <div class="field" data-playoffs>
+              <label for="final_best_of" id="final-label">Grand final is</label>
+              <select id="final_best_of" name="final_best_of">
+                <option value="5" selected>Best of 5</option>
+                <option value="7">Best of 7</option>
+              </select>
+            </div>
             <div class="field" data-double>
-              <label for="playoff_reset">Grand final</label>
+              <label for="playoff_reset">Grand final reset</label>
               <select id="playoff_reset" name="playoff_reset">
                 <option value="1">Reset if the losers-bracket team wins (they must beat them twice)</option>
                 <option value="0">One match decides it</option>
@@ -173,8 +180,16 @@
     const maxTeams = document.getElementById("max_teams");
     const unlimited = document.getElementById("unlimited");
     const $ = (id) => document.getElementById(id);
+    let lastKind = null;
     function syncForm() {
       const league = kind.value === "league";
+      if (kind.value !== lastKind) {
+        // Leagues play best of 5 (default) or best of 7; tournaments can also play best of 1 or 3.
+        const bestOf = $("best_of");
+        bestOf.querySelectorAll("[data-tournament-only]").forEach((o) => { o.hidden = league; o.disabled = league; });
+        bestOf.value = league ? "5" : "3";
+        lastKind = kind.value;
+      }
       maxTeams.max = league ? 1024 : 64;
       if (Number(maxTeams.value) > Number(maxTeams.max)) maxTeams.value = maxTeams.max;
       $("unlimited-row").hidden = !league;
@@ -184,6 +199,7 @@
       const format = $("playoff_format").value;
       document.querySelectorAll("[data-playoffs]").forEach((x) => (x.hidden = format === "none"));
       document.querySelectorAll("[data-double]").forEach((x) => (x.hidden = format !== "double"));
+      $("final-label").textContent = format === "single" ? "Final is" : "Grand final is";
       $("wb-label").textContent = format === "double" ? "Teams per group that start in the winners bracket" : "Teams per group that make the playoffs";
       const g = Number($("groups").value) || 1;
       const wb = Number($("playoff_wb_per_group").value) || 0;
@@ -207,6 +223,7 @@
         playoff_format: f.playoff_format,
         playoff_wb_per_group: Number(f.playoff_wb_per_group), playoff_lb_per_group: Number(f.playoff_lb_per_group),
         playoff_reset: f.playoff_reset === "1",
+        final_best_of: Number(f.final_best_of),
       });
       const { event } = await api("/events", { method: "POST", body });
       location.href = `/event?id=${event.id}`;

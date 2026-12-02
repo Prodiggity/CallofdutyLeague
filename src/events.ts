@@ -12,7 +12,9 @@ import type { PMatch, PlanMatch } from "./playoffs";
 // Tournaments: single-elimination bracket; byes are given out when the team count isn't 2, 4, 8, 16...
 
 const EVENT_NAME_RE = /^[A-Za-z0-9 _.'#&!:()-]{3,60}$/;
-const BEST_OF = [1, 3, 5, 7];
+const BEST_OF = { league: [5, 7], tournament: [1, 3, 5, 7] } as const;
+const DEFAULT_BEST_OF = { league: 5, tournament: 3 } as const;
+const FINAL_BEST_OF = [5, 7];
 const MAX_GROUPS = 64;
 const MAX_WEEKS = 104;
 const MAX_LEAGUE_MATCHES = 3000;
@@ -45,6 +47,7 @@ interface EventRow {
   playoff_lb_per_group: number;
   playoff_reset: number;
   phase: "group" | "playoffs" | null;
+  final_best_of: number | null;
 }
 
 interface MatchRow {
@@ -302,7 +305,7 @@ events.get("/events", async (c) => {
                COALESCE(e.starts_at, e.created_at) DESC
       LIMIT 200`,
   ).all();
-  return c.json({ events: rows.results, can_create: canCreate(user), limits: LIMITS, best_of_options: BEST_OF });
+  return c.json({ events: rows.results, can_create: canCreate(user), limits: LIMITS, best_of_options: BEST_OF, default_best_of: DEFAULT_BEST_OF, final_best_of_options: FINAL_BEST_OF });
 });
 
 // ---- Create an event ----
@@ -325,8 +328,14 @@ events.post("/events", requireUser, async (c) => {
     return fail(c, 400, `A ${kind} can have between ${min} and ${max} teams${kind === "league" ? ", or no limit" : ""}.`);
   const league = kind === "league" ? checkLeagueOptions(body, maxTeams) : null;
   if (typeof league === "string") return fail(c, 400, league);
-  const bestOf = Number(body.best_of ?? 3);
-  if (!BEST_OF.includes(bestOf)) return fail(c, 400, "Matches must be best of 1, 3, 5 or 7.");
+  const bestOf = Number(body.best_of ?? DEFAULT_BEST_OF[kind]);
+  if (!(BEST_OF[kind] as readonly number[]).includes(bestOf))
+    return fail(c, 400, kind === "league" ? "League matches must be best of 5 or 7." : "Matches must be best of 1, 3, 5 or 7.");
+  let finalBestOf: number | null = null;
+  if (league && league.format !== "none") {
+    finalBestOf = Number(body.final_best_of ?? bestOf);
+    if (!FINAL_BEST_OF.includes(finalBestOf)) return fail(c, 400, "The grand final must be best of 5 or 7.");
+  }
   let startsAt: number | null = null;
   if (body.starts_at !== undefined && body.starts_at !== null && body.starts_at !== "") {
     startsAt = Number(body.starts_at);
@@ -335,12 +344,12 @@ events.post("/events", requireUser, async (c) => {
 
   const row = await c.env.DB.prepare(
     `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
-                         groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+                         groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
     .bind(
       kind, name, game, description, maxTeams, bestOf, startsAt, user.id, Date.now(),
-      league?.groups ?? 1, league?.weeks ?? null, league?.format ?? "none", league?.wb ?? 0, league?.lb ?? 0, league?.reset ?? 1,
+      league?.groups ?? 1, league?.weeks ?? null, league?.format ?? "none", league?.wb ?? 0, league?.lb ?? 0, league?.reset ?? 1, finalBestOf,
     )
     .first<{ id: number }>();
   return c.json({ event: { id: row!.id } }, 201);
@@ -575,16 +584,23 @@ async function loadMatch(c: Context<AppEnv>) {
   return { match, event };
 }
 
-/** Checks a score is a valid finished series for this event, e.g. 2-1 in a best of 3. */
-function checkScore(event: EventRow, body: Record<string, unknown>) {
+/** The series length for a match: the grand final (or a single-elimination playoff final) can be longer. */
+export function bestOfFor(event: Pick<EventRow, "best_of" | "final_best_of">, match: Pick<MatchRow, "stage" | "bracket" | "label">) {
+  const isFinal = match.stage === "playoff" && (match.bracket === "GF" || match.label === "Final");
+  return isFinal && event.final_best_of ? event.final_best_of : event.best_of;
+}
+
+/** Checks a score is a valid finished series for this match, e.g. 3-1 in a best of 5. */
+function checkScore(event: EventRow, match: MatchRow, body: Record<string, unknown>) {
   const s1 = Number(body.score1);
   const s2 = Number(body.score2);
-  const toWin = Math.ceil(event.best_of / 2);
-  if (![s1, s2].every((s) => Number.isInteger(s) && s >= 0 && s <= event.best_of))
-    throw new ResultError(400, `Scores must be whole numbers from 0 to ${event.best_of}.`);
+  const bestOf = bestOfFor(event, match);
+  const toWin = Math.ceil(bestOf / 2);
+  if (![s1, s2].every((s) => Number.isInteger(s) && s >= 0 && s <= bestOf))
+    throw new ResultError(400, `Scores must be whole numbers from 0 to ${bestOf}.`);
   if (s1 === s2) throw new ResultError(400, "Matches can't end in a tie. Enter the maps each team won.");
-  if (Math.max(s1, s2) !== toWin || s1 + s2 > event.best_of)
-    throw new ResultError(400, `This is a best of ${event.best_of}, so the winner needs exactly ${toWin} map${toWin === 1 ? "" : "s"}.`);
+  if (Math.max(s1, s2) !== toWin || s1 + s2 > bestOf)
+    throw new ResultError(400, `This is a best of ${bestOf}, so the winner needs exactly ${toWin} map${toWin === 1 ? "" : "s"}.`);
   return [s1, s2] as const;
 }
 
@@ -744,7 +760,7 @@ events.post(
     if (!(await canManage(c, c.get("user"), event))) return fail(c, 403, "Only the host or an event admin can enter results directly.");
     checkPlayable(event, match);
     await checkNeutral(c, match);
-    const [s1, s2] = checkScore(event, await readJson(c));
+    const [s1, s2] = checkScore(event, match, await readJson(c));
     await applyResult(c, event, match, s1, s2);
     return c.json({ ok: true });
   }),
@@ -770,7 +786,7 @@ events.post(
     if (!captainRows.results.length) return fail(c, 403, "Only the owners and captains of the two teams in this match can report its score.");
     const myTeam = captainRows.results[0].id;
 
-    const [s1, s2] = checkScore(event, await readJson(c));
+    const [s1, s2] = checkScore(event, match, await readJson(c));
     const now = Date.now();
 
     if (match.report_team_id === null || match.report_team_id === myTeam || captainRows.results.length === 2) {

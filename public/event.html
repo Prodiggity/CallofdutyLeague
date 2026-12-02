@@ -114,9 +114,11 @@
       const tagOf = (id) => (data.teams.find((t) => t.id === id) || { tag: "?" }).tag;
       const t1 = tagOf(m.team1_id), t2 = tagOf(m.team2_id);
       const fmt = (a, b) => `${t1} ${a}–${b} ${t2}`;
+      const isFinal = m.stage === "playoff" && (m.bracket === "GF" || m.label === "Final");
+      const bestOf = isFinal && event.final_best_of ? event.final_best_of : event.best_of;
       const scoreInputs = (v1, v2) => {
-        const a = el("input", { type: "number", min: 0, max: event.best_of, value: v1 ?? "", placeholder: t1, "aria-label": `${t1} maps won` });
-        const b = el("input", { type: "number", min: 0, max: event.best_of, value: v2 ?? "", placeholder: t2, "aria-label": `${t2} maps won` });
+        const a = el("input", { type: "number", min: 0, max: bestOf, value: v1 ?? "", placeholder: t1, "aria-label": `${t1} maps won` });
+        const b = el("input", { type: "number", min: 0, max: bestOf, value: v2 ?? "", placeholder: t2, "aria-label": `${t2} maps won` });
         return [a, b, () => ({ score1: Number(a.value), score2: Number(b.value) })];
       };
 
@@ -224,7 +226,8 @@
           title ? el("h3", {}, title) : null,
           el("div", { class: "bracket" }, ...rounds.map((r) => {
             const ms = list.filter((m) => m.bround === r);
-            return el("div", { class: "round" }, el("h3", {}, ms[0].label || `Round ${r}`), ...ms.map((m) =>
+            return el("div", { class: "round" }, el("h3", {}, (ms[0].label || `Round ${r}`) +
+              ((ms[0].bracket === "GF" || ms[0].label === "Final") && data.event.final_best_of ? ` · Bo${data.event.final_best_of}` : "")), ...ms.map((m) =>
               m.bracket === "GF" && m.bround === 2 && m.is_bye
                 ? el("div", { class: "match" }, el("div", { class: "side tbd" }, "Not needed: the winners-bracket team won"))
                 : matchBox(m)));
@@ -315,6 +318,8 @@
         event.groups > 1 ? `${event.groups} groups` : null,
         event.weeks ? `${event.weeks} week${event.weeks === 1 ? "" : "s"} of league play` : null,
         event.playoff_format === "none" ? null : `${event.playoff_format === "double" ? "double" : "single"} elimination playoffs`,
+        event.final_best_of && event.final_best_of !== event.best_of
+          ? `${event.playoff_format === "double" ? "grand final" : "final"} best of ${event.final_best_of}` : null,
       ] : [];
       document.getElementById("sub").textContent = [EVENT_KIND[event.kind], event.game, `best of ${event.best_of}`, ...leagueBits,
         event.starts_at ? `starts ${formatDateTime(event.starts_at)}` : null, `hosted by ${event.organizer}`].filter(Boolean).join(" · ");

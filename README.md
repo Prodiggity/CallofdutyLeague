@@ -22,7 +22,7 @@ A hub where amateur Call of Duty players sign up, build teams, and compete in le
     for that event only (never for a match their own team plays in: settling must be neutral, and this applies to hosts and site admins too), and can't host events themselves. Only the host (or a site admin) can delete the event or change its admins.
   - *Notifications* (on the dashboard): when captains disagree on a score, the host and that event's admins get a notification.
     The menu shows "Dashboard (x)" for x unread. Site admins aren't notified unless they host or help run that event.
-  - *League:* every team plays every other team once, in weekly rounds. Table ranks by wins, then map difference, then maps won.
+  - *League:* every team plays every other team once, in weekly rounds. League matches are best of 5 (default) or best of 7; with playoffs, the host can make the grand final (or final) best of 5 or 7. Table ranks by wins, then map difference, then maps won.
     - Maximum teams can be left unlimited. The host picks a number of groups (teams are dealt into groups at random when the league starts; each team plays everyone in its group once) and, optionally, how many weeks league play lasts (rounds are spread over those weeks).
     - Optional playoffs, drawn automatically once every league match has a result: single or double elimination. The host sets how many teams per group make it; for double elimination also how many per group start in the losers bracket, and whether the grand final resets if the losers-bracket team wins. Group winners are seeded first (best record first), then second places, and so on.
     - League results lock once a playoff match has been played or reported. Before that, changing one throws the draw away and redraws it.
