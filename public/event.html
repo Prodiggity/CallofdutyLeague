@@ -11,7 +11,7 @@
     <a class="brand" href="/">CoD <span>Amateur</span> League</a>
     <nav></nav>
   </header>
-  <main>
+  <main class="wide">
     <p><a href="/leagues" id="back">&larr; All leagues</a></p>
     <div class="page-head">
       <h1 id="title">Event</h1>
@@ -22,63 +22,116 @@
     <p class="error" id="page-error" role="alert"></p>
     <p class="notice" id="page-notice"></p>
 
-    <div class="card" id="signup-card" hidden>
-      <h2>Sign up your team</h2>
-      <div id="signup-body"></div>
-    </div>
+    <!-- Each part of the event has its own tab so no page gets too long. -->
+    <div class="tabs event-tabs" id="event-tabs" role="tablist" aria-label="Event sections"></div>
 
-    <div class="card" id="manage-card" hidden>
-      <h2>Host tools</h2>
-      <p class="muted" id="manage-help"></p>
-      <p class="error" id="disputes"></p>
-      <div class="row">
-        <button id="start" type="button" hidden>Close sign-ups and start</button>
-        <button id="delete" class="danger" type="button">Delete event</button>
+    <section data-panel="overview">
+      <div class="card" id="signup-card" hidden>
+        <h2>Sign up your team</h2>
+        <div id="signup-body"></div>
       </div>
-    </div>
 
-    <div class="card" id="admins-card" hidden>
-      <h2>Event admins</h2>
-      <p class="muted">Event admins help run this event only. They can start it, remove teams, set scores and settle disputes, and they get an alert when captains disagree on a score. They can't host their own events.</p>
-      <ul class="list" id="admins"></ul>
-      <p class="muted" id="no-admins">No event admins yet.</p>
-      <form id="admin-form" class="row" novalidate hidden>
-        <input name="username" placeholder="Player's username" aria-label="Username to make event admin" required>
-        <button type="submit">Add event admin</button>
-      </form>
-      <p class="error" id="admin-error" role="alert"></p>
-    </div>
-
-    <div class="card" id="playoffs-card" hidden>
-      <h2>Playoffs</h2>
-      <div id="playoffs"></div>
-    </div>
-
-    <div class="card" id="standings-card" hidden>
-      <h2 id="standings-title">Standings</h2>
-      <p class="muted small" id="standings-key"></p>
-      <div id="standings" class="groups"></div>
-    </div>
-
-    <div class="card" id="matches-card" hidden>
-      <div class="row" style="justify-content:space-between;align-items:center">
-        <h2 id="matches-title">Matches</h2>
-        <select id="group-filter" aria-label="Show group" hidden></select>
+      <div class="card" id="mine-card" hidden>
+        <h2 id="mine-title">Your next matches</h2>
+        <div id="mine" class="match-grid"></div>
       </div>
-      <div id="matches"></div>
-    </div>
 
-    <div class="card">
-      <h2 id="teams-title">Teams</h2>
-      <ul class="list" id="teams"></ul>
-      <p class="muted" id="no-teams" hidden>No teams have signed up yet.</p>
-    </div>
+      <div class="card" id="attention-card" hidden>
+        <h2>Needs a decision</h2>
+        <p class="muted small">Captains disagree on these scores. Set the final score to settle them.</p>
+        <div id="attention" class="match-grid"></div>
+      </div>
+
+      <div class="card" id="glance-card">
+        <h2>At a glance</h2>
+        <ul class="list glance" id="glance"></ul>
+      </div>
+
+      <div class="card" id="manage-card" hidden>
+        <h2>Host tools</h2>
+        <p class="muted" id="manage-help"></p>
+        <p class="error" id="disputes"></p>
+        <div class="row">
+          <button id="start" type="button" hidden>Close sign-ups and start</button>
+          <button id="delete" class="danger" type="button">Delete event</button>
+        </div>
+      </div>
+
+      <div class="card" id="admins-card" hidden>
+        <h2>Event admins</h2>
+        <p class="muted">Event admins help run this event only. They can start it, remove teams, set scores and settle disputes, and they get an alert when captains disagree on a score. They can't host their own events.</p>
+        <ul class="list" id="admins"></ul>
+        <p class="muted" id="no-admins">No event admins yet.</p>
+        <form id="admin-form" class="row" novalidate hidden>
+          <input name="username" placeholder="Player's username" aria-label="Username to make event admin" required>
+          <button type="submit">Add event admin</button>
+        </form>
+        <p class="error" id="admin-error" role="alert"></p>
+      </div>
+    </section>
+
+    <section data-panel="teams" hidden>
+      <div class="card">
+        <h2 id="teams-title">Teams</h2>
+        <div class="tabs sub" id="teams-picker" hidden></div>
+        <ul class="list team-grid" id="teams"></ul>
+        <p class="muted" id="no-teams" hidden>No teams have signed up yet.</p>
+      </div>
+    </section>
+
+    <section data-panel="standings" hidden>
+      <div class="card">
+        <h2 id="standings-title">Standings</h2>
+        <div class="tabs sub" id="standings-picker" hidden></div>
+        <p class="muted small" id="standings-key"></p>
+        <div id="standings" class="groups"></div>
+      </div>
+    </section>
+
+    <section data-panel="schedule" hidden>
+      <div class="card">
+        <h2 id="matches-title">Schedule</h2>
+        <div class="tabs sub" id="week-picker" hidden></div>
+        <div class="tabs sub" id="group-picker" hidden></div>
+        <div id="matches"></div>
+      </div>
+    </section>
+
+    <section data-panel="playoffs" hidden>
+      <div class="card">
+        <h2>Playoffs</h2>
+        <div class="tabs sub" id="bracket-picker" hidden></div>
+        <div id="playoffs"></div>
+      </div>
+    </section>
   </main>
   <script src="/app.js"></script>
   <script>
     const eventId = new URLSearchParams(location.search).get("id");
     const pageError = document.getElementById("page-error");
     let data;
+    // What's picked on the page. Kept across refreshes after an action. The tab is also kept in the address (#standings).
+    const TABS = ["overview", "teams", "standings", "schedule", "playoffs"];
+    let tab = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : null;
+    let groupPick = null, weekPick = null, bracketPick = null, teamsPick = null;
+
+    /** A row of small buttons where one is picked (tabs, groups, weeks). */
+    function picker(id, options, current, onPick) {
+      const box = document.getElementById(id);
+      box.hidden = options.length < 2;
+      box.setAttribute("role", "tablist");
+      box.replaceChildren(...options.map((o) => el("button", {
+        type: "button", role: "tab", class: "small secondary" + (String(o.value) === String(current) ? " active" : ""),
+        "aria-selected": String(String(o.value) === String(current)),
+        onclick: () => onPick(o.value),
+      }, o.label, o.count ? el("span", { class: "count" }, String(o.count)) : null)));
+    }
+
+    /** The group the viewer's own team plays in, if any. */
+    function myGroup() {
+      const mine = data.teams.find((t) => data.viewer.member_team_ids.includes(t.id) && t.group_no);
+      return mine ? mine.group_no : null;
+    }
 
     function alertBox(msg) { document.getElementById("page-notice").textContent = msg; }
 
@@ -98,7 +151,7 @@
     function teamLabel(id) {
       if (id === null) return null;
       const t = data.teams.find((x) => x.id === id);
-      return t ? [picture("team", t.id, t.logo_at, t.tag, 22), el("span", { class: "tag" }, t.tag), t.name] : ["Disbanded team"];
+      return t ? [picture("team", t.id, t.logo_at, t.tag, 22), el("span", { class: "tag" }, t.tag), el("span", { class: "tname", title: t.name }, t.name)] : ["Disbanded team"];
     }
 
     /** Both teams' active rosters with in-game names, to check who is in the lobby. */
@@ -124,7 +177,7 @@
         const label = teamLabel(teamId);
         const cls = label === null ? "side tbd" : m.winner_id !== null && m.winner_id === teamId ? "side won" : "side";
         return el("div", { class: cls },
-          el("span", {}, label === null ? (m.is_bye ? "Bye" : "To be decided") : label),
+          el("span", { class: "who-line" }, label === null ? (m.is_bye ? "Bye" : "To be decided") : label),
           el("span", {}, m.status === "completed" && !m.is_bye ? String(score) : ""));
       };
       const box = el("div", { class: "match" + (m.disputed ? " disputed" : "") }, side(m.team1_id, m.score1), side(m.team2_id, m.score2));
@@ -196,11 +249,11 @@
       return box;
     }
 
+    /** League play: one week at a time, all groups or one group. Tournament: the bracket. */
     function renderMatches() {
       const { event } = data;
       const matches = data.matches.filter((m) => m.stage !== "playoff");
       const wrap = document.getElementById("matches");
-      document.getElementById("matches-card").hidden = matches.length === 0;
       if (!matches.length) return;
       if (event.kind === "tournament") {
         const rounds = [...new Set(matches.map((m) => m.round))];
@@ -213,87 +266,162 @@
         return;
       }
       document.getElementById("matches-title").textContent = event.phase === "playoffs" ? "League schedule" : "Schedule";
-      const filter = document.getElementById("group-filter");
       const groups = event.groups || 1;
-      filter.hidden = groups < 2;
-      if (groups > 1 && filter.options.length !== groups + 1) {
-        filter.replaceChildren(el("option", { value: "" }, "All groups"),
-          ...Array.from({ length: groups }, (_, i) => el("option", { value: i + 1 }, `Group ${i + 1}`)));
-        const mine = data.teams.find((t) => data.viewer.member_team_ids.includes(t.id) && t.group_no);
-        if (mine) filter.value = String(mine.group_no);
-      }
-      const shown = matches.filter((m) => !filter.value || (m.group_no ?? 1) === Number(filter.value));
       const weekOf = (m) => m.week ?? m.round;
-      const weeks = [...new Set(shown.map(weekOf))].sort((a, b) => a - b);
-      // Open the first week that still has games to play.
-      const current = weeks.find((w) => shown.some((m) => weekOf(m) === w && m.status === "pending"));
-      wrap.replaceChildren(...weeks.map((w) => {
-        const games = shown.filter((m) => weekOf(m) === w);
-        const left = games.filter((m) => m.status === "pending").length;
-        return el("details", { class: "week", ...(w === current ? { open: "" } : {}) },
-          el("summary", {}, el("strong", {}, `Week ${w}`),
-            el("span", { class: "muted" }, left ? ` · ${left} of ${games.length} to play` : " · done")),
-          el("div", { class: "grid-2", style: "gap:8px 14px" }, ...games.map((m) =>
-            groups > 1 && !filter.value ? el("div", {}, el("div", { class: "muted small" }, `Group ${m.group_no ?? 1}`), matchBox(m)) : matchBox(m))));
-      }));
+      const weeks = [...new Set(matches.map(weekOf))].sort((a, b) => a - b);
+      // Start on the first week that still has games to play (or the last week once all are played).
+      const current = weeks.find((w) => matches.some((m) => weekOf(m) === w && m.status === "pending")) ?? weeks[weeks.length - 1];
+      if (!weeks.includes(weekPick)) weekPick = current;
+      if (groupPick === null) groupPick = myGroup() ?? "all";
+      picker("week-picker", weeks.map((w) => ({ value: w, label: w === current && event.phase !== "playoffs" ? `Week ${w} (now)` : `Week ${w}` })),
+        weekPick, (w) => { weekPick = Number(w); renderMatches(); });
+      picker("group-picker", groups > 1 ? [{ value: "all", label: "All groups" },
+        ...Array.from({ length: groups }, (_, i) => ({ value: i + 1, label: `Group ${i + 1}` }))] : [],
+        groupPick, (g) => { groupPick = g; renderMatches(); renderStandings(); });
+      const week = matches.filter((m) => weekOf(m) === weekPick);
+      const left = week.filter((m) => m.status === "pending").length;
+      const shownGroups = groups > 1 && groupPick !== "all" ? [Number(groupPick)] : Array.from({ length: groups }, (_, i) => i + 1);
+      wrap.replaceChildren(
+        el("p", { class: "muted small" }, `Week ${weekPick}: ${left ? `${left} of ${week.length} matches to play` : "all matches played"}.`),
+        ...shownGroups.map((g) => {
+          const games = week.filter((m) => (m.group_no ?? 1) === g);
+          if (!games.length) return null;
+          return el("div", { class: "week-group" },
+            groups > 1 ? el("h3", {}, `Group ${g}`) : null,
+            el("div", { class: "match-grid" }, ...games.map(matchBox)));
+        }));
     }
 
+    /** Playoffs: the winners bracket, losers bracket and finals each on their own sub-tab. */
     function renderPlayoffs() {
-      const card = document.getElementById("playoffs-card");
       const po = data.matches.filter((m) => m.stage === "playoff");
-      card.hidden = po.length === 0;
       if (!po.length) return;
-      const section = (title, list) => {
-        if (!list.length) return null;
+      const bracket = (list) => {
         const rounds = [...new Set(list.map((m) => m.bround))].sort((a, b) => a - b);
-        return el("div", { style: "margin-bottom:18px" },
-          title ? el("h3", {}, title) : null,
-          el("div", { class: "bracket" }, ...rounds.map((r) => {
-            const ms = list.filter((m) => m.bround === r);
-            return el("div", { class: "round" }, el("h3", {}, (ms[0].label || `Round ${r}`) +
-              ((ms[0].bracket === "GF" || ms[0].label === "Final") && data.event.final_best_of ? ` · Bo${data.event.final_best_of}` : "")), ...ms.map((m) =>
-              m.bracket === "GF" && m.bround === 2 && m.is_bye
-                ? el("div", { class: "match" }, el("div", { class: "side tbd" }, "Not needed: the winners-bracket team won"))
-                : matchBox(m)));
-          })));
+        return el("div", { class: "bracket" }, ...rounds.map((r) => {
+          const ms = list.filter((m) => m.bround === r);
+          return el("div", { class: "round" }, el("h3", {}, (ms[0].label || `Round ${r}`) +
+            ((ms[0].bracket === "GF" || ms[0].label === "Final") && data.event.final_best_of ? ` · Bo${data.event.final_best_of}` : "")), ...ms.map((m) =>
+            m.bracket === "GF" && m.bround === 2 && m.is_bye
+              ? el("div", { class: "match" }, el("div", { class: "side tbd" }, "Not needed: the winners-bracket team won"))
+              : matchBox(m)));
+        }));
       };
-      const double = po.some((m) => m.bracket === "L" || m.bracket === "GF");
-      document.getElementById("playoffs").replaceChildren(...[
-        section(double ? "Winners bracket" : null, po.filter((m) => m.bracket === "W")),
-        section("Losers bracket", po.filter((m) => m.bracket === "L")),
-        section(null, po.filter((m) => m.bracket === "GF")),
-      ].filter(Boolean));
+      const parts = [
+        { value: "W", label: "Winners bracket", list: po.filter((m) => m.bracket === "W") },
+        { value: "L", label: "Losers bracket", list: po.filter((m) => m.bracket === "L") },
+        { value: "GF", label: "Grand final", list: po.filter((m) => m.bracket === "GF") },
+      ].filter((p) => p.list.length);
+      if (!parts.some((p) => p.value === bracketPick)) {
+        // Open on the bracket where the viewer's team still has a match to play, else the winners bracket.
+        const mine = po.find((m) => m.status === "pending" && (data.viewer.member_team_ids.includes(m.team1_id) || data.viewer.member_team_ids.includes(m.team2_id)));
+        bracketPick = mine && parts.some((p) => p.value === mine.bracket) ? mine.bracket : parts[0].value;
+      }
+      picker("bracket-picker", parts, bracketPick, (b) => { bracketPick = b; renderPlayoffs(); });
+      document.getElementById("playoffs").replaceChildren(bracket(parts.find((p) => p.value === bracketPick).list));
     }
 
     function renderStandings() {
       const { event } = data;
-      const card = document.getElementById("standings-card");
       const groups = data.group_standings;
-      card.hidden = !groups;
       if (!groups) return;
       const many = groups.length > 1;
       document.getElementById("standings-title").textContent = many ? "Group standings" : "Standings";
+      if (groupPick === null) groupPick = myGroup() ?? "all";
+      picker("standings-picker", many ? [{ value: "all", label: "All groups" }, ...groups.map((g) => ({ value: g.group, label: `Group ${g.group}` }))] : [],
+        groupPick, (g) => { groupPick = g; renderStandings(); renderMatches(); });
       const wb = event.playoff_format === "none" ? 0 : event.playoff_wb_per_group;
       const lb = event.playoff_format === "double" ? event.playoff_lb_per_group : 0;
       document.getElementById("standings-key").replaceChildren(...(wb ? [
         el("span", { class: "key wb" }), event.playoff_format === "double" ? ` Top ${wb} per group start in the winners bracket` : ` Top ${wb} per group make the playoffs`,
         ...(lb ? [" · ", el("span", { class: "key lb" }), ` next ${lb} start in the losers bracket`] : []),
       ] : []));
-      document.getElementById("standings").replaceChildren(...groups.map((g) =>
+      const shown = many && groupPick !== "all" ? groups.filter((g) => String(g.group) === String(groupPick)) : groups;
+      document.getElementById("standings").classList.toggle("one", shown.length === 1);
+      document.getElementById("standings").replaceChildren(...shown.map((g) =>
         el("div", { class: "table-wrap" },
           many ? el("h3", {}, `Group ${g.group}`) : null,
-          el("table", {},
-            el("thead", {}, el("tr", {}, el("th", {}, "#"), el("th", {}, "Team"), el("th", { class: "num" }, "Played"),
-              el("th", { class: "num" }, "W"), el("th", { class: "num" }, "L"), el("th", { class: "num" }, "Maps"), el("th", { class: "num" }, "+/-"))),
+          el("table", { class: "standings" },
+            el("thead", {}, el("tr", {}, el("th", {}, "#"), el("th", {}, "Team"), el("th", { class: "num", title: "Played" }, "P"),
+              el("th", { class: "num", title: "Wins" }, "W"), el("th", { class: "num", title: "Losses" }, "L"),
+              el("th", { class: "num", title: "Maps won-lost" }, "Maps"), el("th", { class: "num", title: "Map difference" }, "+/-"))),
             el("tbody", {}, ...g.standings.map((s, i) => {
               const diff = s.maps_won - s.maps_lost;
               const cls = i < wb ? "q-wb" : i < wb + lb ? "q-lb" : "";
               return el("tr", { class: cls },
-                el("td", {}, String(i + 1)), el("td", {}, teamLabel(s.team_id)),
+                el("td", {}, String(i + 1)), el("td", { class: "team-cell" }, el("span", { class: "who-line" }, teamLabel(s.team_id))),
                 el("td", { class: "num" }, String(s.played)), el("td", { class: "num" }, String(s.wins)),
                 el("td", { class: "num" }, String(s.losses)), el("td", { class: "num" }, `${s.maps_won}-${s.maps_lost}`),
                 el("td", { class: "num" }, diff > 0 ? `+${diff}` : String(diff)));
             }))))));
+    }
+
+    /** Overview: your own next matches, disputes for hosts, and where the event is up to. */
+    function renderOverview() {
+      const { event, viewer, matches } = data;
+      const ready = (m) => m.status === "pending" && !m.is_bye && m.team1_id !== null && m.team2_id !== null;
+      const mineAll = matches.filter((m) => ready(m) && (viewer.member_team_ids.includes(m.team1_id) || viewer.member_team_ids.includes(m.team2_id)))
+        .sort((a, b) => (a.stage === "playoff") - (b.stage === "playoff") || (a.week ?? a.round) - (b.week ?? b.round) || a.round - b.round);
+      const mine = mineAll.slice(0, 3);
+      document.getElementById("mine-card").hidden = event.status !== "in_progress" || !mine.length;
+      document.getElementById("mine-title").textContent = mine.length === 1 ? "Your next match" : "Your next matches";
+      document.getElementById("mine").replaceChildren(...mine.map((m) => el("div", {},
+        el("div", { class: "muted small" }, m.stage === "playoff" ? (m.label || "Playoffs") : `Week ${m.week ?? m.round}${m.group_no && event.groups > 1 ? ` · Group ${m.group_no}` : ""}`),
+        matchBox(m))));
+      const disputed = viewer.can_manage ? matches.filter((m) => ready(m) && m.disputed) : [];
+      document.getElementById("attention-card").hidden = !disputed.length;
+      document.getElementById("attention").replaceChildren(...disputed.map(matchBox));
+
+      const items = [];
+      const row = (label, value, go) => items.push(el("li", {}, el("span", { class: "muted" }, label),
+        el("span", {}, value, go ? el("button", { type: "button", class: "small secondary", style: "margin-left:10px", onclick: () => showTab(go[0]) }, go[1]) : null)));
+      row("Teams", event.max_teams ? `${data.teams.length} of ${event.max_teams}` : String(data.teams.length), ["teams", "See teams"]);
+      if (event.status === "registration") {
+        row("Status", "Sign-ups open", null);
+        if (event.starts_at) row("Starts", formatDateTime(event.starts_at), null);
+      } else if (event.kind === "league") {
+        const group = matches.filter((m) => m.stage !== "playoff");
+        const weekOf = (m) => m.week ?? m.round;
+        const weeks = [...new Set(group.map(weekOf))].sort((a, b) => a - b);
+        const current = weeks.find((w) => group.some((m) => weekOf(m) === w && m.status === "pending"));
+        if (event.status === "completed") row("Status", "Finished", null);
+        else if (current !== undefined) row("League play", `Week ${current} of ${weeks.length}`, ["schedule", "This week's matches"]);
+        else if (event.phase === "playoffs") {
+          const po = matches.filter((m) => m.stage === "playoff" && ready(m));
+          row("Playoffs", po.length ? `${po.length} match${po.length === 1 ? "" : "es"} to play` : "In progress", ["playoffs", "See bracket"]);
+        }
+        if (data.group_standings) {
+          const leaders = data.group_standings.map((g) => g.standings[0]).filter(Boolean);
+          row(leaders.length > 1 ? "Group leaders" : "Leader", el("span", { class: "leaders" }, ...leaders.map((s, i) => el("span", {},
+            leaders.length > 1 ? el("span", { class: "muted" }, `G${data.group_standings[i].group} `) : null, teamLabel(s.team_id)))), ["standings", "Standings"]);
+        }
+      } else {
+        const ms = matches.filter(ready);
+        row("Status", event.status === "completed" ? "Finished" : `${ms.length} match${ms.length === 1 ? "" : "es"} ready to play`, ["schedule", "See bracket"]);
+      }
+      document.getElementById("glance").replaceChildren(...items);
+    }
+
+    /** Which tabs this event has right now, and showing the picked one. */
+    function availableTabs() {
+      const { event, matches } = data;
+      const league = event.kind === "league";
+      const group = matches.filter((m) => m.stage !== "playoff");
+      const po = matches.filter((m) => m.stage === "playoff");
+      return [
+        { value: "overview", label: "Overview" },
+        { value: "teams", label: `Teams (${data.teams.length})` },
+        ...(league && data.group_standings ? [{ value: "standings", label: "Standings" }] : []),
+        ...(group.length ? [{ value: "schedule", label: league ? "Schedule" : "Bracket" }] : []),
+        ...(po.length ? [{ value: "playoffs", label: "Playoffs" }] : []),
+      ];
+    }
+
+    function showTab(t) {
+      const tabs = availableTabs();
+      tab = tabs.some((x) => x.value === t) ? t : "overview";
+      picker("event-tabs", tabs, tab, (v) => { showTab(v); history.replaceState(null, "", location.pathname + location.search + (v === "overview" ? "" : `#${v}`)); });
+      document.querySelectorAll("section[data-panel]").forEach((sec) => { sec.hidden = sec.dataset.panel !== tab; });
     }
 
     function renderSignup() {
@@ -323,6 +451,33 @@
             act(() => api(`/events/${event.id}/teams`, { method: "POST", body: { teamId: Number(select.value) } })) }, "Sign up")));
       }
       body.replaceChildren(...parts);
+    }
+
+    function renderTeams() {
+      const { event, teams, viewer } = data;
+      document.getElementById("teams-title").textContent = event.max_teams ? `Teams (${teams.length}/${event.max_teams})` : `Teams (${teams.length})`;
+      document.getElementById("no-teams").hidden = teams.length > 0;
+      const captainOf = new Set(viewer.captain_teams.map((t) => t.id));
+      const grouped = event.kind === "league" && event.groups > 1 && teams.some((t) => t.group_no);
+      if (!grouped) teamsPick = "all";
+      else if (teamsPick === null) teamsPick = myGroup() ?? "all";
+      picker("teams-picker", grouped ? [{ value: "all", label: "All groups" },
+        ...Array.from({ length: event.groups }, (_, i) => ({ value: i + 1, label: `Group ${i + 1}` }))] : [],
+        teamsPick, (g) => { teamsPick = g; renderTeams(); });
+      const shownTeams = teamsPick === "all" ? teams : teams.filter((t) => String(t.group_no) === String(teamsPick));
+      document.getElementById("teams").replaceChildren(...shownTeams.map((t) =>
+        el("li", {},
+          el("div", { class: "who" }, picture("team", t.id, t.logo_at, t.tag, 32), el("span", { class: "tag" }, t.tag), el("a", { href: `/team?id=${t.id}` }, t.name),
+            event.kind === "league" && event.groups > 1 && t.group_no ? el("span", { class: "pill" }, `Group ${t.group_no}`)
+              : t.seed && event.kind === "tournament" ? el("span", { class: "pill" }, `Seed ${t.seed}`) : null,
+            el("span", { class: "muted", style: "margin-left:8px" }, `${t.member_count} player${t.member_count === 1 ? "" : "s"}`)),
+          event.status === "registration" && (viewer.can_manage || captainOf.has(t.id))
+            ? el("button", { class: "small secondary", type: "button", onclick: () => {
+                if (confirm(`Take ${t.name} out of this event?`))
+                  act(() => api(`/events/${event.id}/teams/${t.id}`, { method: "DELETE" }));
+              } }, captainOf.has(t.id) ? "Withdraw" : "Remove")
+            : null)));
+
     }
 
     async function render() {
@@ -359,22 +514,9 @@
       renderPlayoffs();
       renderStandings();
       renderMatches();
-
-      document.getElementById("teams-title").textContent = event.max_teams ? `Teams (${teams.length}/${event.max_teams})` : `Teams (${teams.length})`;
-      document.getElementById("no-teams").hidden = teams.length > 0;
-      const captainOf = new Set(viewer.captain_teams.map((t) => t.id));
-      document.getElementById("teams").replaceChildren(...teams.map((t) =>
-        el("li", {},
-          el("div", { class: "who" }, picture("team", t.id, t.logo_at, t.tag, 32), el("span", { class: "tag" }, t.tag), el("a", { href: `/team?id=${t.id}` }, t.name),
-            event.kind === "league" && event.groups > 1 && t.group_no ? el("span", { class: "pill" }, `Group ${t.group_no}`)
-              : t.seed && event.kind === "tournament" ? el("span", { class: "pill" }, `Seed ${t.seed}`) : null,
-            el("span", { class: "muted", style: "margin-left:8px" }, `${t.member_count} player${t.member_count === 1 ? "" : "s"}`)),
-          event.status === "registration" && (viewer.can_manage || captainOf.has(t.id))
-            ? el("button", { class: "small secondary", type: "button", onclick: () => {
-                if (confirm(`Take ${t.name} out of this event?`))
-                  act(() => api(`/events/${event.id}/teams/${t.id}`, { method: "DELETE" }));
-              } }, captainOf.has(t.id) ? "Withdraw" : "Remove")
-            : null)));
+      renderOverview();
+      renderTeams();
+      showTab(tab);
 
       document.getElementById("manage-card").hidden = !viewer.can_manage;
       document.getElementById("delete").hidden = !viewer.is_owner;
@@ -421,7 +563,6 @@
       } catch (err) { box.textContent = err.message; }
     });
 
-    document.getElementById("group-filter").addEventListener("change", renderMatches);
     document.getElementById("start").addEventListener("click", () => {
       if (confirm("Close sign-ups and start? Teams can't join or leave after this."))
         act(() => api(`/events/${encodeURIComponent(eventId)}/start`, { method: "POST", body: {} }));
@@ -434,6 +575,8 @@
       } catch (err) { pageError.textContent = err.message; }
     });
 
+    // Links to a tab (like #standings) and the browser's back button switch tabs.
+    window.addEventListener("hashchange", () => { if (data) showTab(location.hash.slice(1)); });
     render();
   </script>
 </body>
