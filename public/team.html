@@ -16,6 +16,7 @@
     <div class="row" style="align-items:center;gap:4px">
       <span id="logo"></span>
       <h1 id="team-title" style="margin:0">Team</h1>
+      <a class="button small" id="team-chat" href="#" hidden style="margin-left:auto">Team chat</a>
     </div>
     <p class="muted" id="team-sub"></p>
     <div class="row" id="logo-tools" hidden>
@@ -185,6 +186,8 @@
       document.getElementById("remove-logo").hidden = !team.logo_at;
       document.getElementById("owner-tools").hidden = !viewer.is_owner;
       document.getElementById("leave-card").hidden = viewer.is_owner || !viewer.is_member;
+      document.getElementById("team-chat").hidden = !viewer.is_member && !viewer.is_owner;
+      document.getElementById("team-chat").href = `/inbox?team=${team.id}`;
 
       if (viewer.is_owner) {
         renderLineup();

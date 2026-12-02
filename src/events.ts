@@ -425,6 +425,8 @@ events.get("/events/:id", async (c) => {
       logged_in: !!user,
       can_manage: await canManage(c, user, event),
       is_owner: isOwner(user, event),
+      // The host and event admins can read the match chats (site admins only see reported messages).
+      match_chat_official: !!user && (event.organizer_id === user.id || (await isEventAdmin(c, user, event))),
       member_team_ids: memberOf.results.map((r) => r.team_id),
       captain_teams: myTeams.results.map((t) => ({ ...t, registered: registered.has(t.id) })),
     },

@@ -9,6 +9,7 @@ import { images } from "./images";
 import { notifications } from "./notifications";
 import { profiles } from "./profiles";
 import { scrims } from "./scrims";
+import { messages } from "./messages";
 import { teams } from "./teams";
 import type { AppEnv } from "./types";
 
@@ -30,6 +31,7 @@ api.route("/", scrims);
 api.use("*", requireUser);
 api.route("/", teams);
 api.route("/", notifications);
+api.route("/", messages);
 api.route("/admin", admin);
 
 api.all("*", (c) => c.json({ error: "Not found." }, 404));

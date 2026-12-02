@@ -92,6 +92,8 @@ function renderNav(me) {
   if (me) {
     nav.append(
       ...(me.user.is_admin ? [el("a", { href: "/admin" }, "Admin")] : []),
+      el("a", { href: "/inbox", ...(here === "/inbox" ? { "aria-current": "page" } : {}) },
+        me.unread_messages ? `Inbox (${me.unread_messages > 99 ? "99+" : me.unread_messages})` : "Inbox"),
       // Your own username opens your dashboard; the count is unread notifications.
       el("a", { href: "/dashboard", class: "me-link", ...(location.pathname === "/dashboard" ? { "aria-current": "page" } : {}) },
         me.unread_notifications ? `${me.user.username} (${me.unread_notifications})` : me.user.username),

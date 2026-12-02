@@ -18,6 +18,12 @@ A hub where amateur Call of Duty players sign up, build teams, and compete in le
   Search and Destroy, Hijacked or all 3). Open scrims are listed in each viewer's own time zone, with a mode filter. The posting team can
   cancel; another team's owner or captain can accept, which notifies the poster (with the accepting team) and removes the scrim from the list.
   Scrims whose time has passed drop off on their own. Banned players can't post or accept.
+- **Inbox** (`/inbox`, "Inbox (n)" in the menu shows unread messages): direct messages between players (Message button on profiles,
+  or type a username), a **team chat** for each team's players (Team chat button on the team page) and a **match chat** for each match
+  between its two teams (Match chat button on the event page; the event host and event admins can read and post there too). Messages
+  update every 10 seconds while the page is open. Players can delete their own messages, **block** a player (no direct messages either
+  way) and **report** a message. Reports notify the site admins and show under Reported messages on the Admin page, with the messages
+  before it, where an admin deletes the message or dismisses the report. Banned players can read but can't send messages.
 - **Teams:** created from the dashboard's "Create team" pop-up (name, tag, optional logo and players to invite, all checked before the team is made). Whoever creates a team is its **owner**. The owner invites players (by username or share link), removes players, hands the team
   to someone else, uploads the team logo, disbands the team, and sets the **active roster**: 4 starters and up to 2 substitutes (the owner
   can include themselves). The owner also picks the **captain** (must be on the active roster) and an optional **coach** (a different player).

@@ -129,6 +129,10 @@
       const playable = !m.is_bye && m.team1_id !== null && m.team2_id !== null && event.status !== "registration";
       if (!playable) return box;
       box.append(lineups(m));
+      const inMatch = viewer.member_team_ids.includes(m.team1_id) || viewer.member_team_ids.includes(m.team2_id);
+      if (inMatch || viewer.match_chat_official) {
+        box.append(el("div", { class: "actions" }, el("a", { class: "button small secondary", href: `/inbox?match=${m.id}` }, "Match chat")));
+      }
       const tagOf = (id) => (data.teams.find((t) => t.id === id) || { tag: "?" }).tag;
       const t1 = tagOf(m.team1_id), t2 = tagOf(m.team2_id);
       const fmt = (a, b) => `${t1} ${a}–${b} ${t2}`;

@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Inbox · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main class="wide">
+    <p class="error" id="page-error" role="alert"></p>
+    <p class="notice" id="page-notice"></p>
+    <div class="inbox" id="inbox">
+      <section class="card inbox-list" id="list-pane">
+        <div class="page-head">
+          <h1>Inbox</h1>
+        </div>
+        <form class="row new-dm" id="new-dm" novalidate>
+          <input id="new-dm-name" placeholder="Message a player (username)" autocomplete="off" aria-label="Username to message">
+          <button type="submit" class="small">Message</button>
+        </form>
+        <p class="error" id="new-dm-error" role="alert"></p>
+        <p class="muted small" id="banned-note" hidden></p>
+        <ul class="chat-list" id="chats"></ul>
+        <p class="muted" id="no-chats" hidden>No messages yet. Message a player above, or join a team to get a team chat.</p>
+      </section>
+      <section class="card inbox-thread" id="thread-pane">
+        <p class="muted" id="pick">Pick a conversation.</p>
+        <div id="thread" hidden>
+          <div class="thread-head">
+            <a href="/inbox" class="back-link" id="back">← All messages</a>
+            <div class="thread-title">
+              <h2 id="t-title"></h2>
+              <p class="muted small" id="t-sub"></p>
+            </div>
+            <div class="row" id="t-actions"></div>
+          </div>
+          <div class="messages" id="messages" aria-live="polite"></div>
+          <form id="send" class="send" novalidate>
+            <textarea id="body" rows="2" maxlength="1000" placeholder="Write a message" aria-label="Message"></textarea>
+            <button type="submit">Send</button>
+          </form>
+          <p class="muted small" id="send-note" hidden></p>
+          <p class="error" id="send-error" role="alert"></p>
+        </div>
+      </section>
+    </div>
+
+    <dialog id="report-dialog" class="modal" aria-labelledby="report-title">
+      <form id="report-form" novalidate>
+        <div class="modal-head">
+          <h2 id="report-title">Report message</h2>
+          <button type="button" class="small secondary" id="close-report" aria-label="Close">✕</button>
+        </div>
+        <blockquote class="quote" id="report-quote"></blockquote>
+        <div class="field">
+          <label for="report-reason">What's wrong with it? (optional)</label>
+          <textarea id="report-reason" maxlength="300"></textarea>
+        </div>
+        <p class="muted small">The site admins will see this message, who sent it and the few messages before it.</p>
+        <button type="submit">Send report</button>
+        <p class="error" role="alert" id="report-error"></p>
+      </form>
+    </dialog>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const params = new URLSearchParams(location.search);
+    let me = null;
+    let current = null;      // open conversation id
+    let currentChat = null;  // its details
+    let lastIds = "";        // message ids drawn, to avoid redrawing when nothing changed
+    let reporting = null;
+
+    const KIND_LABEL = { dm: "Direct message", team: "Team chat", match: "Match chat" };
+    const shortTime = (ms) => {
+      const d = new Date(ms), now = new Date();
+      return d.toDateString() === now.toDateString()
+        ? d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+        : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    };
+
+    function chatTitle(c) {
+      if (c.kind === "dm") return c.other_username || "Deleted player";
+      if (c.kind === "team") return `${c.team_name} team chat`;
+      return `${c.team1_tag || "TBD"} vs ${c.team2_tag || "TBD"}`;
+    }
+    function chatIcon(c) {
+      if (c.kind === "dm") return picture("user", c.other_id, c.other_avatar_at, c.other_username, 36);
+      if (c.kind === "team") return picture("team", c.team_id, c.team_logo_at, c.team_tag, 36);
+      return el("span", { class: "pic empty chat-vs", style: "width:36px;height:36px;font-size:11px", "aria-hidden": "true" }, "VS");
+    }
+
+    async function loadList() {
+      const d = await api("/chats");
+      $("banned-note").hidden = !d.banned;
+      $("banned-note").textContent = d.banned ? "You're banned, so you can read messages but can't send them until your ban ends." : "";
+      $("no-chats").hidden = d.chats.length > 0;
+      $("chats").replaceChildren(...d.chats.map((c) => el("li", {},
+        el("a", { href: `/inbox?c=${c.id}`, class: `chat-item${c.id === current ? " active" : ""}${c.unread ? " unread" : ""}`, onclick: (e) => { e.preventDefault(); openChat(c.id); } },
+          chatIcon(c),
+          el("div", { class: "chat-text" },
+            el("div", { class: "chat-top" }, el("strong", {}, chatTitle(c)),
+              c.last_message_at ? el("span", { class: "muted small" }, shortTime(c.last_message_at)) : null),
+            el("div", { class: "muted small chat-preview" },
+              c.last_body ? `${c.last_sender === me.user.username ? "You" : c.last_sender}: ${c.last_body}` : c.last_message_at ? "Message deleted" : c.kind === "match" ? `${c.event_name} · no messages yet` : `${KIND_LABEL[c.kind]} · no messages yet`)),
+          c.unread ? el("span", { class: "count" }, c.unread > 99 ? "99+" : String(c.unread)) : null))));
+    }
+
+    function drawMessages(list) {
+      const box = $("messages");
+      const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+      if (!list.length) {
+        box.replaceChildren(el("p", { class: "muted" }, "No messages yet. Say hello."));
+        return;
+      }
+      let lastDay = "";
+      const items = [];
+      for (const m of list) {
+        const day = new Date(m.created_at).toDateString();
+        if (day !== lastDay) {
+          items.push(el("div", { class: "day" }, new Date(m.created_at).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })));
+          lastDay = day;
+        }
+        const tools = [];
+        if (!m.deleted && m.mine) tools.push(el("button", { type: "button", class: "link-button", onclick: () => removeMessage(m.id) }, "Delete"));
+        if (!m.deleted && !m.mine) tools.push(el("button", { type: "button", class: "link-button", onclick: () => openReport(m) }, "Report"));
+        items.push(el("div", { class: `msg${m.mine ? " mine" : ""}` },
+          m.mine ? null : picture("user", m.sender.id, m.sender.avatar_at, m.sender.username, 28),
+          el("div", { class: "bubble" },
+            el("div", { class: "msg-meta" }, m.mine ? "You" : playerLink(m.sender.username), " · ",
+              new Date(m.created_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }), ...tools.flatMap((t) => [" · ", t])),
+            m.deleted ? el("div", { class: "muted deleted" }, "Message deleted") : el("div", { class: "msg-body" }, m.body))));
+      }
+      box.replaceChildren(...items);
+      if (atBottom || box.dataset.fresh) { box.scrollTop = box.scrollHeight; delete box.dataset.fresh; }
+    }
+
+    async function loadChat(force) {
+      if (!current) return;
+      const d = await api(`/chats/${current}`);
+      currentChat = d.chat;
+      const ids = d.messages.map((m) => `${m.id}${m.deleted ? "d" : ""}`).join(",");
+      $("t-title").replaceChildren(d.chat.link ? el("a", { href: d.chat.link }, d.chat.title) : d.chat.title);
+      $("t-sub").textContent = d.chat.subtitle;
+      const actions = [];
+      if (d.chat.kind === "dm" && d.chat.other) {
+        actions.push(el("button", { type: "button", class: "small secondary", onclick: () => toggleBlock(d.chat) }, d.chat.blocked.by_me ? "Unblock" : "Block"));
+      }
+      $("t-actions").replaceChildren(...actions);
+      $("send").hidden = !d.chat.can_send;
+      $("send-note").hidden = !d.chat.send_note;
+      $("send-note").textContent = d.chat.send_note || "";
+      if (force || ids !== lastIds) drawMessages(d.messages);
+      lastIds = ids;
+    }
+
+    async function openChat(id) {
+      current = id;
+      lastIds = "";
+      $("send-error").textContent = "";
+      history.replaceState(null, "", `/inbox?c=${id}`);
+      document.body.classList.add("chat-open");
+      $("pick").hidden = true;
+      $("thread").hidden = false;
+      $("messages").dataset.fresh = "1";
+      try {
+        await loadChat(true);
+      } catch (err) {
+        $("page-error").textContent = err.message;
+        closeChat();
+      }
+      await loadList();
+      refreshNav();
+    }
+    function closeChat() {
+      current = null;
+      document.body.classList.remove("chat-open");
+      $("thread").hidden = true;
+      $("pick").hidden = false;
+      history.replaceState(null, "", "/inbox");
+    }
+    async function refreshNav() {
+      me = await getMe();
+      if (me) renderNav(me);
+    }
+
+    async function removeMessage(id) {
+      try {
+        await api(`/messages/${id}`, { method: "DELETE" });
+        await loadChat(true);
+      } catch (err) { $("send-error").textContent = err.message; }
+    }
+
+    async function toggleBlock(chat) {
+      $("page-notice").textContent = $("page-error").textContent = "";
+      try {
+        if (chat.blocked.by_me) {
+          await api(`/blocks/${encodeURIComponent(chat.other.username)}`, { method: "DELETE" });
+          $("page-notice").textContent = `You unblocked ${chat.other.username}.`;
+        } else {
+          await api("/blocks", { method: "POST", body: { username: chat.other.username } });
+          $("page-notice").textContent = `You blocked ${chat.other.username}. Neither of you can send direct messages to the other until you unblock them.`;
+        }
+        await loadChat(true);
+      } catch (err) { $("page-error").textContent = err.message; }
+    }
+
+    function openReport(m) {
+      reporting = m;
+      $("report-quote").textContent = `${m.sender.username}: ${m.body}`;
+      $("report-reason").value = "";
+      $("report-error").textContent = "";
+      $("report-dialog").showModal();
+    }
+    $("close-report").addEventListener("click", () => $("report-dialog").close());
+    $("report-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        await api(`/messages/${reporting.id}/report`, { method: "POST", body: { reason: $("report-reason").value } });
+        $("report-dialog").close();
+        $("page-notice").textContent = "Thanks. The site admins will look at that message.";
+      } catch (err) { $("report-error").textContent = err.message; }
+    });
+
+    $("send").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = $("body").value.trim();
+      if (!body) return;
+      $("send-error").textContent = "";
+      const button = e.target.querySelector("button");
+      button.disabled = true;
+      try {
+        await api(`/chats/${current}/messages`, { method: "POST", body: { body } });
+        $("body").value = "";
+        $("messages").dataset.fresh = "1";
+        await loadChat(true);
+        await loadList();
+      } catch (err) { $("send-error").textContent = err.message; }
+      finally { button.disabled = false; $("body").focus(); }
+    });
+    // Enter sends, Shift+Enter adds a new line.
+    $("body").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("send").requestSubmit(); }
+    });
+    $("back").addEventListener("click", (e) => { e.preventDefault(); closeChat(); loadList(); });
+
+    $("new-dm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("new-dm-error").textContent = "";
+      const username = $("new-dm-name").value.trim();
+      if (!username) return;
+      try {
+        const { id } = await api("/chats/dm", { method: "POST", body: { username } });
+        $("new-dm-name").value = "";
+        await openChat(id);
+        $("body").focus();
+      } catch (err) { $("new-dm-error").textContent = err.message; }
+    });
+
+    (async () => {
+      me = await requireLogin();
+      renderNav(me);
+      try {
+        // Links from profiles, team pages and matches.
+        let id = Number(params.get("c")) || null;
+        if (params.get("to")) id = (await api("/chats/dm", { method: "POST", body: { username: params.get("to") } })).id;
+        else if (params.get("team")) id = (await api(`/chats/team/${encodeURIComponent(params.get("team"))}`)).id;
+        else if (params.get("match")) id = (await api(`/chats/match/${encodeURIComponent(params.get("match"))}`)).id;
+        await loadList();
+        if (id) await openChat(id);
+      } catch (err) { $("page-error").textContent = err.message; await loadList().catch(() => {}); }
+      // Check for new messages every 10 seconds while the page is open.
+      setInterval(async () => {
+        if (document.hidden) return;
+        try { await loadChat(false); await loadList(); } catch { /* try again next time */ }
+      }, 10000);
+    })();
+  </script>
+</body>
+</html>
