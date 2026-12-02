@@ -44,10 +44,6 @@
             <input id="name" name="name" required minlength="3" maxlength="60" placeholder="Friday Night 4v4 Cup">
           </div>
           <div class="field">
-            <label for="game">Game (optional)</label>
-            <input id="game" name="game" maxlength="60" placeholder="e.g. Black Ops 7, Hardpoint">
-          </div>
-          <div class="field">
             <label for="starts_at">Start date and time (optional)</label>
             <input id="starts_at" name="starts_at" type="datetime-local">
           </div>
@@ -146,7 +142,7 @@
     document.getElementById("name").placeholder = pageKind === "league" ? "Winter 4v4 League" : "Friday Night 4v4 Cup";
 
     function eventItem(e) {
-      const bits = [e.game, e.max_teams ? `${e.team_count}/${e.max_teams} teams` : `${e.team_count} teams`,
+      const bits = [e.max_teams ? `${e.team_count}/${e.max_teams} teams` : `${e.team_count} teams`,
         e.kind === "league" && e.groups > 1 ? `${e.groups} groups` : null,
         e.kind === "league" && e.playoff_format !== "none" ? `${e.playoff_format === "double" ? "double" : "single"} elimination playoffs` : null, `best of ${e.best_of}`,
         e.starts_at ? `starts ${formatDateTime(e.starts_at)}` : null, `hosted by ${e.organizer}`].filter(Boolean);
@@ -233,7 +229,7 @@
     handleForm(document.getElementById("create-event"), async (f) => {
       const league = f.kind === "league";
       const body = {
-        kind: f.kind, name: f.name, game: f.game, description: f.description,
+        kind: f.kind, name: f.name, description: f.description,
         max_teams: Number(f.max_teams), best_of: Number(f.best_of),
         starts_at: f.starts_at ? new Date(f.starts_at).getTime() : null,
       };

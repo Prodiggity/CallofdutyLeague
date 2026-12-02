@@ -342,7 +342,7 @@
         event.final_best_of && event.final_best_of !== event.best_of
           ? `${event.playoff_format === "double" ? "grand final" : "final"} best of ${event.final_best_of}` : null,
       ] : [];
-      document.getElementById("sub").textContent = [EVENT_KIND[event.kind], event.game, `best of ${event.best_of}`, ...leagueBits,
+      document.getElementById("sub").textContent = [EVENT_KIND[event.kind], `best of ${event.best_of}`, ...leagueBits,
         event.starts_at ? `starts ${formatDateTime(event.starts_at)}` : null, `hosted by ${event.organizer}`].filter(Boolean).join(" · ");
       document.getElementById("description").textContent = event.description;
 
