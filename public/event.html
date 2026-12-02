@@ -38,7 +38,7 @@
 
       <div class="card" id="attention-card" hidden>
         <h2>Needs a decision</h2>
-        <p class="muted small">Captains disagree on these scores. Set the final score to settle them.</p>
+        <p class="muted small">The two teams disagree on these scores. Open each match to set the final score.</p>
         <div id="attention" class="match-grid"></div>
       </div>
 
@@ -163,23 +163,6 @@
       return t ? [picture("team", t.id, t.logo_at, t.tag, 22), el("span", { class: "tag" }, t.tag), el("span", { class: "tname", title: t.name }, t.name)] : ["Disbanded team"];
     }
 
-    /** Both teams' active rosters with in-game names, to check who is in the lobby. */
-    function lineups(m) {
-      const team = (id) => {
-        const t = data.teams.find((x) => x.id === id);
-        const players = (data.rosters || {})[id] || [];
-        return el("div", {},
-          el("strong", {}, t ? t.tag : "?"),
-          players.length
-            ? el("ul", { class: "lineup" }, ...players.map((p) => el("li", {},
-                p.ign ? el("span", {}, p.ign) : el("span", { class: "muted" }, "no in-game name"),
-                el("span", { class: "muted" }, " (", playerLink(p.username), p.role === "sub" ? ", sub)" : ")"))))
-            : el("p", { class: "muted small" }, "No active roster set."));
-      };
-      return el("details", { class: "lineups" }, el("summary", {}, "Lineups (in-game names)"),
-        el("div", { class: "lineup-grid" }, team(m.team1_id), team(m.team2_id)));
-    }
-
     function matchBox(m) {
       const { event, viewer } = data;
       const side = (teamId, score) => {
@@ -192,70 +175,33 @@
       const box = el("div", { class: "match" + (m.disputed ? " disputed" : "") }, side(m.team1_id, m.score1), side(m.team2_id, m.score2));
       const playable = !m.is_bye && m.team1_id !== null && m.team2_id !== null && event.status !== "registration";
       if (!playable) return box;
-      if (!isSolo()) box.append(lineups(m)); // 1v1: the two names already say who plays
-      const inMatch = viewer.member_team_ids.includes(m.team1_id) || viewer.member_team_ids.includes(m.team2_id);
-      if (inMatch || viewer.match_chat_official) {
-        box.append(el("div", { class: "actions" }, el("a", { class: "button small secondary", href: `/inbox?match=${m.id}` }, "Match chat")));
-      }
+      // Everything about a match (lineups, Team A/B, map veto, map scores, subs, chat) is on its own page.
       const tagOf = (id) => { const t = data.teams.find((x) => x.id === id); return t ? (t.solo_user_id ? t.name : t.tag) : "?"; };
       const t1 = tagOf(m.team1_id), t2 = tagOf(m.team2_id);
       const fmt = (a, b) => `${t1} ${a}–${b} ${t2}`;
-      const isFinal = m.stage === "playoff" && (m.bracket === "GF" || m.label === "Final");
-      const bestOf = isFinal && event.final_best_of ? event.final_best_of : event.best_of;
-      const scoreInputs = (v1, v2) => {
-        const a = el("input", { type: "number", min: 0, max: bestOf, value: v1 ?? "", placeholder: t1, "aria-label": `${t1} maps won` });
-        const b = el("input", { type: "number", min: 0, max: bestOf, value: v2 ?? "", placeholder: t2, "aria-label": `${t2} maps won` });
-        return [a, b, () => ({ score1: Number(a.value), score2: Number(b.value) })];
-      };
-
-      // What the captains have reported so far.
       if (m.status === "pending" && m.report_team_id !== null) {
         const other = m.report_team_id === m.team1_id ? t2 : t1;
         box.append(el("div", { class: m.disputed ? "report error" : "report muted" },
           m.disputed
-            ? `Disputed. ${tagOf(m.report_team_id)} says ${fmt(m.report_score1, m.report_score2)}, ${other} says ${fmt(m.counter_score1, m.counter_score2)}. The host will settle it.`
+            ? `Disputed: ${tagOf(m.report_team_id)} says ${fmt(m.report_score1, m.report_score2)}, ${other} says ${fmt(m.counter_score1, m.counter_score2)}.`
             : `${tagOf(m.report_team_id)} reported ${fmt(m.report_score1, m.report_score2)}. Waiting for ${other} to confirm.`));
+      } else if (m.status === "pending" && m.veto) {
+        box.append(el("div", { class: "report muted" }, m.veto === "done" ? "Map veto done." : "Map veto in progress."));
       }
-
-      // Captain of one of the two teams: report, confirm or dispute.
-      const myTeam = myReportTeams().find((t) => t.id === m.team1_id || t.id === m.team2_id);
-      if (myTeam && m.status === "pending" && event.status === "in_progress") {
-        const theirReport = m.report_team_id !== null && m.report_team_id !== myTeam.id;
-        const [a, b, val] = scoreInputs(null, null);
-        const report = () => act(async () => {
-          const r = await api(`/matches/${m.id}/report`, { method: "POST", body: val() });
-          if (r.state === "disputed") alertBox("Your score doesn't match theirs, so the host has been asked to settle it.");
-        });
-        if (theirReport && !m.disputed) {
-          box.append(el("div", { class: "actions" },
-            el("button", { class: "small", type: "button", onclick: () =>
-              act(() => api(`/matches/${m.id}/report`, { method: "POST", body: { score1: m.report_score1, score2: m.report_score2 } })) },
-              `Confirm ${m.report_score1}–${m.report_score2}`)),
-            el("div", { class: "actions" }, el("span", { class: "muted" }, "Wrong?"), a, "–", b,
-              el("button", { class: "small secondary", type: "button", onclick: report }, "Report different score")));
-        } else {
-          box.append(el("div", { class: "actions" }, a, "–", b,
-            el("button", { class: "small", type: "button", onclick: report },
-              m.report_team_id !== null ? "Change report" : "Report score")));
-        }
-      }
-
-      // Host or admin: enter, correct or clear any result.
-      const involved = viewer.member_team_ids.includes(m.team1_id) || viewer.member_team_ids.includes(m.team2_id);
-      if (viewer.can_manage && involved) {
-        box.append(el("div", { class: "actions host muted" }, "You play in this match, so another host or event admin sets its final score."));
-      } else if (viewer.can_manage) {
-        const [a, b, val] = scoreInputs(m.score1 ?? m.report_score1, m.score2 ?? m.report_score2);
-        box.append(el("div", { class: "actions host" }, el("span", { class: "muted" }, "Host:"), a, "–", b,
-          el("button", { class: "small", type: "button", onclick: () =>
-            act(() => api(`/matches/${m.id}/result`, { method: "POST", body: val() })) },
-            m.status === "completed" ? "Update" : "Set final score"),
-          m.status === "completed" || m.report_team_id !== null
-            ? el("button", { class: "small secondary", type: "button", onclick: () =>
-                act(() => api(`/matches/${m.id}/result`, { method: "DELETE" })) }, "Clear")
-            : null));
-      }
+      const my = myReportSide(m);
+      const needsMe = m.status === "pending" && event.status === "in_progress" &&
+        ((my !== null && m.report_team_id !== my) || (viewer.can_manage && m.disputed));
+      box.append(el("div", { class: "actions" },
+        el("a", { class: "button small" + (needsMe ? "" : " secondary"), href: `/match?id=${m.id}` },
+          m.status === "completed" ? "Match details" : needsMe ? (m.disputed && viewer.can_manage ? "Settle score" : "Open match") : "View match")));
       return box;
+    }
+
+    /** Which of the two teams in a match the viewer runs (owner, captain, coach or their own 1v1 entry). */
+    function myReportSide(m) {
+      const v = data.viewer;
+      const ids = [...(v.lead_team_ids || []), ...(v.solo_entry_id ? [v.solo_entry_id] : [])];
+      return ids.find((id) => id === m.team1_id || id === m.team2_id) ?? null;
     }
 
     /** League play: one week at a time, all groups or one group. Tournament: the bracket. */
@@ -629,7 +575,7 @@
           (event.kind === "league"
             ? (event.groups > 1 ? `Teams are split into ${event.groups} groups at random and each group's` : "The full") + " schedule is created."
             : "Seeds are drawn at random and the bracket is created.") + " Teams can't join or leave after that.",
-        in_progress: "The two teams in each match (owner or captain) report the score and confirm each other's report. " +
+        in_progress: "On each match page the two teams (owner, captain or coach) do the map veto, then report the score map by map and confirm each other's report. " +
           "You can set or correct scores and settle disputes, except in matches your own team plays. Add a neutral event admin for those." +
           (event.kind === "tournament" ? " Winners move on through the bracket automatically."
             : event.playoff_format === "none" ? " The table updates automatically."

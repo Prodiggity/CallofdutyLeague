@@ -6,6 +6,7 @@ import { fail, readJson } from "./util";
 import { dependents, doubleElimination, finalMatch, resolvePlayoffs, singleElimination, srcToText } from "./playoffs";
 import type { PMatch, PlanMatch } from "./playoffs";
 import { GAME_MODES } from "./rules";
+import { vetoSummary } from "./veto";
 
 // Leagues: teams are split into one or more groups; every team plays every other team in its group
 // once, ranked in a standings table per group. A league can end with playoffs (single or double
@@ -30,7 +31,7 @@ export const LIMITS: Record<"league" | "tournament", { min: number; max: number 
 type Kind = "league" | "tournament";
 type Status = "registration" | "in_progress" | "completed";
 
-interface EventRow {
+export interface EventRow {
   id: number;
   kind: Kind;
   name: string;
@@ -55,7 +56,7 @@ interface EventRow {
   team_size: number; // players per side: 4 (leagues always), or 3, 2 or 1 for tournaments
 }
 
-interface MatchRow {
+export interface MatchRow {
   id: number;
   event_id: number;
   round: number;
@@ -83,6 +84,12 @@ interface MatchRow {
   label: string | null;
   team1_src: string | null;
   team2_src: string | null;
+  team_a_id: number | null;
+  ab_how: string | null;
+  veto: string | null;
+  map_scores: string | null;
+  report_maps: string | null;
+  counter_maps: string | null;
 }
 
 export const events = new Hono<AppEnv>();
@@ -102,14 +109,14 @@ function isOwner(user: User | null, event: EventRow) {
   return !!user && (event.organizer_id === user.id || user.is_admin);
 }
 
-async function isEventAdmin(c: Context<AppEnv>, user: User | null, event: EventRow) {
+export async function isEventAdmin(c: Context<AppEnv>, user: User | null, event: EventRow) {
   if (!user) return false;
   const r = await c.env.DB.prepare("SELECT 1 AS x FROM event_admins WHERE event_id = ? AND user_id = ?").bind(event.id, user.id).first();
   return !!r;
 }
 
 /** Host, site admin, or one of this event's admins: can start it, remove teams and set or settle scores. */
-async function canManage(c: Context<AppEnv>, user: User | null, event: EventRow) {
+export async function canManage(c: Context<AppEnv>, user: User | null, event: EventRow) {
   return isOwner(user, event) || (await isEventAdmin(c, user, event));
 }
 
@@ -120,7 +127,7 @@ function idParam(c: Context<AppEnv>, name: string): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
-async function getEvent(c: Context<AppEnv>, id: number | null) {
+export async function getEvent(c: Context<AppEnv>, id: number | null) {
   if (!id) return null;
   return c.env.DB.prepare("SELECT * FROM events WHERE id = ?").bind(id).first<EventRow>();
 }
@@ -502,7 +509,12 @@ events.get("/events/:id", async (c) => {
     event: { ...event, organizer: organizer?.username ?? "unknown" },
     event_admins: admins.results,
     teams,
-    matches: matches.map((m) => ({ ...m, is_bye: !!m.is_bye, disputed: !!m.disputed })),
+    matches: matches.map(({ veto, report_maps, counter_maps, map_scores, ...m }) => ({
+      ...m,
+      is_bye: !!m.is_bye,
+      disputed: !!m.disputed,
+      veto: vetoSummary(veto),
+    })),
     rosters,
     standings: event.kind === "league" && event.status !== "registration" ? computeStandings([...registered], groupStage(matches)) : null,
     group_standings:
@@ -516,6 +528,15 @@ events.get("/events/:id", async (c) => {
       // The host and event admins can read the match chats (site admins only see reported messages).
       match_chat_official: !!user && (event.organizer_id === user.id || (await isEventAdmin(c, user, event))),
       member_team_ids: memberOf.results.map((r) => r.team_id),
+      // Teams the viewer runs matches for (owner, captain or coach), for "your turn" hints.
+      lead_team_ids: user
+        ? (
+            await db
+              .prepare("SELECT id FROM teams WHERE owner_id = ?1 OR captain_id = ?1 OR coach_id = ?1")
+              .bind(user.id)
+              .all<{ id: number }>()
+          ).results.map((t) => t.id)
+        : [],
       captain_teams: myTeams.results.map((t) => ({ ...t, registered: registered.has(t.id), starters: starters[t.id] ?? [] })),
       // 1v1: whether the viewer has entered on their own, and their entry's id.
       solo_entry_id: soloId !== undefined && registered.has(soloId) ? soloId : null,
@@ -763,15 +784,18 @@ events.post("/events/:id/start", requireUser, async (c) => {
 // captain to confirm it; if they report a different score instead, the match is flagged as
 // disputed. The host (organizer) or an admin can enter, correct or clear any result.
 
-const CLEAR_REPORT = "report_team_id = NULL, report_score1 = NULL, report_score2 = NULL, report_at = NULL, counter_score1 = NULL, counter_score2 = NULL, disputed = 0";
+const CLEAR_REPORT =
+  "report_team_id = NULL, report_score1 = NULL, report_score2 = NULL, report_at = NULL, counter_score1 = NULL, counter_score2 = NULL, disputed = 0, report_maps = NULL, counter_maps = NULL";
+/** Team A/B and the map veto belong to the two teams in a match; they start over if a team changes. */
+const CLEAR_SETUP = "team_a_id = NULL, ab_how = NULL, veto = NULL";
 
-class ResultError extends Error {
+export class ResultError extends Error {
   constructor(public status: 400 | 403 | 404 | 409, message: string) {
     super(message);
   }
 }
 
-async function loadMatch(c: Context<AppEnv>) {
+export async function loadMatch(c: Context<AppEnv>) {
   const matchId = idParam(c, "id");
   const db = c.env.DB;
   const match = matchId ? await db.prepare("SELECT * FROM matches WHERE id = ?").bind(matchId).first<MatchRow>() : null;
@@ -785,6 +809,41 @@ async function loadMatch(c: Context<AppEnv>) {
 export function bestOfFor(event: Pick<EventRow, "best_of" | "final_best_of">, match: Pick<MatchRow, "stage" | "bracket" | "label">) {
   const isFinal = match.stage === "playoff" && (match.bracket === "GF" || match.label === "Final");
   return isFinal && event.final_best_of ? event.final_best_of : event.best_of;
+}
+
+/**
+ * Map-by-map scores ([team1, team2] for each map played, in order). Each map needs a winner, and
+ * the series must end on the map where one team reaches the wins it needs (3 in a best of 5), so
+ * maps after that can't have scores. Returns the series score and the maps.
+ */
+export function checkMaps(event: EventRow, match: MatchRow, raw: unknown) {
+  const bestOf = bestOfFor(event, match);
+  const toWin = Math.ceil(bestOf / 2);
+  if (!Array.isArray(raw) || !raw.length) throw new ResultError(400, "Enter the score for each map played.");
+  const maps = raw.map((m, i) => {
+    const pair = Array.isArray(m) ? m.map(Number) : [];
+    if (pair.length !== 2 || !pair.every((x) => Number.isInteger(x) && x >= 0 && x <= 9999))
+      throw new ResultError(400, `Map ${i + 1}: enter both teams' scores as whole numbers.`);
+    if (pair[0] === pair[1]) throw new ResultError(400, `Map ${i + 1} can't be a tie. One team has to win each map.`);
+    return pair as [number, number];
+  });
+  let w1 = 0;
+  let w2 = 0;
+  maps.forEach(([a, b], i) => {
+    if (w1 === toWin || w2 === toWin) throw new ResultError(400, `The series was already over after map ${i}, so only ${i} maps count.`);
+    if (a > b) w1++;
+    else w2++;
+  });
+  if (w1 !== toWin && w2 !== toWin)
+    throw new ResultError(400, `This is a best of ${bestOf}, so keep entering maps until a team has won ${toWin}.`);
+  return { s1: w1, s2: w2, maps };
+}
+
+/** A reported or entered score: map by map (body.maps) or just the series score (score1, score2). */
+function readScore(event: EventRow, match: MatchRow, body: Record<string, unknown>) {
+  if (body.maps !== undefined && body.maps !== null) return checkMaps(event, match, body.maps);
+  const [s1, s2] = checkScore(event, match, body);
+  return { s1, s2, maps: null as [number, number][] | null };
 }
 
 /** Checks a score is a valid finished series for this match, e.g. 3-1 in a best of 5. */
@@ -828,7 +887,10 @@ async function applyResult(c: Context<AppEnv>, event: EventRow, match: MatchRow,
       if (next.status === "completed" && winner !== match.winner_id)
         throw new ResultError(409, "The winner has already played their next match. Clear that result first.");
       const column = match.slot % 2 === 0 ? "team1_id" : "team2_id";
-      statements.push(db.prepare(`UPDATE matches SET ${column} = ?, updated_at = ? WHERE id = ?`).bind(winner, now, next.id));
+      const changed = (match.slot % 2 === 0 ? next.team1_id : next.team2_id) !== winner;
+      statements.push(
+        db.prepare(`UPDATE matches SET ${column} = ?, updated_at = ?${changed ? `, ${CLEAR_SETUP}` : ""} WHERE id = ?`).bind(winner, now, next.id),
+      );
     } else {
       // That was the final.
       statements.push(db.prepare("UPDATE events SET status = 'completed', champion_id = ? WHERE id = ?").bind(winner, event.id));
@@ -854,6 +916,8 @@ async function unlockGroupStage(c: Context<AppEnv>, event: EventRow, match: Matc
   if (played)
     throw new ResultError(409, "The playoffs have started, so league results are locked. Clear the playoff results first if this one is wrong.");
   return [
+    db.prepare("DELETE FROM match_subs WHERE match_id IN (SELECT id FROM matches WHERE event_id = ? AND stage = 'playoff')").bind(event.id),
+    db.prepare("DELETE FROM match_players WHERE match_id IN (SELECT id FROM matches WHERE event_id = ? AND stage = 'playoff')").bind(event.id),
     db.prepare("DELETE FROM matches WHERE event_id = ? AND stage = 'playoff'").bind(event.id),
     db.prepare("UPDATE events SET phase = 'group' WHERE id = ?").bind(event.id),
   ];
@@ -912,7 +976,7 @@ async function changePlayoffResult(
       db
         .prepare(
           `UPDATE matches SET team1_id = ?, team2_id = ?, status = ?, winner_id = ?, is_bye = ?, score1 = ?, score2 = ?, updated_at = ?
-           ${teamsChanged ? `, ${CLEAR_REPORT}` : ""} WHERE id = ?`,
+           ${teamsChanged ? `, ${CLEAR_REPORT}, ${CLEAR_SETUP}` : ""} WHERE id = ?`,
         )
         .bind(m.team1_id, m.team2_id, m.status, m.winner_id, m.is_bye, m.score1, m.score2, now, m.id),
     );
@@ -927,7 +991,7 @@ async function changePlayoffResult(
   await db.batch(statements);
 }
 
-function handle(fn: (c: Context<AppEnv>) => Promise<Response>) {
+export function handle(fn: (c: Context<AppEnv>) => Promise<Response>) {
   return async (c: Context<AppEnv>) => {
     try {
       return await fn(c);
@@ -939,7 +1003,7 @@ function handle(fn: (c: Context<AppEnv>) => Promise<Response>) {
 }
 
 /** Settling scores must be neutral: nobody on either team in the match can set or clear its result. */
-async function checkNeutral(c: Context<AppEnv>, match: MatchRow) {
+export async function checkNeutral(c: Context<AppEnv>, match: MatchRow) {
   const user = c.get("user")!;
   const r = await c.env.DB.prepare(
     `SELECT 1 AS x FROM team_members WHERE user_id = ?1 AND team_id IN (?2, ?3)
@@ -960,8 +1024,9 @@ events.post(
     if (!(await canManage(c, c.get("user"), event))) return fail(c, 403, "Only the host or an event admin can enter results directly.");
     checkPlayable(event, match);
     await checkNeutral(c, match);
-    const [s1, s2] = checkScore(event, match, await readJson(c));
+    const { s1, s2, maps } = readScore(event, match, await readJson(c));
     await applyResult(c, event, match, s1, s2);
+    await afterResult(c, event, match.id, maps);
     return c.json({ ok: true });
   }),
 );
@@ -980,36 +1045,39 @@ events.post(
     if (match.status === "completed") return fail(c, 409, "This match already has a final score. Ask the host if it's wrong.");
 
     const db = c.env.DB;
-    const captainRows = await db
-      .prepare("SELECT id FROM teams WHERE (owner_id = ? OR captain_id = ?) AND id IN (?, ?)")
-      .bind(user.id, user.id, match.team1_id, match.team2_id)
-      .all<{ id: number }>();
-    if (!captainRows.results.length) return fail(c, 403, "Only the owners and captains of the two teams in this match can report its score.");
-    const myTeam = captainRows.results[0].id;
+    const leads = await leadTeams(db, user.id, match);
+    if (!leads.length) return fail(c, 403, "Only the owners, captains and coaches of the two teams in this match can report its score.");
+    const myTeam = leads[0];
+    const captainRows = { results: leads };
 
-    const [s1, s2] = checkScore(event, match, await readJson(c));
+    const { s1, s2, maps } = readScore(event, match, await readJson(c));
+    const mapsJson = maps ? JSON.stringify(maps) : null;
     const now = Date.now();
 
     if (match.report_team_id === null || match.report_team_id === myTeam || captainRows.results.length === 2) {
       // First report, or the same captain changing their own report: wait for the other captain.
       await db
         .prepare(
-          `UPDATE matches SET ${CLEAR_REPORT}, report_team_id = ?, report_score1 = ?, report_score2 = ?, report_at = ?, updated_at = ?
+          `UPDATE matches SET ${CLEAR_REPORT}, report_team_id = ?, report_score1 = ?, report_score2 = ?, report_maps = ?, report_at = ?, updated_at = ?
             WHERE id = ? AND status = 'pending'`,
         )
-        .bind(myTeam, s1, s2, now, now, match.id)
+        .bind(myTeam, s1, s2, mapsJson, now, now, match.id)
         .run();
       return c.json({ ok: true, state: "waiting" });
     }
 
     // The other captain already reported.
-    if (match.report_score1 === s1 && match.report_score2 === s2) {
+    // With map scores on both sides every map has to match; otherwise the series score does.
+    const sameMaps = !mapsJson || !match.report_maps || mapsJson === match.report_maps;
+    if (match.report_score1 === s1 && match.report_score2 === s2 && sameMaps) {
+      const reportMaps = match.report_maps;
       await applyResult(c, event, match, s1, s2);
+      await afterResult(c, event, match.id, maps ?? (reportMaps ? JSON.parse(reportMaps) : null));
       return c.json({ ok: true, state: "confirmed" });
     }
     await db
-      .prepare("UPDATE matches SET counter_score1 = ?, counter_score2 = ?, disputed = 1, updated_at = ? WHERE id = ?")
-      .bind(s1, s2, now, match.id)
+      .prepare("UPDATE matches SET counter_score1 = ?, counter_score2 = ?, counter_maps = ?, disputed = 1, updated_at = ? WHERE id = ?")
+      .bind(s1, s2, mapsJson, now, match.id)
       .run();
     if (!match.disputed) await notifyDispute(c, event, match);
     return c.json({ ok: true, state: "disputed" });
@@ -1017,7 +1085,7 @@ events.post(
 );
 
 /** "Week 3", "Round 2" or a playoff match's name, for messages. */
-function matchWhere(kind: string, m: Pick<MatchRow, "stage" | "label" | "week" | "round">) {
+export function matchWhere(kind: string, m: Pick<MatchRow, "stage" | "label" | "week" | "round">) {
   if (m.stage === "playoff") return m.label ?? "Playoffs";
   return kind === "league" ? `Week ${m.week ?? m.round}` : `Round ${m.round}`;
 }
@@ -1096,6 +1164,7 @@ events.delete(
     if (match.is_bye) return fail(c, 400, "There's no result to clear.");
     if (match.stage === "playoff") {
       await changePlayoffResult(c, event, match, null);
+      await afterResult(c, event, null, null);
       return c.json({ ok: true });
     }
     const statements = [
@@ -1112,7 +1181,7 @@ events.delete(
       if (next) {
         if (next.status === "completed") return fail(c, 409, "The winner has already played their next match. Clear that result first.");
         const column = match.slot % 2 === 0 ? "team1_id" : "team2_id";
-        statements.push(db.prepare(`UPDATE matches SET ${column} = NULL, updated_at = ? WHERE id = ?`).bind(now, next.id));
+        statements.push(db.prepare(`UPDATE matches SET ${column} = NULL, updated_at = ?, ${CLEAR_SETUP} WHERE id = ?`).bind(now, next.id));
       } else {
         statements.push(db.prepare("UPDATE events SET status = 'in_progress', champion_id = NULL WHERE id = ?").bind(event.id));
       }
@@ -1121,6 +1190,7 @@ events.delete(
       await db.batch(statements);
       await refreshLeagueStatus(c, event.id);
     }
+    await afterResult(c, event, null, null);
     return c.json({ ok: true });
   }),
 );
@@ -1134,13 +1204,13 @@ export async function matchesToReport(db: D1Database, userId: number) {
               m.report_team_id, m.disputed
          FROM matches m
          JOIN events e ON e.id = m.event_id AND e.status = 'in_progress'
-         JOIN teams mine ON (mine.owner_id = ? OR mine.captain_id = ?) AND mine.id IN (m.team1_id, m.team2_id)
+         JOIN teams mine ON (mine.owner_id = ?1 OR mine.captain_id = ?1 OR mine.coach_id = ?1) AND mine.id IN (m.team1_id, m.team2_id)
          JOIN teams opp ON opp.id IN (m.team1_id, m.team2_id) AND opp.id != mine.id
         WHERE m.status = 'pending' AND m.is_bye = 0
         ORDER BY e.id, m.round, m.slot
         LIMIT 50`,
     )
-    .bind(userId, userId)
+    .bind(userId)
     .all<{ id: number; round: number; week: number | null; stage: MatchRow["stage"]; label: string | null; event_id: number; event_name: string; kind: string; my_team_id: number; my_team: string; opponent: string; report_team_id: number | null; disputed: number }>();
   return r.results.map((m) => ({
     ...m,
@@ -1180,8 +1250,17 @@ async function refreshLeagueStatus(c: Context<AppEnv>, eventId: number) {
     .bind(event.id)
     .run();
   if (!claim.meta.changes) return;
-  const plan = drawPlayoffs(event, groupStandings(event, teams.results, league));
-  await insertPlayoffPlan(db, event.id, plan).run();
+  const tables = groupStandings(event, teams.results, league);
+  const plan = drawPlayoffs(event, tables);
+  await db.batch([
+    insertPlayoffPlan(db, event.id, plan),
+    db
+      .prepare(
+        `UPDATE event_teams SET playoff_seed = (SELECT j.key + 1 FROM json_each(?1) j WHERE j.value = event_teams.team_id)
+          WHERE event_id = ?2`,
+      )
+      .bind(JSON.stringify(playoffSeedOrder(event, tables)), event.id),
+  ]);
   await notifyPlayoffsStarted(c, event);
 }
 
@@ -1236,6 +1315,23 @@ export function drawPlayoffs(
   return doubleElimination(wb, lb, !!event.playoff_reset);
 }
 
+/** Playoff teams best seed first (winners bracket places, then losers bracket places), as drawPlayoffs seeds them. */
+export function playoffSeedOrder(
+  event: Pick<EventRow, "playoff_format" | "playoff_wb_per_group" | "playoff_lb_per_group">,
+  groups: { standings: Standing[] }[],
+) {
+  const rate = (s: Standing) => (s.played ? s.wins / s.played : 0);
+  const diff = (s: Standing) => (s.played ? (s.maps_won - s.maps_lost) / s.played : 0);
+  const place = (p: number) =>
+    groups
+      .map((g) => g.standings[p])
+      .filter(Boolean)
+      .sort((x, y) => rate(y) - rate(x) || diff(y) - diff(x) || y.maps_won - x.maps_won)
+      .map((s) => s.team_id);
+  const n = event.playoff_wb_per_group + (event.playoff_format === "double" ? event.playoff_lb_per_group : 0);
+  return Array.from({ length: n }, (_, i) => place(i)).flat();
+}
+
 /** Lets the owners and captains of the playoff teams know the bracket is out. */
 async function notifyPlayoffsStarted(c: Context<AppEnv>, event: EventRow) {
   await c.env.DB.prepare(
@@ -1257,6 +1353,8 @@ events.delete("/events/:id", requireUser, async (c) => {
   if (!isOwner(user, event)) return fail(c, 403, "Only the host can delete this event.");
   const db = c.env.DB;
   await db.batch([
+    db.prepare("DELETE FROM match_subs WHERE match_id IN (SELECT id FROM matches WHERE event_id = ?)").bind(event.id),
+    db.prepare("DELETE FROM match_players WHERE match_id IN (SELECT id FROM matches WHERE event_id = ?)").bind(event.id),
     db.prepare("DELETE FROM matches WHERE event_id = ?").bind(event.id),
     db.prepare("DELETE FROM event_admins WHERE event_id = ?").bind(event.id),
     db.prepare("DELETE FROM notifications WHERE event_id = ?").bind(event.id),
@@ -1277,4 +1375,54 @@ export async function activeEventsForTeam(db: D1Database, teamId: number) {
     .bind(teamId)
     .all<{ name: string }>();
   return r.results.map((e) => e.name);
+}
+
+/** The user's teams among the two in a match that they lead (owner, captain or coach; 1v1: the player). */
+export async function leadTeams(db: D1Database, userId: number, match: Pick<MatchRow, "team1_id" | "team2_id">) {
+  const r = await db
+    .prepare("SELECT id FROM teams WHERE (owner_id = ?1 OR captain_id = ?1 OR coach_id = ?1) AND id IN (?2, ?3) ORDER BY id = ?2 DESC")
+    .bind(userId, match.team1_id ?? 0, match.team2_id ?? 0)
+    .all<{ id: number }>();
+  return r.results.map((t) => t.id);
+}
+
+/**
+ * After a result is set or cleared: saves the map scores and who played (finished match), and
+ * tidies matches that are back to pending (no map scores, no players saved, subs only for the teams
+ * now in them). The lineup is the tournament picks, or a league team's starters with any subs swapped in.
+ */
+export async function afterResult(c: Context<AppEnv>, event: EventRow, matchId: number | null, maps: [number, number][] | null) {
+  const db = c.env.DB;
+  const statements = [
+    db.prepare("UPDATE matches SET map_scores = NULL WHERE event_id = ? AND status = 'pending' AND map_scores IS NOT NULL").bind(event.id),
+    db.prepare("DELETE FROM match_players WHERE match_id IN (SELECT id FROM matches WHERE event_id = ? AND status = 'pending')").bind(event.id),
+    db
+      .prepare(
+        `DELETE FROM match_subs WHERE EXISTS (SELECT 1 FROM matches m WHERE m.id = match_subs.match_id AND m.event_id = ?
+            AND match_subs.team_id NOT IN (COALESCE(m.team1_id, 0), COALESCE(m.team2_id, 0)))`,
+      )
+      .bind(event.id),
+  ];
+  if (matchId !== null) {
+    statements.push(
+      db.prepare("UPDATE matches SET map_scores = ? WHERE id = ? AND status = 'completed'").bind(maps ? JSON.stringify(maps) : null, matchId),
+      db.prepare("DELETE FROM match_players WHERE match_id = ?").bind(matchId),
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO match_players (match_id, team_id, user_id)
+           SELECT m.id, p.team_id, p.user_id FROM matches m JOIN event_players p ON p.event_id = m.event_id AND p.team_id IN (m.team1_id, m.team2_id)
+            WHERE m.id = ?1 AND m.status = 'completed'
+           UNION
+           SELECT m.id, tm.team_id, tm.user_id FROM matches m JOIN team_members tm ON tm.team_id IN (m.team1_id, m.team2_id)
+            WHERE m.id = ?1 AND m.status = 'completed' AND tm.roster_role = 'starter'
+              AND NOT EXISTS (SELECT 1 FROM event_players p WHERE p.event_id = m.event_id AND p.team_id = tm.team_id)
+              AND NOT EXISTS (SELECT 1 FROM match_subs s WHERE s.match_id = m.id AND s.out_user_id = tm.user_id)
+           UNION
+           SELECT m.id, s.team_id, s.in_user_id FROM matches m JOIN match_subs s ON s.match_id = m.id
+            WHERE m.id = ?1 AND m.status = 'completed'`,
+        )
+        .bind(matchId),
+    );
+  }
+  await db.batch(statements);
 }

@@ -10,6 +10,7 @@ import { notifications } from "./notifications";
 import { profiles } from "./profiles";
 import { scrims } from "./scrims";
 import { adminRules, rules } from "./rules";
+import { matches } from "./matches";
 import { messages } from "./messages";
 import { teams } from "./teams";
 import type { AppEnv } from "./types";
@@ -25,6 +26,7 @@ api.use("*", loadUser);
 api.route("/auth", auth);
 // Leagues and tournaments can be browsed without logging in; changes need a login.
 api.route("/", events);
+api.route("/", matches);
 api.route("/", images);
 api.route("/", profiles);
 api.route("/", scrims);

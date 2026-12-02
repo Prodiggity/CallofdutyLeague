@@ -1,0 +1,605 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Match · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main class="wide">
+    <p><a href="/leagues" id="back">&larr; Back to the event</a></p>
+    <div class="page-head">
+      <h1 id="title">Match</h1>
+      <button type="button" class="secondary small" onclick="showRules()">CDL Rules</button>
+    </div>
+    <p class="muted" id="sub"></p>
+    <p class="error" id="page-error" role="alert"></p>
+    <p class="notice" id="page-notice"></p>
+
+    <div class="card scoreboard" id="scoreboard"></div>
+
+    <!-- Each part of the match has its own tab so the page stays short. -->
+    <div class="tabs event-tabs" id="tabs" role="tablist" aria-label="Match sections"></div>
+
+    <section data-panel="veto" hidden>
+      <div class="card">
+        <h2>Map veto</h2>
+        <div id="ab"></div>
+        <div id="veto"></div>
+      </div>
+    </section>
+
+    <section data-panel="scores" hidden>
+      <div class="card">
+        <h2>Scores</h2>
+        <p class="muted small" id="scores-help"></p>
+        <div id="report-status"></div>
+        <div id="scores"></div>
+      </div>
+    </section>
+
+    <section data-panel="lineups" hidden>
+      <div class="card">
+        <h2>Lineups</h2>
+        <p class="muted small" id="lineups-help"></p>
+        <div class="lineup-cols" id="lineups"></div>
+        <div id="subs"></div>
+      </div>
+    </section>
+
+    <section data-panel="chat" hidden>
+      <div class="card">
+        <div class="page-head"><h2>Match chat</h2><a class="small" id="inbox-link" href="/inbox">Open in inbox</a></div>
+        <p class="muted small">The two teams, the host and the event admins can read this chat. To report or delete a message, open it in your inbox.</p>
+        <div class="messages short" id="messages"></div>
+        <form class="send" id="send-form" novalidate>
+          <textarea name="body" maxlength="1000" placeholder="Message both teams" aria-label="Message"></textarea>
+          <button type="submit">Send</button>
+        </form>
+        <p class="muted small" id="send-note"></p>
+        <p class="error" id="chat-error" role="alert"></p>
+      </div>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    const matchId = new URLSearchParams(location.search).get("id");
+    const $ = (id) => document.getElementById(id);
+    let data = null;
+    let lastJson = "";
+    let tab = location.hash.slice(1) || null;
+    let draft = null;        // map score boxes being typed: [[team1, team2], ...] as strings
+    let dirty = false;       // the viewer has typed scores that aren't sent yet
+    let renders = 0;
+    let chatId = null;
+
+    // ---- Small helpers ----
+    const team = (id) => data.teams.find((t) => t.id === id) || null;
+    const tagOf = (id) => { const t = team(id); return t ? (t.solo_user_id ? t.name : t.tag) : "?"; };
+    const isLeague = () => data.event.kind === "league";
+    const isSolo = () => data.event.kind === "tournament" && data.event.team_size === 1;
+    /** Team A first once A/B is set, else the order of the bracket or schedule. */
+    function order() {
+      const m = data.match;
+      if (m.team_a_id && m.team_a_id === m.team2_id) return [m.team2_id, m.team1_id];
+      return [m.team1_id, m.team2_id];
+    }
+    const abOf = (id) => (!data.match.team_a_id ? null : id === data.match.team_a_id ? "A" : "B");
+    const teamOfAB = (ab) => { const [x, y] = order(); return ab === "A" ? x : y; };
+    const myTeam = () => data.viewer.lead_team_ids.find((id) => id === data.match.team1_id || id === data.match.team2_id) ?? null;
+    const open = () => data.match.status === "pending" && data.event.status === "in_progress" && !data.match.is_bye &&
+      data.match.team1_id !== null && data.match.team2_id !== null;
+    const setupOpen = () => open() && data.match.report_team_id === null;
+    const involved = () => data.viewer.in_match;
+    const modeName = (mode) => data.mode_names[mode] || mode;
+
+    function notice(msg) { $("page-notice").textContent = msg; }
+    async function act(fn) {
+      notice("");
+      $("page-error").textContent = "";
+      try { await fn(); await load(true); } catch (err) { $("page-error").textContent = err.message; }
+    }
+
+    function teamBlock(id, score, align) {
+      const t = team(id);
+      const m = data.match;
+      const ab = abOf(id);
+      const seed = data.seeds ? data.seeds[id] : null;
+      const won = m.winner_id !== null && m.winner_id === id;
+      const name = !t ? el("span", { class: "muted" }, "To be decided")
+        : t.solo_user_id ? playerLink(t.name)
+        : el("a", { href: `/team?id=${t.id}` }, t.name);
+      return el("div", { class: `sb-team ${align}${won ? " won" : ""}` },
+        t ? (t.solo_user_id ? picture("user", t.solo_user_id, t.solo_avatar_at, t.name, 56) : picture("team", t.id, t.logo_at, t.tag, 56)) : null,
+        el("div", { class: "sb-name" },
+          el("strong", {}, name),
+          el("div", {},
+            ab ? el("span", { class: "pill live" }, `Team ${ab}`) : null,
+            seed ? el("span", { class: "pill" }, `Seed ${seed}`) : null,
+            won ? el("span", { class: "pill open" }, "Winner") : null)),
+        el("div", { class: "sb-score" }, score === null || score === undefined ? "–" : String(score)));
+    }
+
+    function renderScoreboard() {
+      const m = data.match;
+      const [x, y] = order();
+      const sc = (id) => (m.status === "completed" ? (id === m.team1_id ? m.score1 : m.score2) : null);
+      $("scoreboard").replaceChildren(teamBlock(x, sc(x), "left"), el("div", { class: "sb-vs" }, "vs"), teamBlock(y, sc(y), "right"));
+    }
+
+    // ---- Tabs ----
+    function tabs() {
+      const list = [["veto", "Map veto"], ["scores", "Scores"]];
+      if (!isSolo()) list.push(["lineups", "Lineups"]);
+      if (data.viewer.can_chat && data.match.team1_id && data.match.team2_id && !data.match.is_bye) list.push(["chat", "Chat"]);
+      return list;
+    }
+    function defaultTab() {
+      const m = data.match;
+      if (m.status === "completed" || m.report_team_id !== null) return "scores";
+      return data.veto && data.veto.state.done ? "scores" : "veto";
+    }
+    function showTab(t) {
+      const list = tabs().map(([k]) => k);
+      if (!list.includes(t)) t = defaultTab();
+      tab = t;
+      $("tabs").replaceChildren(...tabs().map(([k, label]) => el("button", {
+        type: "button", role: "tab", class: "small secondary" + (k === t ? " active" : ""), "aria-selected": String(k === t),
+        onclick: () => { history.replaceState(null, "", `#${k}`); showTab(k); },
+      }, label)));
+      document.querySelectorAll("[data-panel]").forEach((p) => { p.hidden = p.dataset.panel !== t; });
+      if (t === "chat") loadChat();
+    }
+
+    // ---- Team A / Team B ----
+    function renderAB() {
+      const m = data.match;
+      const box = $("ab");
+      if (!m.team1_id || !m.team2_id || m.is_bye) { box.replaceChildren(el("p", { class: "muted" }, "Both teams aren't known yet.")); return; }
+      if (m.team_a_id) {
+        box.replaceChildren(el("p", { class: "muted small" },
+          `Team A is ${tagOf(m.team_a_id)} and Team B is ${tagOf(teamOfAB("B"))}`,
+          m.ab_how === "seed" ? ", chosen by the higher seed." : ", drawn at random."));
+        return;
+      }
+      if (data.event.status === "registration") { box.replaceChildren(el("p", { class: "muted" }, "The event hasn't started yet.")); return; }
+      const parts = [];
+      const mine = myTeam();
+      const canAct = setupOpen() && !data.viewer.banned;
+      if (data.ab_chooser) {
+        const chooser = data.ab_chooser;
+        parts.push(el("p", {}, `${tagOf(chooser)} is the higher seed, so they choose to be Team A or Team B. Then the map veto starts.`));
+        if (canAct && (data.viewer.lead_team_ids.includes(chooser) || (data.viewer.can_manage && !involved())))
+          parts.push(el("div", { class: "row" },
+            el("button", { type: "button", onclick: () => act(() => api(`/matches/${m.id}/ab`, { method: "POST", body: { side: "A" } })) }, `${tagOf(chooser)} is Team A`),
+            el("button", { type: "button", class: "secondary", onclick: () => act(() => api(`/matches/${m.id}/ab`, { method: "POST", body: { side: "B" } })) }, `${tagOf(chooser)} is Team B`)));
+        else parts.push(el("p", { class: "muted" }, `Waiting for ${tagOf(chooser)} to choose.`));
+      } else {
+        parts.push(el("p", {}, "Neither team is seeded higher here, so Team A and Team B are drawn at random. Either team can press the button, then the map veto starts."));
+        if (canAct && (mine !== null || (data.viewer.can_manage && !involved())))
+          parts.push(el("button", { type: "button", onclick: () => act(() => api(`/matches/${m.id}/ab`, { method: "POST", body: { random: true } })) }, "Randomly assign Team A and Team B"));
+        else if (open()) parts.push(el("p", { class: "muted" }, "Waiting for either team's owner, captain or coach to draw Team A and Team B."));
+      }
+      box.replaceChildren(...parts);
+    }
+
+    // ---- Map veto ----
+    function stepText(step, choice) {
+      const who = `Team ${step.team} (${tagOf(teamOfAB(step.team))})`;
+      const mode = modeName(step.mode);
+      if (step.type === "ban") return choice ? `${who} banned ${choice.value} (${mode})` : `${who} bans a ${mode} map`;
+      if (step.type === "pick") return choice ? `${who} picked ${choice.value} for map ${step.game} (${mode})` : `${who} picks map ${step.game} (${mode})`;
+      if (step.type === "side") return choice ? `${who} chose ${choice.value} on map ${step.game}` : `${who} picks their side on map ${step.game}`;
+      return choice ? `Map ${step.game} (${mode}) is ${choice.value}, the map left over` : `Map ${step.game} (${mode}) is the map left over`;
+    }
+
+    function mapList() {
+      const v = data.veto;
+      return el("ol", { class: "map-plan" }, ...v.games.map((g) => {
+        const map = v.state.maps[g.n];
+        const side = v.state.sides[g.n];
+        return el("li", {},
+          el("span", { class: "mp-mode" }, modeName(g.mode)),
+          el("strong", {}, map || el("span", { class: "muted" }, "to be decided")),
+          side ? el("span", { class: "muted small" }, ` · ${tagOf(teamOfAB(side.team))}: ${side.value}`) : null);
+      }));
+    }
+
+    function renderVeto() {
+      const box = $("veto");
+      const m = data.match;
+      const v = data.veto;
+      if (!m.team_a_id) { box.replaceChildren(); return; }
+      if (!v) {
+        box.replaceChildren(el("p", { class: "muted" }, "The CDL map pool is too small for this series, so there's no automatic veto. Agree on maps in the match chat."));
+        return;
+      }
+      const parts = [el("h3", {}, v.state.done ? "Maps" : "Maps so far"), mapList()];
+      const next = v.state.next;
+      if (next && open()) {
+        const acting = teamOfAB(next.team);
+        const myTurn = data.viewer.lead_team_ids.includes(acting) && m.report_team_id === null && !data.viewer.banned;
+        const turn = el("div", { class: "veto-turn" + (myTurn ? " mine" : "") },
+          el("p", {}, el("strong", {}, myTurn ? "Your turn: " : "Up next: "), stepText(next, null)));
+        if (myTurn) {
+          const options = next.type === "side" ? data.sides[next.mode] : v.state.left[next.mode];
+          const verb = next.type === "ban" ? "Ban" : next.type === "pick" ? "Pick" : "";
+          turn.append(el("div", { class: "row veto-options" }, ...options.map((o) =>
+            el("button", { type: "button", class: next.type === "ban" ? "danger small" : "small", onclick: () =>
+              act(() => api(`/matches/${m.id}/veto`, { method: "POST", body: { value: o } })) }, verb ? `${verb} ${o}` : o))));
+        } else {
+          turn.append(el("p", { class: "muted small" }, `Waiting for ${tagOf(acting)}'s owner, captain or coach. This page updates by itself.`));
+        }
+        parts.unshift(turn);
+      } else if (!next) {
+        parts.unshift(el("p", { class: "notice" }, "The veto is done. Play the maps in this order, then report the scores in the Scores tab."));
+      }
+      const log = v.steps.map((s, i) => el("li", { class: i < v.choices.length ? "" : i === v.choices.length ? "current" : "muted" }, stepText(s, v.choices[i])));
+      parts.push(el("details", { class: "veto-log", open: !v.state.done }, el("summary", {}, "Veto steps"), el("ol", {}, ...log)));
+      if (data.viewer.can_manage && !involved() && setupOpen())
+        parts.push(el("div", { class: "actions host" }, el("button", { type: "button", class: "small secondary", onclick: () => {
+          if (confirm("Start the veto over, including Team A and Team B?")) act(() => api(`/matches/${m.id}/veto`, { method: "DELETE" }));
+        } }, "Host: restart the veto")));
+      box.replaceChildren(...parts);
+    }
+
+    // ---- Map scores ----
+    /** Map n's label: "Map 2 · Search and Destroy · Rooftops". */
+    function gameLabel(n) {
+      const v = data.veto;
+      const g = v ? v.games.find((x) => x.n === n) : null;
+      const map = v ? v.state.maps[n] : null;
+      return [`Map ${n}`, g ? modeName(g.mode) : null, map].filter(Boolean).join(" · ");
+    }
+
+    /** "Map 2" over "Search and Destroy · Rooftops", for the score table. */
+    function gameCell(n) {
+      const v = data.veto;
+      const g = v ? v.games.find((x) => x.n === n) : null;
+      const map = v ? v.state.maps[n] : null;
+      const rest = [g ? modeName(g.mode) : null, map].filter(Boolean).join(" · ");
+      return [el("strong", {}, `Map ${n}`), rest ? el("div", { class: "small" }, rest) : null];
+    }
+
+    /** Wins so far for team1/team2 and where the series was decided. */
+    function tally(rows) {
+      const toWin = data.match.to_win;
+      let w1 = 0, w2 = 0, decidedAt = null;
+      rows.forEach((r, i) => {
+        if (decidedAt !== null) return;
+        const a = Number(r[0]), b = Number(r[1]);
+        if (r[0] === "" || r[1] === "" || r[0] === undefined || r[1] === undefined || a === b) return;
+        if (a > b) w1++; else w2++;
+        if (w1 === toWin || w2 === toWin) decidedAt = i;
+      });
+      return { w1, w2, decidedAt };
+    }
+
+    /**
+     * The table of map score boxes: Team A's score, the map, Team B's score. Once a team has won
+     * enough maps, the maps after that are locked, so only maps that were played count.
+     */
+    function scoreTable(values, editable, onChange) {
+      const m = data.match;
+      const [x, y] = order();
+      const rows = Array.from({ length: m.best_of }, (_, i) => values[i] || ["", ""]);
+      const t = tally(rows);
+      const body = rows.map((r, i) => {
+        const locked = t.decidedAt !== null && i > t.decidedAt;
+        const cell = (teamId) => {
+          const idx = teamId === m.team1_id ? 0 : 1;
+          const val = locked ? "" : r[idx];
+          if (!editable) return el("td", { class: "map-score" }, val === "" || val === undefined ? "–" : String(val));
+          return el("td", { class: "map-score" }, el("input", {
+            type: "number", min: 0, max: 9999, inputmode: "numeric", value: val, disabled: locked,
+            "aria-label": `${tagOf(teamId)} score, map ${i + 1}`,
+            oninput: (e) => { rows[i][idx] = e.target.value; onChange(rows, i, idx); },
+          }));
+        };
+        return el("tr", { class: locked ? "locked" : "" }, cell(x),
+          el("td", { class: "map-name" }, gameCell(i + 1), locked ? el("div", { class: "muted small" }, "Not played") : null), cell(y));
+      });
+      const series = el("p", { class: "series" }, `Series: ${tagOf(x)} ${x === m.team1_id ? t.w1 : t.w2} – ${y === m.team1_id ? t.w1 : t.w2} ${tagOf(y)}`,
+        t.decidedAt !== null ? ` · decided on map ${t.decidedAt + 1}` : "");
+      return el("div", {}, el("table", { class: "map-table" },
+        el("thead", {}, el("tr", {}, el("th", {}, tagOf(x), abOf(x) ? ` (${abOf(x)})` : ""), el("th", {}, "Map"), el("th", {}, tagOf(y), abOf(y) ? ` (${abOf(y)})` : ""))),
+        el("tbody", {}, ...body)), series);
+    }
+
+    /** Rows up to the deciding map, as numbers, for sending. */
+    function toMaps(rows) {
+      const t = tally(rows);
+      const n = t.decidedAt === null ? rows.filter((r) => r[0] !== "" && r[1] !== "").length : t.decidedAt + 1;
+      return rows.slice(0, n).map((r) => [Number(r[0]), Number(r[1])]);
+    }
+    const asRows = (maps) => (maps || []).map((p) => [String(p[0]), String(p[1])]);
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+    function renderScores() {
+      const m = data.match;
+      const box = $("scores");
+      const status = $("report-status");
+      status.replaceChildren();
+      $("scores-help").textContent = `Best of ${m.best_of}: the first team to win ${m.to_win} map${m.to_win === 1 ? "" : "s"} wins. Enter each map's final score (Hardpoint and Hijack points, Search and Destroy rounds). Maps after the series is decided are locked and don't count.`;
+      if (m.is_bye) { box.replaceChildren(el("p", { class: "muted" }, "This is a bye. There's nothing to play.")); return; }
+      if (m.status === "completed") {
+        box.replaceChildren(m.map_scores
+          ? scoreTable(asRows(m.map_scores), false)
+          : el("p", { class: "muted" }, `Final score ${tagOf(m.team1_id)} ${m.score1}–${m.score2} ${tagOf(m.team2_id)}. No map-by-map scores were entered.`));
+        if (data.viewer.can_manage && !involved()) box.append(hostTools());
+        return;
+      }
+      if (!open()) { box.replaceChildren(el("p", { class: "muted" }, data.event.status === "registration" ? "The event hasn't started yet." : "Both teams aren't known yet.")); return; }
+
+      // What has been reported so far.
+      const fmtMaps = (maps) => maps ? maps.map((p, i) => `map ${i + 1} ${p[0]}–${p[1]}`).join(", ") : "";
+      if (m.report_team_id !== null) {
+        const other = m.report_team_id === m.team1_id ? m.team2_id : m.team1_id;
+        status.append(el("p", { class: m.disputed ? "error" : "notice" },
+          m.disputed
+            ? `Disputed. ${tagOf(m.report_team_id)} says ${tagOf(m.team1_id)} ${m.report_score1}–${m.report_score2} ${tagOf(m.team2_id)}, ${tagOf(other)} says ${m.counter_score1}–${m.counter_score2}. The host or an event admin will settle it.`
+            : `${tagOf(m.report_team_id)} reported ${tagOf(m.team1_id)} ${m.report_score1}–${m.report_score2} ${tagOf(m.team2_id)}. Waiting for ${tagOf(other)} to confirm.`));
+      }
+
+      const mine = myTeam();
+      const parts = [];
+      if (mine !== null && !data.viewer.banned) {
+        const theirs = m.report_team_id !== null && m.report_team_id !== mine;
+        const base = theirs && !m.disputed ? asRows(m.report_maps) : m.report_team_id === mine ? asRows(m.report_maps) : [];
+        // Start from what's been reported, unless the viewer is part way through typing their own.
+        if (!dirty || !draft) draft = base;
+        const button = el("button", { type: "button" });
+        const err = el("p", { class: "error", role: "alert" });
+        const label = () => {
+          if (theirs && !m.disputed && m.report_maps) button.textContent = same(toMaps(draft), m.report_maps) ? "Confirm these scores" : "Report different scores";
+          else button.textContent = m.report_team_id === mine ? "Change your report" : "Report scores";
+        };
+        const table = liveTable(() => draft, (rows) => { draft = rows; dirty = true; label(); });
+        label();
+        button.onclick = async () => {
+          err.textContent = "";
+          const maps = toMaps(draft);
+          if (!maps.length) { err.textContent = "Enter the score for each map played."; return; }
+          if (m.report_team_id !== null && m.report_team_id !== mine && !m.disputed && !same(maps, m.report_maps) &&
+              !confirm("Your scores don't match theirs. Report yours anyway? The host or an event admin will settle it.")) return;
+          try {
+            const r = await api(`/matches/${m.id}/report`, { method: "POST", body: { maps } });
+            draft = null;
+            dirty = false;
+            notice(r.state === "confirmed" ? "Confirmed. The result is final." : r.state === "disputed"
+              ? "Your scores don't match theirs, so the host or an event admin will settle it." : "Reported. The other team confirms it next.");
+            await load(true);
+          } catch (e) { err.textContent = e.message; }
+        };
+        parts.push(el("p", { class: "muted small" },
+          theirs && !m.disputed ? "Their scores are filled in below. Check every map, then confirm. Change any score to report a different result."
+            : m.report_team_id === mine ? "You can change your report until the other team confirms it."
+            : "Enter the scores, then report them. The other team confirms."),
+          table, el("div", { class: "row" }, button), err);
+      } else {
+        const shown = m.report_maps ? asRows(m.report_maps) : [];
+        parts.push(scoreTable(shown, false));
+        if (!data.viewer.logged_in) parts.push(el("p", { class: "muted small" }, "Log in as a team's owner, captain or coach to report scores."));
+      }
+      if (data.viewer.can_manage && !involved()) parts.push(hostTools());
+      else if (data.viewer.can_manage) parts.push(el("p", { class: "muted small" }, "You play in this match, so another host or event admin sets its final score."));
+      box.replaceChildren(...parts);
+    }
+
+    /**
+     * Editable score boxes that re-draw only when a map's winner changes (to lock or unlock the
+     * maps after the deciding one), so typing isn't interrupted.
+     */
+    function liveTable(get, set) {
+      const box = el("div");
+      const draw = () => {
+        box.dataset.t = JSON.stringify(tally(get()));
+        box.replaceChildren(scoreTable(get(), true, (rows, i, idx) => {
+          set(rows);
+          if (JSON.stringify(tally(rows)) !== box.dataset.t) { draw(); focusBox(box, i, idx); }
+          else box.querySelector(".series").replaceWith(scoreTable(rows, true, () => {}).querySelector(".series"));
+        }));
+      };
+      draw();
+      return box;
+    }
+
+    function focusBox(box, i, idx) {
+      const inputs = box.querySelectorAll("table.map-table tbody tr")[i]?.querySelectorAll("input");
+      if (!inputs) return;
+      const [x] = order();
+      const col = (idx === 0) === (x === data.match.team1_id) ? 0 : 1;
+      const input = inputs[col];
+      if (input) { input.focus(); const v = input.value; input.value = ""; input.value = v; }
+    }
+
+    /** Host or event admin: set the final score (map by map, or just the series), clear it. */
+    function hostTools() {
+      const m = data.match;
+      let rows = m.map_scores ? asRows(m.map_scores) : m.counter_maps ? [] : asRows(m.report_maps);
+      const err = el("p", { class: "error", role: "alert" });
+      const table = liveTable(() => rows, (r) => { rows = r; dirty = true; });
+      const s1 = el("input", { type: "number", min: 0, max: m.best_of, "aria-label": `${tagOf(m.team1_id)} maps won`, placeholder: tagOf(m.team1_id) });
+      const s2 = el("input", { type: "number", min: 0, max: m.best_of, "aria-label": `${tagOf(m.team2_id)} maps won`, placeholder: tagOf(m.team2_id) });
+      const send = (body) => act(() => api(`/matches/${m.id}/result`, { method: "POST", body })).then(() => {});
+      const list = [];
+      if (m.disputed) {
+        const fm = (maps) => maps ? maps.map((p, i) => `${i + 1}: ${p[0]}–${p[1]}`).join(", ") : "no map scores";
+        list.push(el("p", { class: "small" }, `${tagOf(m.report_team_id)}'s report (${tagOf(m.team1_id)} first): ${fm(m.report_maps)}.`),
+          el("p", { class: "small" }, `The other team's report: ${fm(m.counter_maps)}.`));
+      }
+      return el("div", { class: "host-box" },
+        el("h3", {}, "Host tools"),
+        el("p", { class: "muted small" }, "Set the final score here, map by map, or just the series score if the maps weren't recorded. This settles any reports or dispute."),
+        ...list,
+        table,
+        el("div", { class: "row" },
+          el("button", { type: "button", onclick: () => {
+            const maps = toMaps(rows);
+            if (!maps.length) { err.textContent = "Enter the map scores first."; return; }
+            send({ maps });
+          } }, m.status === "completed" ? "Update final score" : "Set final score"),
+          m.status === "completed" || m.report_team_id !== null
+            ? el("button", { type: "button", class: "secondary", onclick: () => {
+                if (confirm("Clear this match's result and reports?")) act(() => api(`/matches/${m.id}/result`, { method: "DELETE" }));
+              } }, "Clear result")
+            : null),
+        el("div", { class: "row small-inputs" }, el("span", { class: "muted small" }, "Series only:"), s1, "–", s2,
+          el("button", { type: "button", class: "small secondary", onclick: () => send({ score1: Number(s1.value), score2: Number(s2.value) }) }, "Set series score")),
+        err);
+    }
+
+    // ---- Lineups and subs ----
+    function renderLineups() {
+      const m = data.match;
+      const done = m.status === "completed";
+      $("lineups-help").textContent = done
+        ? "The players who played this match. They get its result and maps on their profiles."
+        : isLeague()
+          ? "Starters play unless a sub comes in. A sub plays the whole series in place of a starter."
+          : "The players picked when the team signed up. Subs aren't allowed in tournaments.";
+      const out = new Set(data.subs.map((s) => s.out_user_id));
+      const inn = new Set(data.subs.map((s) => s.in_user_id));
+      const col = (id) => {
+        if (id === null) return el("div", {}, el("p", { class: "muted" }, "To be decided"));
+        const players = data.lineups[id] || [];
+        const rows = players
+          .filter((p) => done || p.role === "starter" || inn.has(p.id))
+          .map((p) => el("li", { class: out.has(p.id) ? "subbed-out" : "" },
+            p.ign ? el("strong", {}, p.ign) : el("span", { class: "muted" }, "no in-game name"),
+            el("span", { class: "muted" }, " (", playerLink(p.username), ")"),
+            inn.has(p.id) ? el("span", { class: "pill live" }, "Sub in") : null,
+            out.has(p.id) ? el("span", { class: "pill" }, "Sitting out") : null,
+            p.banned ? el("span", { class: "pill banned" }, "Banned") : null));
+        const bench = done ? [] : players.filter((p) => p.role === "sub" && !inn.has(p.id));
+        return el("div", {},
+          el("h3", {}, tagOf(id), abOf(id) ? el("span", { class: "pill live" }, `Team ${abOf(id)}`) : null),
+          rows.length ? el("ul", { class: "lineup" }, ...rows) : el("p", { class: "muted small" }, "No active roster set."),
+          bench.length && isLeague() ? el("p", { class: "muted small" }, "Subs: ", bench.map((p) => p.ign || p.username).join(", ")) : null);
+      };
+      const [x, y] = order();
+      $("lineups").replaceChildren(col(x), col(y));
+
+      // Subs: the owner, captain or coach swaps a sub in for a starter, for the whole series.
+      const box = $("subs");
+      box.replaceChildren();
+      if (!isLeague() || done) return;
+      const mine = myTeam();
+      const parts = [];
+      for (const s of data.subs) {
+        const players = data.lineups[s.team_id] || [];
+        const name = (uid) => { const p = players.find((q) => q.id === uid); return p ? (p.ign || p.username) : "?"; };
+        const canUndo = setupOpen() && (s.team_id === mine || (data.viewer.can_manage && !involved()));
+        parts.push(el("li", {}, `${tagOf(s.team_id)}: ${name(s.in_user_id)} plays instead of ${name(s.out_user_id)}`,
+          canUndo ? el("button", { type: "button", class: "small secondary", onclick: () =>
+            act(() => api(`/matches/${m.id}/subs/${s.out_user_id}`, { method: "DELETE" })) }, "Undo") : null));
+      }
+      if (parts.length) box.append(el("h3", {}, "Subs for this match"), el("ul", { class: "list" }, ...parts));
+      if (mine !== null && setupOpen() && !data.viewer.banned) {
+        const players = data.lineups[mine] || [];
+        const starters = players.filter((p) => p.role === "starter" && !out.has(p.id));
+        const subs = players.filter((p) => p.role === "sub" && !inn.has(p.id));
+        if (!subs.length) { box.append(el("p", { class: "muted small" }, "Your team has no subs free to bring in. Add subs to your active roster on your team page.")); return; }
+        const outSel = el("select", { "aria-label": "Starter sitting out" }, ...starters.map((p) => el("option", { value: p.id }, p.ign || p.username)));
+        const inSel = el("select", { "aria-label": "Sub coming in" }, ...subs.map((p) => el("option", { value: p.id }, (p.ign || p.username) + (p.ign ? "" : " (no in-game name)"))));
+        box.append(el("h3", {}, "Bring in a sub"),
+          el("div", { class: "row" }, el("span", {}, "Sub"), inSel, el("span", {}, "plays instead of"), outSel,
+            el("button", { type: "button", onclick: () => act(() => api(`/matches/${m.id}/subs`, { method: "POST",
+              body: { team_id: mine, in_user_id: Number(inSel.value), out_user_id: Number(outSel.value) } })) }, "Confirm sub")),
+          el("p", { class: "muted small" }, "The sub plays every map of this match. Subs lock once a score is reported."));
+      }
+    }
+
+    // ---- Chat ----
+    async function loadChat() {
+      if (!data || !data.viewer.can_chat) return;
+      try {
+        if (!chatId) chatId = (await api(`/chats/match/${encodeURIComponent(matchId)}`)).id;
+        $("inbox-link").href = `/inbox?match=${encodeURIComponent(matchId)}`;
+        const r = await api(`/chats/${chatId}`);
+        const box = $("messages");
+        const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+        box.replaceChildren(...(r.messages.length ? r.messages.map((msg) => el("div", { class: `msg${msg.mine ? " mine" : ""}` },
+          msg.mine ? null : picture("user", msg.sender.id, msg.sender.avatar_at, msg.sender.username, 28),
+          el("div", { class: "bubble" },
+            el("div", { class: "msg-meta" }, msg.mine ? "You" : playerLink(msg.sender.username), " · ", formatDateTime(msg.created_at)),
+            msg.deleted ? el("div", { class: "muted deleted" }, "Message deleted") : el("div", { class: "msg-body" }, msg.body))))
+          : [el("p", { class: "muted" }, "No messages yet. Use the chat to sort out lobby details.")]));
+        if (atBottom || !box.dataset.loaded) box.scrollTop = box.scrollHeight;
+        box.dataset.loaded = "1";
+        $("send-form").hidden = !r.chat.can_send;
+        $("send-note").textContent = r.chat.can_send ? "" : (r.chat.send_note || "");
+      } catch (err) { $("chat-error").textContent = err.message; }
+    }
+    $("send-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const form = e.target;
+      $("chat-error").textContent = "";
+      try {
+        await api(`/chats/${chatId}/messages`, { method: "POST", body: { body: form.body.value } });
+        form.reset();
+        await loadChat();
+        $("messages").scrollTop = $("messages").scrollHeight;
+      } catch (err) { $("chat-error").textContent = err.message; }
+    });
+
+    // ---- Load and refresh ----
+    function render() {
+      renders++;
+      const { match: m, event } = data;
+      document.title = `${tagOf(m.team1_id)} vs ${tagOf(m.team2_id)} · ${event.name} · CoD Amateur League`;
+      const back = $("back");
+      back.href = `/event?id=${event.id}#${event.kind === "tournament" || m.stage === "playoff" ? "playoffs" : "schedule"}`;
+      back.textContent = `← ${event.name}`;
+      const statusPill = m.status === "completed" ? el("span", { class: "pill" }, "Finished")
+        : m.disputed ? el("span", { class: "pill banned" }, "Disputed")
+        : open() ? el("span", { class: "pill live" }, "To play") : null;
+      $("title").replaceChildren(`${m.team1_id ? tagOf(order()[0]) : "TBD"} vs ${m.team2_id ? tagOf(order()[1]) : "TBD"}`, statusPill);
+      const modes = data.veto ? [...new Set(data.veto.games.map((g) => g.mode))] : null;
+      $("sub").replaceChildren(el("a", { href: `/event?id=${event.id}` }, event.name), " · ",
+        [m.where, `best of ${m.best_of}`, modes ? (modes.length > 1 ? "all 3 modes" : `${modeName(modes[0])} only`) : (event.kind === "tournament" ? modeText(event) : "all 3 modes"),
+          event.kind === "tournament" ? `${event.team_size}v${event.team_size}` : null, `hosted by ${event.organizer}`].filter(Boolean).join(" · "));
+      renderScoreboard();
+      renderAB();
+      renderVeto();
+      renderScores();
+      renderLineups();
+      showTab(tab);
+    }
+
+    async function load(force) {
+      let fresh;
+      try {
+        fresh = await api(`/matches/${encodeURIComponent(matchId)}`);
+      } catch (err) {
+        $("page-error").textContent = err.message;
+        return;
+      }
+      const json = JSON.stringify(fresh);
+      if (!force && json === lastJson) return;
+      // Don't redraw under someone typing scores or picking a sub; the next refresh catches up.
+      if (!force && (dirty || (document.activeElement && document.activeElement.closest("#scores, #subs, #send-form")))) return;
+      if (force) dirty = false;
+      const changedReport = data && (data.match.report_team_id !== fresh.match.report_team_id || data.match.status !== fresh.match.status || data.match.disputed !== fresh.match.disputed);
+      if (changedReport) draft = null;
+      lastJson = json;
+      data = fresh;
+      render();
+    }
+
+    (async () => {
+      renderNav(await getMe());
+      if (!matchId) { $("page-error").textContent = "No match was given."; return; }
+      await load(true);
+      // Both teams see the veto and scores update without reloading.
+      setInterval(() => { if (!document.hidden) { load(false); if (tab === "chat") loadChat(); } }, 5000);
+    })();
+    window.addEventListener("hashchange", () => { if (data) showTab(location.hash.slice(1)); });
+  </script>
+</body>
+</html>
