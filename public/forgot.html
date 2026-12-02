@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Forgot password · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main>
+    <div class="card narrow">
+      <h1>Forgot your password?</h1>
+      <p class="muted">Enter your username or email. If there's an account, we'll email it a link to choose a new password. The link works for 1 hour.</p>
+      <form id="forgot" novalidate>
+        <div class="field">
+          <label for="login-name">Username or email</label>
+          <input id="login-name" name="login" autocomplete="username" required>
+        </div>
+        <button type="submit">Send reset link</button>
+        <p class="error" role="alert"></p>
+      </form>
+      <p class="notice" id="sent" role="status" hidden>If that account exists, a reset link is on its way to its email. Check your spam folder too.</p>
+      <p class="muted"><a href="/login">Back to log in</a></p>
+    </div>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    renderNav(null);
+    const form = document.getElementById("forgot");
+    handleForm(form, async ({ login }) => {
+      await api("/auth/forgot", { method: "POST", body: { login } });
+      form.hidden = true;
+      document.getElementById("sent").hidden = false;
+    });
+  </script>
+</body>
+</html>

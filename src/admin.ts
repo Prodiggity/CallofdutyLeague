@@ -1,7 +1,8 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { deleteAccount } from "./accounts";
-import { PERMANENT_BAN, banLength, isBanned } from "./auth";
+import { ADMIN_RESET_HOURS, PERMANENT_BAN, banLength, isBanned, makeToken } from "./auth";
+import { emailEnabled } from "./email";
 import type { AppEnv, User } from "./types";
 import { adminRules } from "./rules";
 import { fail, readJson } from "./util";
@@ -50,13 +51,13 @@ admin.get("/users", async (c) => {
   const [rows, emails] = await Promise.all([
     db
       .prepare(
-        `SELECT u.id, u.username, u.email, u.created_at, u.can_host_leagues, u.can_host_tournaments, u.is_admin, u.is_owner, u.banned_until, u.ban_reason,
+        `SELECT u.id, u.username, u.email, u.created_at, u.can_host_leagues, u.can_host_tournaments, u.is_admin, u.is_owner, u.banned_until, u.ban_reason, u.email_verified_at, u.activision_id,
                 (SELECT COUNT(*) FROM team_members m WHERE m.user_id = u.id) AS team_count,
                 (SELECT COUNT(*) FROM events e WHERE e.organizer_id = u.id) AS event_count
            FROM users u
           ORDER BY u.created_at DESC`,
       )
-      .all<{ id: number; can_host_leagues: number; can_host_tournaments: number; is_admin: number; is_owner: number; banned_until: number | null }>(),
+      .all<{ id: number; can_host_leagues: number; can_host_tournaments: number; is_admin: number; is_owner: number; banned_until: number | null; email_verified_at: number | null }>(),
     db.prepare("SELECT email, reason, banned_by, created_at FROM banned_emails ORDER BY created_at DESC").all(),
   ]);
   const user = c.get("user")!;
@@ -69,7 +70,9 @@ admin.get("/users", async (c) => {
       is_owner: !!u.is_owner,
       banned_until: isBanned(u.banned_until) ? u.banned_until : null,
       permanent_ban: isBanned(u.banned_until) && u.banned_until! >= PERMANENT_BAN,
+      email_verified: !!u.email_verified_at,
     })),
+    email_enabled: emailEnabled(c.env),
     banned_emails: emails.results,
     viewer: { id: user.id, is_owner: user.is_owner, can_manage_admins: canManageAdmins(user) },
   });
@@ -155,6 +158,18 @@ admin.delete("/users/:id", async (c) => {
       .run();
   }
   return c.json({ ok: true, email_banned: banEmail });
+});
+
+// ---- Password reset link made by hand, for a player who is locked out ----
+// The admin sends it to the player another way (e.g. Discord). It works once, for a day, and logs
+// the player out everywhere when used. Only the owner can make one for another admin.
+admin.post("/users/:id/reset-link", async (c) => {
+  const me = c.get("user")!;
+  const t = await target(c, "changed");
+  if (t instanceof Response) return t;
+  if (t.is_admin && !canManageAdmins(me)) return fail(c, 403, "Only the site owner can make a reset link for another admin.");
+  const token = await makeToken(c.env.DB, t.id, "reset", ADMIN_RESET_HOURS * 60 * 60 * 1000, t.email, me.id);
+  return c.json({ ok: true, url: `${new URL(c.req.url).origin}/reset?token=${token}`, hours: ADMIN_RESET_HOURS });
 });
 
 // ---- Email bans ----

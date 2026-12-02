@@ -20,6 +20,7 @@
       <div class="profile-id">
         <h1 id="name"></h1>
         <p class="ign" id="ign"></p>
+        <dl class="game-ids" id="game-ids" hidden></dl>
         <div class="badges" id="badges"></div>
         <p class="muted" id="meta"></p>
         <div class="socials" id="socials"></div>
@@ -99,6 +100,8 @@
         p.play_role ? el("span", { class: "pill" }, p.play_role) : null,
         p.banned ? el("span", { class: "pill banned" }, "Banned") : null,
       ].filter(Boolean));
+      $("game-ids").hidden = !p.game_ids.length;
+      $("game-ids").replaceChildren(...p.game_ids.flatMap((g) => [el("dt", {}, g.label), el("dd", {}, g.value)]));
       $("meta").textContent = `Member since ${formatDate(p.joined_at)}`;
       $("socials").replaceChildren(...Object.entries(p.socials).filter(([, h]) => h).map(([k, h]) => {
         const [label, href] = SOCIAL[k](h);
@@ -108,6 +111,8 @@
       // Actions: edit your own profile, or invite this player to a team you own.
       const actions = [];
       if (d.viewer.is_self) actions.push(el("a", { class: "button small secondary", href: "/settings" }, "Edit profile"));
+      if (d.viewer.is_self && !p.game_ids.some((g) => g.key === "activision_id"))
+        actions.push(el("a", { class: "button small", href: "/settings#game-ids" }, "Add your Activision ID"));
       if (!d.viewer.is_self && d.viewer.logged_in) actions.push(el("a", { class: "button small", href: `/inbox?to=${encodeURIComponent(p.username)}` }, "Message"));
       if (!d.viewer.is_self && d.viewer.invite_teams.length) {
         const select = el("select", { "aria-label": "Team to invite to" }, ...d.viewer.invite_teams.map((t) => el("option", { value: t.id }, `[${t.tag}] ${t.name}`)));

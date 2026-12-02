@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { isBanned, requireUser } from "./auth";
+import { REQUIRE_ACTIVISION_ID, isBanned, requireUser } from "./auth";
 import type { AppEnv } from "./types";
 import { fail, readJson } from "./util";
 
@@ -11,6 +11,39 @@ export const profiles = new Hono<AppEnv>();
 export const PLATFORMS = { playstation: "PlayStation", xbox: "Xbox", pc: "PC" } as const;
 export const PLAY_ROLES = { smg: "SMG", ar: "AR", flex: "Flex" } as const;
 const MAX_BIO = 300;
+
+/**
+ * Game IDs on profiles, so opponents can check who is really in the lobby (fewer smurfs and ringers).
+ * Each one can only belong to one player.
+ */
+export const GAME_IDS = {
+  activision_id: {
+    label: "Activision ID",
+    re: /^[\p{L}\p{N}_.-][\p{L}\p{N} _.-]{1,19}#\d{4,9}$/u,
+    help: "An Activision ID looks like Name#1234567 (find it in Call of Duty under Social, or on your Activision account).",
+    example: "Prodiggity#1234567",
+  },
+  psn_id: { label: "PlayStation Network ID", re: /^[A-Za-z][A-Za-z0-9_-]{2,15}$/, help: "PSN IDs are 3 to 16 letters, numbers, dashes or underscores, starting with a letter.", example: "Prodiggity" },
+  xbox_gamertag: { label: "Xbox Gamertag", re: /^[A-Za-z][A-Za-z0-9 ]{0,14}(#\d{1,4})?$/, help: "Xbox Gamertags are up to 15 letters, numbers or spaces, starting with a letter (plus #1234 if yours has one).", example: "Prodiggity" },
+  battlenet_id: { label: "Battle.net BattleTag", re: /^[\p{L}][\p{L}\p{N}]{2,11}#\d{4,6}$/u, help: "A BattleTag looks like Name#1234.", example: "Prodiggity#1234" },
+  steam_id: { label: "Steam friend code", re: /^\d{6,10}$/, help: "Your Steam friend code is the 6 to 10 digit number under Friends > Add a Friend.", example: "123456789" },
+} as const;
+export type GameIdKey = keyof typeof GAME_IDS;
+const GAME_ID_KEYS = Object.keys(GAME_IDS) as GameIdKey[];
+
+/** Whether a player is playing in a league or tournament right now (game IDs are locked then). */
+async function playingNow(db: D1Database, userId: number) {
+  return !!(await db
+    .prepare(
+      `SELECT 1 AS x FROM team_members m JOIN event_teams et ON et.team_id = m.team_id JOIN events e ON e.id = et.event_id
+        WHERE m.user_id = ?1 AND m.roster_role IS NOT NULL AND e.status = 'in_progress'
+       UNION
+       SELECT 1 FROM event_players p JOIN events e ON e.id = p.event_id WHERE p.user_id = ?1 AND e.status = 'in_progress'
+       LIMIT 1`,
+    )
+    .bind(userId)
+    .first());
+}
 /** How many past teams a profile lists. */
 const MAX_PAST_TEAMS = 5;
 const HANDLE = {
@@ -87,7 +120,8 @@ profiles.get("/players/:username", async (c) => {
   const viewer = c.get("user");
   const p = await db
     .prepare(
-      `SELECT id, username, ign, avatar_at, created_at, bio, platform, play_role, twitch, youtube, x_handle, looking_for_team, banned_until
+      `SELECT id, username, ign, avatar_at, created_at, bio, platform, play_role, twitch, youtube, x_handle, looking_for_team, banned_until,
+              activision_id, psn_id, xbox_gamertag, battlenet_id, steam_id
          FROM users WHERE username = ?`,
     )
     .bind(c.req.param("username"))
@@ -95,7 +129,7 @@ profiles.get("/players/:username", async (c) => {
       id: number; username: string; ign: string | null; avatar_at: number | null; created_at: number; bio: string | null;
       platform: string | null; play_role: string | null; twitch: string | null; youtube: string | null; x_handle: string | null;
       looking_for_team: number; banned_until: number | null;
-    }>();
+    } & Record<GameIdKey, string | null>>();
   if (!p) return fail(c, 404, "Player not found.");
 
   const [current, history] = await Promise.all([
@@ -295,6 +329,8 @@ profiles.get("/players/:username", async (c) => {
       platform: p.platform ? PLATFORMS[p.platform as keyof typeof PLATFORMS] ?? null : null,
       play_role: p.play_role ? PLAY_ROLES[p.play_role as keyof typeof PLAY_ROLES] ?? null : null,
       socials: { twitch: p.twitch, youtube: p.youtube, x: p.x_handle },
+      // Only the IDs they've filled in, in the order of GAME_IDS, with their labels.
+      game_ids: GAME_ID_KEYS.filter((k) => p[k]).map((k) => ({ key: k, label: GAME_IDS[k].label, value: p[k] })),
       looking_for_team: !!p.looking_for_team,
       banned: isBanned(p.banned_until), // the reason stays private
     },
@@ -348,6 +384,49 @@ profiles.put("/me/profile", requireUser, async (c) => {
   )
     .bind(bio, platform, playRole, handles.twitch, handles.youtube, handles.x_handle, body.looking_for_team === true ? 1 : 0, user.id)
     .run();
+  return c.json({ ok: true });
+});
+
+// ---- Your game IDs (Settings > Game IDs) ----
+profiles.get("/me/game-ids", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const row = await c.env.DB.prepare(`SELECT ${GAME_ID_KEYS.join(", ")} FROM users WHERE id = ?`).bind(user.id).first<Record<GameIdKey, string | null>>();
+  return c.json({
+    ids: row,
+    fields: GAME_ID_KEYS.map((k) => ({ key: k, label: GAME_IDS[k].label, help: GAME_IDS[k].help, example: GAME_IDS[k].example })),
+    required: REQUIRE_ACTIVISION_ID ? ["activision_id"] : [],
+    locked: await playingNow(c.env.DB, user.id),
+  });
+});
+
+profiles.put("/me/game-ids", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const body = await readJson(c);
+  const db = c.env.DB;
+  const current = await db.prepare(`SELECT ${GAME_ID_KEYS.join(", ")} FROM users WHERE id = ?`).bind(user.id).first<Record<GameIdKey, string | null>>();
+  const next: Record<string, string | null> = {};
+  for (const k of GAME_ID_KEYS) {
+    const v = String(body[k] ?? "").trim().replace(/\s+/g, " ").replace(/\s*#\s*/, "#");
+    if (v && !GAME_IDS[k].re.test(v)) return fail(c, 400, GAME_IDS[k].help);
+    next[k] = v || null;
+  }
+  const changed = GAME_ID_KEYS.filter((k) => (next[k] ?? "") !== (current?.[k] ?? ""));
+  if (!changed.length) return c.json({ ok: true });
+  // No swapping IDs mid-event: that's how ringers get in.
+  if (await playingNow(db, user.id))
+    return fail(c, 409, "You're playing in a league or tournament right now, so your game IDs are locked until it ends. Ask the host or a site admin if one is wrong.");
+  for (const k of changed) {
+    if (next[k] && (await db.prepare(`SELECT 1 AS x FROM users WHERE ${k} = ? COLLATE NOCASE AND id != ?`).bind(next[k], user.id).first()))
+      return fail(c, 409, `Another player already uses that ${GAME_IDS[k].label}. If it's yours, tell a site admin.`);
+  }
+  try {
+    await db
+      .prepare(`UPDATE users SET ${GAME_ID_KEYS.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`)
+      .bind(...GAME_ID_KEYS.map((k) => next[k]), user.id)
+      .run();
+  } catch {
+    return fail(c, 409, "Another player already uses one of those IDs.");
+  }
   return c.json({ ok: true });
 });
 

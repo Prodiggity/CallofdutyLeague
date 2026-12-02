@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Reset password · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main>
+    <div class="card narrow">
+      <h1>Choose a new password</h1>
+      <p class="muted" id="who">Checking your link...</p>
+      <form id="reset" novalidate hidden>
+        <div class="field">
+          <label for="password">New password (at least 8 characters)</label>
+          <input id="password" name="password" type="password" autocomplete="new-password" required minlength="8">
+        </div>
+        <div class="field">
+          <label for="confirm">Confirm new password</label>
+          <input id="confirm" name="confirm" type="password" autocomplete="new-password" required>
+        </div>
+        <button type="submit">Save password and log in</button>
+        <p class="error" role="alert"></p>
+      </form>
+      <p class="muted" id="again" hidden><a href="/forgot">Send a new reset link</a></p>
+    </div>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    renderNav(null);
+    // Keep the one-time link out of the address bar and browser history once it's been read.
+    const token = new URLSearchParams(location.search).get("token") || "";
+    history.replaceState(null, "", "/reset");
+    const who = document.getElementById("who");
+    const form = document.getElementById("reset");
+    api("/auth/reset/check", { method: "POST", body: { token } })
+      .then(({ username }) => {
+        who.textContent = `Choose a new password for ${username}. You'll be logged out on every other device.`;
+        form.hidden = false;
+        form.password.focus();
+      })
+      .catch((err) => {
+        who.textContent = err.message;
+        who.className = "error";
+        document.getElementById("again").hidden = false;
+      });
+    handleForm(form, async ({ password, confirm }) => {
+      if (password !== confirm) throw new Error("Passwords don't match.");
+      await api("/auth/reset", { method: "POST", body: { token, password } });
+      location.href = "/dashboard";
+    });
+  </script>
+</body>
+</html>
