@@ -92,7 +92,7 @@ function renderNav(me) {
   if (me) {
     nav.append(
       ...(me.user.is_admin ? [el("a", { href: "/admin" }, "Admin")] : []),
-      // Your own username opens your dashboard (where your inbox is); the count is unread notifications plus unread messages.
+      // Your own username opens your dashboard (where your inbox is); see unreadTotal for the count.
       el("a", { href: "/dashboard", class: "me-link", ...(location.pathname === "/dashboard" ? { "aria-current": "page" } : {}) },
         unreadTotal(me) ? `${me.user.username} (${unreadTotal(me) > 99 ? "99+" : unreadTotal(me)})` : me.user.username),
       el("button", {
@@ -108,8 +108,9 @@ function renderNav(me) {
   }
 }
 
+/** The number next to your username: unread notifications, unread messages and team invites waiting for an answer. */
 function unreadTotal(me) {
-  return (me.unread_notifications || 0) + (me.unread_messages || 0);
+  return (me.unread_notifications || 0) + (me.unread_messages || 0) + (me.invites ? me.invites.length : 0);
 }
 
 /** One conversation in an inbox list (dashboard and the chat page). */
