@@ -261,3 +261,8 @@ a.player-link { color: inherit; }
 .agent-bio { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-action { margin-top: auto; }
 .agent-action select { width: auto; flex: 1 1 auto; min-width: 0; }
+
+/* Scrim Finder */
+.scrim-filters { grid-template-columns: minmax(0, 320px); }
+.scrim-when { font-weight: 700; font-size: 1.05rem; color: var(--accent); }
+.scrim .agent-tags .pill { margin-left: 0; }

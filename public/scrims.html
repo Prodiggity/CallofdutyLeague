@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scrim Finder · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main class="wide">
+    <div class="page-head">
+      <h1>Scrim Finder</h1>
+      <button type="button" id="post-scrim" hidden>Post a scrim</button>
+    </div>
+    <p class="muted" id="intro">Open scrims from other teams. Team owners and captains can post a scrim or accept one for their team. Times are shown in your time zone.</p>
+    <p class="error" id="page-error" role="alert"></p>
+    <p class="notice" id="page-notice"></p>
+
+    <div class="card filters scrim-filters">
+      <label>Mode<select id="f-mode"><option value="">Any mode</option></select></label>
+    </div>
+    <p class="muted" id="count"></p>
+    <div class="agents" id="scrims"></div>
+
+    <dialog id="scrim-dialog" class="modal" aria-labelledby="scrim-title">
+      <form id="scrim-form" novalidate>
+        <div class="modal-head">
+          <h2 id="scrim-title">Post a scrim</h2>
+          <button type="button" class="small secondary" id="close-scrim" aria-label="Close">✕</button>
+        </div>
+        <div class="field" id="team-field">
+          <label for="scrim-team">Team</label>
+          <select id="scrim-team" name="team" required></select>
+        </div>
+        <div class="field">
+          <label for="scrim-time">Date and time (<span id="tz-name"></span>)</label>
+          <input id="scrim-time" name="time" type="datetime-local" required>
+        </div>
+        <fieldset>
+          <legend>Mode</legend>
+          <div id="mode-options"></div>
+        </fieldset>
+        <button type="submit">Create</button>
+        <p class="error" role="alert" id="scrim-error"></p>
+      </form>
+    </dialog>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    let data = null;
+    const MODE_SHORT = { hardpoint: "Hardpoint", snd: "Search and Destroy", hijacked: "Hijacked", all: "All 3 modes" };
+    const when = (ms) => new Date(ms).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    const clearMessages = () => { $("page-error").textContent = $("page-notice").textContent = ""; };
+
+    function scrimCard(s) {
+      let action = null;
+      if (s.can_cancel) {
+        action = el("button", { class: "small secondary", type: "button", onclick: async () => {
+          clearMessages();
+          try {
+            await api(`/scrims/${s.id}/cancel`, { method: "POST", body: {} });
+            $("page-notice").textContent = "Scrim cancelled.";
+            await load();
+          } catch (err) { $("page-error").textContent = err.message; }
+        } }, "Cancel scrim");
+      } else if (s.accept_teams.length && !data.banned) {
+        const select = el("select", { "aria-label": "Team to accept with" },
+          ...s.accept_teams.map((t) => el("option", { value: t.id }, `[${t.tag}] ${t.name}`)));
+        action = el("div", { class: "row" }, ...(s.accept_teams.length > 1 ? [select] : []), el("button", { class: "small", type: "button", onclick: async () => {
+          clearMessages();
+          try {
+            await api(`/scrims/${s.id}/accept`, { method: "POST", body: { teamId: Number(select.value) } });
+            $("page-notice").textContent = `Scrim accepted: you're playing [${s.team_tag}] ${s.team_name} on ${when(s.starts_at)}. They've been notified.`;
+            await load();
+          } catch (err) { $("page-error").textContent = err.message; await load(); }
+        } }, s.accept_teams.length > 1 ? "Accept" : `Accept for [${s.accept_teams[0].tag}]`));
+      }
+      return el("div", { class: "card agent scrim" },
+        el("div", { class: "scrim-when" }, when(s.starts_at)),
+        el("div", { class: "who" }, picture("team", s.team_id, s.logo_at, s.team_tag, 44),
+          el("div", {},
+            el("a", { href: `/team?id=${s.team_id}` }, el("strong", {}, s.team_name)), " ", el("span", { class: "tag" }, s.team_tag),
+            el("div", { class: "muted" }, "Posted by ", playerLink(s.posted_by)))),
+        el("div", { class: "agent-tags" }, el("span", { class: "pill live" }, MODE_SHORT[s.mode] || s.mode)),
+        action ? el("div", { class: "agent-action" }, action) : null);
+    }
+
+    function draw() {
+      const mode = $("f-mode").value;
+      const list = data.scrims.filter((s) => !mode || s.mode === mode || (s.mode === "all" && mode !== "all"));
+      $("count").textContent = data.scrims.length === 0
+        ? "No open scrims right now."
+        : `${list.length} of ${data.scrims.length} open scrim${data.scrims.length === 1 ? "" : "s"}`;
+      $("scrims").replaceChildren(...list.map(scrimCard));
+      $("post-scrim").hidden = !data.logged_in;
+    }
+
+    async function load() {
+      data = await api("/scrims");
+      draw();
+    }
+
+    // ---- Post a scrim pop-up ----
+    const dialog = $("scrim-dialog");
+    $("tz-name").textContent = timeZone.replace(/_/g, " ");
+    $("post-scrim").addEventListener("click", () => {
+      clearMessages();
+      if (data.banned) { $("page-error").textContent = "Banned players can't post scrims."; return; }
+      if (!data.my_teams.length) {
+        $("page-error").textContent = "You need to own or captain a team to post a scrim. Create one from your dashboard.";
+        return;
+      }
+      $("scrim-team").replaceChildren(...data.my_teams.map((t) => el("option", { value: t.id }, `[${t.tag}] ${t.name}`)));
+      $("team-field").hidden = data.my_teams.length === 1;
+      $("scrim-error").textContent = "";
+      const min = new Date(Date.now() - new Date().getTimezoneOffset() * 60000 + 5 * 60000).toISOString().slice(0, 16);
+      $("scrim-time").min = min;
+      dialog.showModal();
+    });
+    $("close-scrim").addEventListener("click", () => dialog.close());
+    $("scrim-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("scrim-error").textContent = "";
+      const time = $("scrim-time").value;
+      const mode = new FormData(e.target).get("mode");
+      if (!time) { $("scrim-error").textContent = "Pick a date and time for the scrim."; return; }
+      if (!mode) { $("scrim-error").textContent = "Pick Hardpoint, Search and Destroy, Hijacked or all 3."; return; }
+      try {
+        await api("/scrims", { method: "POST", body: { teamId: Number($("scrim-team").value), startsAt: new Date(time).getTime(), mode, timeZone } });
+        dialog.close();
+        e.target.reset();
+        $("page-notice").textContent = "Scrim posted. You'll get a notification when a team accepts it.";
+        await load();
+      } catch (err) { $("scrim-error").textContent = err.message; }
+    });
+
+    (async () => {
+      renderNav(await getMe());
+      try {
+        await load();
+      } catch (err) { $("page-error").textContent = err.message; return; }
+      $("mode-options").append(...Object.entries(data.modes).map(([v, label]) =>
+        el("label", { class: "check" }, el("input", { type: "radio", name: "mode", value: v, required: true }), label)));
+      $("f-mode").append(...Object.entries(MODE_SHORT).map(([v, label]) => el("option", { value: v }, label)));
+      $("f-mode").addEventListener("input", draw);
+    })();
+  </script>
+</body>
+</html>
