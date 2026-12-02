@@ -13,7 +13,7 @@ A hub where amateur Call of Duty players sign up, build teams, and compete in le
   and they're stored in D1 (`images` table, PNG/JPEG/WebP only, max 300 KB), so no extra storage service is needed.
 - **Settings** (`/settings`, gear button on the dashboard): profile picture, username change (once every 30 days, if the new name isn't taken),
   and deleting your own account (password required; the site owner's account can't be deleted). Events a deleted player hosted go to the site owner.
-- **Leagues & tournaments** (`/events`): anyone can browse. Admins and approved hosts create events. Team captains sign their teams up.
+- **Leagues** (`/leagues`) and **Tournaments** (`/tournaments`): separate pages, each with Open for sign-ups (the default), In progress and Finished tabs. Anyone can browse. Admins and approved hosts create events. Team captains sign their teams up.
   The organizer starts the event (seeds are drawn at random).
   - *Scores:* the captains of the two teams in a match report its score (maps won); only they can. One captain reports, the other confirms.
     If the second captain reports a different score, the match is flagged as disputed for the host. The host or an admin can set, correct or clear any score.

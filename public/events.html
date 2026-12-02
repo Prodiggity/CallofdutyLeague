@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Leagues &amp; Tournaments · CoD Amateur League</title>
+  <title>Leagues · CoD Amateur League</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -12,37 +12,26 @@
     <nav></nav>
   </header>
   <main>
-    <h1>Leagues &amp; Tournaments</h1>
-    <p class="muted">Leagues: teams play everyone in their group once, ranked in a table, with optional playoffs at the end. Tournaments: single elimination, lose once and you're out.</p>
+    <h1 id="page-title">Leagues</h1>
+    <p class="muted" id="page-intro"></p>
     <p class="error" id="page-error" role="alert"></p>
 
-    <div class="tabs" id="filters">
-      <button class="small secondary active" data-filter="all" type="button">All</button>
-      <button class="small secondary" data-filter="league" type="button">Leagues</button>
-      <button class="small secondary" data-filter="tournament" type="button">Tournaments</button>
+    <div class="tabs" id="tabs" role="tablist">
+      <button class="small secondary" data-tab="open" role="tab" type="button">Open for sign-ups <span class="count"></span></button>
+      <button class="small secondary" data-tab="live" role="tab" type="button">In progress <span class="count"></span></button>
+      <button class="small secondary" data-tab="done" role="tab" type="button">Finished <span class="count"></span></button>
     </div>
 
     <div class="card">
-      <h2>Open for sign-ups</h2>
-      <ul class="list" id="open"></ul>
-      <p class="muted" id="open-empty" hidden>Nothing open right now.</p>
-    </div>
-    <div class="card">
-      <h2>In progress</h2>
-      <ul class="list" id="live"></ul>
-      <p class="muted" id="live-empty" hidden>Nothing being played right now.</p>
-    </div>
-    <div class="card">
-      <h2>Finished</h2>
-      <ul class="list" id="done"></ul>
-      <p class="muted" id="done-empty" hidden>No finished events yet.</p>
+      <ul class="list" id="list"></ul>
+      <p class="muted" id="list-empty" hidden></p>
     </div>
 
     <div class="card" id="create-card" hidden>
-      <h2>Host a league or tournament</h2>
+      <h2 id="create-title">Host a league</h2>
       <form id="create-event" novalidate>
         <div class="grid-2">
-          <div class="field">
+          <div class="field" hidden>
             <label for="kind">Type</label>
             <select id="kind" name="kind">
               <option value="tournament">Tournament (bracket)</option>
@@ -133,11 +122,27 @@
   </main>
   <script src="/app.js"></script>
   <script>
+    // This page is either /leagues or /tournaments.
+    const pageKind = location.pathname.startsWith("/tournaments") ? "tournament" : "league";
+    const TABS = {
+      open: { status: "registration", empty: "Nothing open for sign-ups right now." },
+      live: { status: "in_progress", empty: "Nothing being played right now." },
+      done: { status: "completed", empty: "Nothing finished yet." },
+    };
     let all = [];
-    let filter = "all";
+    let tab = TABS[new URLSearchParams(location.search).get("tab")] ? new URLSearchParams(location.search).get("tab") : "open";
+
+    const word = pageKind === "league" ? "league" : "tournament";
+    document.getElementById("page-title").textContent = pageKind === "league" ? "Leagues" : "Tournaments";
+    document.title = `${pageKind === "league" ? "Leagues" : "Tournaments"} · CoD Amateur League`;
+    document.getElementById("page-intro").textContent = pageKind === "league"
+      ? "Teams play everyone in their group once, ranked in a table, with optional playoffs at the end."
+      : "Single elimination: lose once and you're out.";
+    document.getElementById("create-title").textContent = `Host a ${word}`;
+    document.getElementById("name").placeholder = pageKind === "league" ? "Winter 4v4 League" : "Friday Night 4v4 Cup";
 
     function eventItem(e) {
-      const bits = [EVENT_KIND[e.kind], e.game, e.max_teams ? `${e.team_count}/${e.max_teams} teams` : `${e.team_count} teams (no limit)`,
+      const bits = [e.game, e.max_teams ? `${e.team_count}/${e.max_teams} teams` : `${e.team_count} teams`,
         e.kind === "league" && e.groups > 1 ? `${e.groups} groups` : null,
         e.kind === "league" && e.playoff_format !== "none" ? `${e.playoff_format === "double" ? "double" : "single"} elimination playoffs` : null, `best of ${e.best_of}`,
         e.starts_at ? `starts ${formatDateTime(e.starts_at)}` : null, `hosted by ${e.organizer}`].filter(Boolean);
@@ -151,12 +156,19 @@
     }
 
     function draw() {
-      const shown = all.filter((e) => filter === "all" || e.kind === filter);
-      for (const [id, status] of [["open", "registration"], ["live", "in_progress"], ["done", "completed"]]) {
-        const list = shown.filter((e) => e.status === status);
-        document.getElementById(id).replaceChildren(...list.map(eventItem));
-        document.getElementById(`${id}-empty`).hidden = list.length > 0;
-      }
+      const mine = all.filter((e) => e.kind === pageKind);
+      document.querySelectorAll("#tabs button").forEach((b) => {
+        const on = b.dataset.tab === tab;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-selected", String(on));
+        const n = mine.filter((e) => e.status === TABS[b.dataset.tab].status).length;
+        b.querySelector(".count").textContent = n ? `(${n})` : "";
+      });
+      const list = mine.filter((e) => e.status === TABS[tab].status);
+      document.getElementById("list").replaceChildren(...list.map(eventItem));
+      const empty = document.getElementById("list-empty");
+      empty.hidden = list.length > 0;
+      empty.textContent = TABS[tab].empty;
     }
 
     async function load() {
@@ -167,15 +179,18 @@
       draw();
     }
 
-    document.getElementById("filters").addEventListener("click", (e) => {
-      const b = e.target.closest("button[data-filter]");
+    document.getElementById("tabs").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-tab]");
       if (!b) return;
-      filter = b.dataset.filter;
-      document.querySelectorAll("#filters button").forEach((x) => x.classList.toggle("active", x === b));
+      tab = b.dataset.tab;
+      const url = new URL(location.href);
+      if (tab === "open") url.searchParams.delete("tab"); else url.searchParams.set("tab", tab);
+      history.replaceState(null, "", url);
       draw();
     });
 
     const kind = document.getElementById("kind");
+    kind.value = pageKind;
     const maxTeams = document.getElementById("max_teams");
     const $ = (id) => document.getElementById(id);
     let lastKind = null;

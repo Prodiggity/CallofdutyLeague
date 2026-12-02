@@ -82,7 +82,11 @@ function renderNav(me) {
   const nav = document.querySelector("header.site nav");
   if (!nav) return;
   nav.replaceChildren();
-  nav.append(el("a", { href: "/events" }, "Leagues & Tournaments"));
+  const here = location.pathname;
+  nav.append(
+    el("a", { href: "/leagues", ...(here === "/leagues" ? { "aria-current": "page" } : {}) }, "Leagues"),
+    el("a", { href: "/tournaments", ...(here === "/tournaments" ? { "aria-current": "page" } : {}) }, "Tournaments"),
+  );
   if (me) {
     nav.append(
       el("a", { href: "/dashboard" }, me.unread_notifications ? `Dashboard (${me.unread_notifications})` : "Dashboard"),

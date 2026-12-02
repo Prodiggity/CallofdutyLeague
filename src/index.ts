@@ -39,6 +39,12 @@ api.onError((err, c) => {
 
 app.route("/api", api);
 
+// Leagues and tournaments each have their own page, both drawn by events.html.
+app.get("/leagues", (c) => c.env.ASSETS.fetch(new URL("/events", c.req.url)));
+app.get("/tournaments", (c) => c.env.ASSETS.fetch(new URL("/events", c.req.url)));
+// The old combined page now goes to Leagues (keeping ?kind=tournament links working).
+app.get("/events", (c) => c.redirect(c.req.query("kind") === "tournament" ? "/tournaments" : "/leagues", 301));
+
 // Everything else is a static page from /public.
 app.all("*", (c) => c.env.ASSETS.fetch(c.req.raw));
 

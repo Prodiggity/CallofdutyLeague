@@ -8,7 +8,7 @@ directory = "./public"
 binding = "ASSETS"
 html_handling = "drop-trailing-slash"
 not_found_handling = "404-page"
-run_worker_first = ["/api/*"]
+run_worker_first = ["/api/*", "/leagues", "/tournaments", "/events"]
 
 # Cloudflare D1 database that stores users, sessions, teams and invites.
 # Database created in the Cloudflare dashboard on 2026-12-01.

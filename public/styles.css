@@ -210,3 +210,4 @@ tr.q-lb td:first-child { box-shadow: inset 3px 0 0 var(--muted); }
 details.week { border-top: 1px solid var(--border); padding: 8px 0; }
 details.week > summary { cursor: pointer; padding: 4px 0; }
 details.week > div { margin-top: 8px; }
+header.site nav a[aria-current="page"] { color: var(--text); font-weight: 600; }

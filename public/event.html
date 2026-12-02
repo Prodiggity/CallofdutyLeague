@@ -12,7 +12,7 @@
     <nav></nav>
   </header>
   <main>
-    <p><a href="/events">&larr; All leagues &amp; tournaments</a></p>
+    <p><a href="/leagues" id="back">&larr; All leagues</a></p>
     <h1 id="title">Event</h1>
     <p class="muted" id="sub"></p>
     <p id="champion" class="champion" hidden></p>
@@ -312,6 +312,9 @@
       }
       const { event, teams, viewer } = data;
       document.title = `${event.name} · CoD Amateur League`;
+      const back = document.getElementById("back");
+      back.href = event.kind === "tournament" ? "/tournaments" : "/leagues";
+      back.textContent = event.kind === "tournament" ? "← All tournaments" : "← All leagues";
       const statusClass = { registration: "pill open", in_progress: "pill live", completed: "pill" }[event.status];
       document.getElementById("title").replaceChildren(event.name, el("span", { class: statusClass }, EVENT_STATUS[event.status]));
       const leagueBits = event.kind === "league" ? [
@@ -404,7 +407,7 @@
       if (!confirm("Delete this event and all its results for everyone? This can't be undone.")) return;
       try {
         await api(`/events/${encodeURIComponent(eventId)}`, { method: "DELETE" });
-        location.href = "/events";
+        location.href = data && data.event.kind === "tournament" ? "/tournaments" : "/leagues";
       } catch (err) { pageError.textContent = err.message; }
     });
 
