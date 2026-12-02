@@ -92,7 +92,7 @@
       document.getElementById("to-report").replaceChildren(...toReport.map((m) =>
         el("li", {},
           el("div", {}, el("strong", {}, `${m.my_team} vs ${m.opponent}`),
-            el("div", { class: "muted" }, `${m.event_name} · ${m.kind === "league" ? "Week" : "Round"} ${m.round}`)),
+            el("div", { class: "muted" }, `${m.event_name} · ${m.where}`)),
           el("a", { class: m.state === "report" || m.state === "confirm" ? "button small" : "button small secondary", href: `/event?id=${m.event_id}` }, stateText[m.state]))));
 
       document.getElementById("no-teams").hidden = me.teams.length > 0;

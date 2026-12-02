@@ -3,14 +3,22 @@ import type { Context } from "hono";
 import { requireUser } from "./auth";
 import type { AppEnv, User } from "./types";
 import { fail, readJson } from "./util";
+import { dependents, doubleElimination, finalMatch, resolvePlayoffs, singleElimination, srcToText } from "./playoffs";
+import type { PMatch, PlanMatch } from "./playoffs";
 
-// Leagues: every team plays every other team once, ranked in a standings table.
+// Leagues: teams are split into one or more groups; every team plays every other team in its group
+// once, ranked in a standings table per group. A league can end with playoffs (single or double
+// elimination) that start automatically once every group match has a result.
 // Tournaments: single-elimination bracket; byes are given out when the team count isn't 2, 4, 8, 16...
 
 const EVENT_NAME_RE = /^[A-Za-z0-9 _.'#&!:()-]{3,60}$/;
 const BEST_OF = [1, 3, 5, 7];
+const MAX_GROUPS = 64;
+const MAX_WEEKS = 104;
+const MAX_LEAGUE_MATCHES = 3000;
+const PLAYOFF_ROUND_BASE = 1000; // playoff matches are stored after every group round
 export const LIMITS = {
-  league: { min: 2, max: 20 },
+  league: { min: 2, max: 1024 }, // max_teams = 0 means no limit
   tournament: { min: 2, max: 64 },
 } as const;
 
@@ -30,6 +38,13 @@ interface EventRow {
   organizer_id: number;
   champion_id: number | null;
   created_at: number;
+  groups: number;
+  weeks: number | null;
+  playoff_format: "none" | "single" | "double";
+  playoff_wb_per_group: number;
+  playoff_lb_per_group: number;
+  playoff_reset: number;
+  phase: "group" | "playoffs" | null;
 }
 
 interface MatchRow {
@@ -51,6 +66,15 @@ interface MatchRow {
   counter_score1: number | null;
   counter_score2: number | null;
   disputed: number;
+  stage: "group" | "playoff" | null;
+  group_no: number | null;
+  week: number | null;
+  pkey: string | null;
+  bracket: "W" | "L" | "GF" | null;
+  bround: number | null;
+  label: string | null;
+  team1_src: string | null;
+  team2_src: string | null;
 }
 
 export const events = new Hono<AppEnv>();
@@ -219,12 +243,56 @@ export function computeStandings(teamIds: number[], matches: MatchRow[]): Standi
   );
 }
 
+/** League settings from the create form, or an error message. */
+function checkLeagueOptions(body: Record<string, unknown>, maxTeams: number) {
+  const groups = Number(body.groups ?? 1);
+  if (!Number.isInteger(groups) || groups < 1 || groups > MAX_GROUPS) return `Groups must be a whole number from 1 to ${MAX_GROUPS}.`;
+  let weeks: number | null = null;
+  if (body.weeks !== undefined && body.weeks !== null && body.weeks !== "") {
+    weeks = Number(body.weeks);
+    if (!Number.isInteger(weeks) || weeks < 1 || weeks > MAX_WEEKS) return `Weeks must be a whole number from 1 to ${MAX_WEEKS}.`;
+  }
+  const format = String(body.playoff_format ?? "none");
+  if (format !== "none" && format !== "single" && format !== "double") return "Choose no playoffs, single elimination or double elimination.";
+  let wb = 0;
+  let lb = 0;
+  if (format !== "none") {
+    wb = Number(body.playoff_wb_per_group);
+    lb = format === "double" ? Number(body.playoff_lb_per_group ?? 0) : 0;
+    if (!Number.isInteger(wb) || wb < 1 || wb > 64) return "Choose how many teams from each group make the playoffs (at least 1).";
+    if (!Number.isInteger(lb) || lb < 0 || lb > 64) return "Losers-bracket spots per group must be a whole number from 0 to 64.";
+    if (groups * wb < 2) return "At least 2 teams need to make the playoffs. Raise the number per group or add groups.";
+  }
+  if (maxTeams > 0) {
+    if (groups * 2 > maxTeams) return `${groups} groups need at least ${groups * 2} teams (2 per group).`;
+    if (groups * (wb + lb) > maxTeams) return `The playoffs take ${groups * (wb + lb)} teams but the league allows only ${maxTeams}.`;
+  }
+  const reset = body.playoff_reset === false || body.playoff_reset === 0 || body.playoff_reset === "0" ? 0 : 1;
+  return { groups, weeks, format, wb, lb, reset };
+}
+
+/** League-play matches only (not the playoffs). */
+function groupStage(matches: MatchRow[]) {
+  return matches.filter((m) => m.stage !== "playoff");
+}
+
+/** Standings for each group, in group order. Teams from before groups existed are in group 1. */
+function groupStandings(event: EventRow, teams: { team_id: number; group_no: number | null }[], matches: MatchRow[]) {
+  const league = groupStage(matches);
+  const out: { group: number; standings: Standing[] }[] = [];
+  for (let g = 1; g <= Math.max(1, event.groups || 1); g++) {
+    const ids = teams.filter((t) => (t.group_no ?? 1) === g).map((t) => t.team_id);
+    out.push({ group: g, standings: computeStandings(ids, league.filter((m) => (m.group_no ?? 1) === g)) });
+  }
+  return out;
+}
+
 // ---- List events (anyone, logged in or not) ----
 events.get("/events", async (c) => {
   const user = c.get("user");
   const rows = await c.env.DB.prepare(
     `SELECT e.id, e.kind, e.name, e.game, e.max_teams, e.best_of, e.starts_at, e.status, e.created_at,
-            u.username AS organizer,
+            e.groups, e.weeks, e.playoff_format, u.username AS organizer,
             (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
             ct.name AS champion_name, ct.tag AS champion_tag
        FROM events e
@@ -250,10 +318,13 @@ events.post("/events", requireUser, async (c) => {
     return fail(c, 400, "Name must be 3 to 60 characters (letters, numbers, spaces and simple punctuation).");
   const game = String(body.game ?? "").trim().slice(0, 60);
   const description = String(body.description ?? "").trim().slice(0, 1000);
-  const maxTeams = Number(body.max_teams);
+  const unlimited = body.max_teams === 0 || body.max_teams === "0" || body.max_teams === "" || body.max_teams == null;
+  const maxTeams = kind === "league" && unlimited ? 0 : Number(body.max_teams);
   const { min, max } = LIMITS[kind];
-  if (!Number.isInteger(maxTeams) || maxTeams < min || maxTeams > max)
-    return fail(c, 400, `A ${kind} can have between ${min} and ${max} teams.`);
+  if (!(kind === "league" && maxTeams === 0) && (!Number.isInteger(maxTeams) || maxTeams < min || maxTeams > max))
+    return fail(c, 400, `A ${kind} can have between ${min} and ${max} teams${kind === "league" ? ", or no limit" : ""}.`);
+  const league = kind === "league" ? checkLeagueOptions(body, maxTeams) : null;
+  if (typeof league === "string") return fail(c, 400, league);
   const bestOf = Number(body.best_of ?? 3);
   if (!BEST_OF.includes(bestOf)) return fail(c, 400, "Matches must be best of 1, 3, 5 or 7.");
   let startsAt: number | null = null;
@@ -263,10 +334,14 @@ events.post("/events", requireUser, async (c) => {
   }
 
   const row = await c.env.DB.prepare(
-    `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+    `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
+                         groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
-    .bind(kind, name, game, description, maxTeams, bestOf, startsAt, user.id, Date.now())
+    .bind(
+      kind, name, game, description, maxTeams, bestOf, startsAt, user.id, Date.now(),
+      league?.groups ?? 1, league?.weeks ?? null, league?.format ?? "none", league?.wb ?? 0, league?.lb ?? 0, league?.reset ?? 1,
+    )
     .first<{ id: number }>();
   return c.json({ event: { id: row!.id } }, 201);
 });
@@ -289,14 +364,14 @@ events.get("/events/:id", async (c) => {
     db.prepare("SELECT username FROM users WHERE id = ?").bind(event.organizer_id).first<{ username: string }>(),
     db
       .prepare(
-        `SELECT t.id, t.name, t.tag, t.logo_at, et.seed, et.registered_at,
+        `SELECT t.id, t.name, t.tag, t.logo_at, et.seed, et.group_no, et.registered_at,
                 (SELECT COUNT(*) FROM team_members m WHERE m.team_id = t.id) AS member_count
            FROM event_teams et JOIN teams t ON t.id = et.team_id
           WHERE et.event_id = ?
           ORDER BY COALESCE(et.seed, 9999), et.registered_at`,
       )
       .bind(event.id)
-      .all<{ id: number; name: string; tag: string; logo_at: number | null; seed: number | null; registered_at: number; member_count: number }>(),
+      .all<{ id: number; name: string; tag: string; logo_at: number | null; seed: number | null; group_no: number | null; registered_at: number; member_count: number }>(),
     db.prepare("SELECT * FROM matches WHERE event_id = ? ORDER BY round, slot").bind(event.id).all<MatchRow>(),
     user
       ? db
@@ -315,7 +390,11 @@ events.get("/events/:id", async (c) => {
     event_admins: admins.results,
     teams,
     matches: matches.map((m) => ({ ...m, is_bye: !!m.is_bye, disputed: !!m.disputed })),
-    standings: event.kind === "league" && event.status !== "registration" ? computeStandings([...registered], matches) : null,
+    standings: event.kind === "league" && event.status !== "registration" ? computeStandings([...registered], groupStage(matches)) : null,
+    group_standings:
+      event.kind === "league" && event.status !== "registration"
+        ? groupStandings(event, teams.map((t) => ({ team_id: t.id, group_no: t.group_no })), matches)
+        : null,
     viewer: {
       logged_in: !!user,
       can_manage: await canManage(c, user, event),
@@ -346,7 +425,7 @@ events.post("/events/:id/teams", requireUser, async (c) => {
     return fail(c, 403, "Only the team owner or captain can sign the team up.");
 
   const count = await db.prepare("SELECT COUNT(*) AS n FROM event_teams WHERE event_id = ?").bind(event.id).first<{ n: number }>();
-  if ((count?.n ?? 0) >= event.max_teams) return fail(c, 409, "This event is full.");
+  if (event.max_teams > 0 && (count?.n ?? 0) >= event.max_teams) return fail(c, 409, "This event is full.");
 
   const r = await db
     .prepare("INSERT OR IGNORE INTO event_teams (event_id, team_id, registered_by, registered_at) VALUES (?, ?, ?, ?)")
@@ -374,6 +453,49 @@ events.delete("/events/:id/teams/:teamId", requireUser, async (c) => {
   return c.json({ ok: true });
 });
 
+type MatchInsert = Partial<Omit<MatchRow, "id" | "event_id">> & Pick<MatchRow, "round" | "slot">;
+
+/** One INSERT for any number of matches (the rows travel as a single JSON value). */
+function insertMatches(db: D1Database, eventId: number, now: number, rows: MatchInsert[]) {
+  const cols = ["round", "slot", "team1_id", "team2_id", "winner_id", "is_bye", "status", "stage", "group_no", "week", "pkey", "bracket", "bround", "label", "team1_src", "team2_src"] as const;
+  const data = rows.map((r) => Object.fromEntries(cols.map((k) => [k, r[k] ?? (k === "is_bye" ? 0 : k === "status" ? "pending" : null)])));
+  return db
+    .prepare(
+      `INSERT INTO matches (event_id, updated_at, ${cols.join(", ")})
+       SELECT ?1, ?2, ${cols.map((k) => `json_extract(j.value, '$.${k}')`).join(", ")} FROM json_each(?3) j`,
+    )
+    .bind(eventId, now, JSON.stringify(data));
+}
+
+/**
+ * Deals the (already shuffled) teams into the league's groups and builds each group's schedule.
+ * Group round r is stored as the match's round; week spreads the rounds over the planned weeks.
+ */
+export function splitIntoGroups(event: Pick<EventRow, "groups" | "weeks" | "playoff_format" | "playoff_wb_per_group" | "playoff_lb_per_group">, seeded: number[]) {
+  const g = Math.max(1, event.groups || 1);
+  const playoffTeams = event.playoff_format === "none" ? 0 : event.playoff_wb_per_group + event.playoff_lb_per_group;
+  const need = Math.max(2, playoffTeams);
+  if (seeded.length < g * need)
+    return `${g === 1 ? "The league" : `Each of the ${g} groups`} needs at least ${need} teams${playoffTeams ? " to fill the playoff spots" : ""}, so at least ${g * need} teams must sign up. ${seeded.length} have.`;
+  const groupOf = seeded.map((_, i) => (i % g) + 1);
+  const plan: (NewMatch & { group_no: number; week: number })[] = [];
+  const slotInRound = new Map<number, number>();
+  for (let grp = 1; grp <= g; grp++) {
+    const members = seeded.filter((_, i) => groupOf[i] === grp);
+    const games = leagueSchedule(members);
+    const rounds = members.length % 2 ? members.length : members.length - 1;
+    for (const m of games) {
+      const slot = slotInRound.get(m.round) ?? 0;
+      slotInRound.set(m.round, slot + 1);
+      const week = event.weeks && event.weeks < rounds ? Math.ceil((m.round * event.weeks) / rounds) : m.round;
+      plan.push({ ...m, slot, group_no: grp, week });
+    }
+  }
+  if (plan.length > MAX_LEAGUE_MATCHES)
+    return `That would make ${plan.length} matches, more than the ${MAX_LEAGUE_MATCHES} a league can hold. Add more groups so each group is smaller.`;
+  return { plan, groupOf };
+}
+
 // ---- Organizer closes sign-ups and generates the schedule or bracket ----
 events.post("/events/:id/start", requireUser, async (c) => {
   const user = c.get("user")!;
@@ -387,27 +509,44 @@ events.post("/events/:id/start", requireUser, async (c) => {
 
   // Seeds are drawn at random.
   const seeded = shuffle(rows.results.map((r) => r.team_id));
-  const plan = event.kind === "league" ? leagueSchedule(seeded) : tournamentBracket(seeded);
   const now = Date.now();
+  let plan: (NewMatch & { group_no?: number; week?: number })[];
+  let groupOf: number[] = [];
+  if (event.kind === "league") {
+    const split = splitIntoGroups(event, seeded);
+    if (typeof split === "string") return fail(c, 409, split);
+    ({ plan, groupOf } = split);
+  } else {
+    plan = tournamentBracket(seeded);
+  }
 
   // Only start if nobody else started it a moment ago.
   const claim = await db
-    .prepare("UPDATE events SET status = 'in_progress' WHERE id = ? AND status = 'registration'")
+    .prepare(`UPDATE events SET status = 'in_progress', phase = ${event.kind === "league" ? "'group'" : "NULL"} WHERE id = ? AND status = 'registration'`)
     .bind(event.id)
     .run();
   if (!claim.meta.changes) return fail(c, 409, "This event has already started.");
 
+  // Everything goes in as two statements (seeds, then matches) however big the league is.
+  const seeds = seeded.map((team, i) => ({ team, seed: i + 1, group: groupOf[i] ?? null }));
   await db.batch([
-    ...seeded.map((teamId, i) =>
-      db.prepare("UPDATE event_teams SET seed = ? WHERE event_id = ? AND team_id = ?").bind(i + 1, event.id, teamId),
-    ),
-    ...plan.map((m) =>
-      db
-        .prepare(
-          `INSERT INTO matches (event_id, round, slot, team1_id, team2_id, winner_id, is_bye, status, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(event.id, m.round, m.slot, m.team1, m.team2, m.winner, m.is_bye ? 1 : 0, m.is_bye ? "completed" : "pending", now),
+    db
+      .prepare(
+        `UPDATE event_teams
+            SET seed = (SELECT json_extract(j.value, '$.seed') FROM json_each(?1) j WHERE json_extract(j.value, '$.team') = event_teams.team_id),
+                group_no = (SELECT json_extract(j.value, '$.group') FROM json_each(?1) j WHERE json_extract(j.value, '$.team') = event_teams.team_id)
+          WHERE event_id = ?2`,
+      )
+      .bind(JSON.stringify(seeds), event.id),
+    insertMatches(
+      db,
+      event.id,
+      now,
+      plan.map((m) => ({
+        round: m.round, slot: m.slot, team1_id: m.team1, team2_id: m.team2, winner_id: m.winner,
+        is_bye: m.is_bye ? 1 : 0, status: m.is_bye ? "completed" : "pending",
+        stage: event.kind === "league" ? "group" : null, group_no: m.group_no ?? null, week: m.week ?? null,
+      })),
     ),
   ]);
   return c.json({ ok: true });
@@ -455,12 +594,14 @@ function checkPlayable(event: EventRow, match: MatchRow) {
   if (match.team1_id === null || match.team2_id === null) throw new ResultError(400, "Both teams aren't known yet for this match.");
 }
 
-/** Records the final score, moves the winner on (tournaments) and updates the event status. */
+/** Records the final score, moves the winner on (tournaments and playoffs) and updates the event status. */
 async function applyResult(c: Context<AppEnv>, event: EventRow, match: MatchRow, s1: number, s2: number) {
   const db = c.env.DB;
   const winner = s1 > s2 ? match.team1_id : match.team2_id;
   const now = Date.now();
+  if (match.stage === "playoff") return changePlayoffResult(c, event, match, { s1, s2, winner });
   const statements = [
+    ...(await unlockGroupStage(c, event, match)),
     db
       .prepare(`UPDATE matches SET score1 = ?, score2 = ?, winner_id = ?, status = 'completed', updated_at = ?, ${CLEAR_REPORT} WHERE id = ?`)
       .bind(s1, s2, winner, now, match.id),
@@ -482,8 +623,95 @@ async function applyResult(c: Context<AppEnv>, event: EventRow, match: MatchRow,
     await db.batch(statements);
   } else {
     await db.batch(statements);
-    await refreshLeagueStatus(c, event);
+    await refreshLeagueStatus(c, event.id);
   }
+}
+
+/**
+ * League results can change after the playoffs are drawn only while no playoff game has been
+ * played or reported; the draw is then thrown away and made again once league play is complete.
+ */
+async function unlockGroupStage(c: Context<AppEnv>, event: EventRow, match: MatchRow) {
+  if (event.kind !== "league" || match.stage === "playoff" || event.phase !== "playoffs") return [];
+  const db = c.env.DB;
+  const played = await db
+    .prepare("SELECT 1 AS x FROM matches WHERE event_id = ? AND stage = 'playoff' AND is_bye = 0 AND (status = 'completed' OR report_team_id IS NOT NULL) LIMIT 1")
+    .bind(event.id)
+    .first();
+  if (played)
+    throw new ResultError(409, "The playoffs have started, so league results are locked. Clear the playoff results first if this one is wrong.");
+  return [
+    db.prepare("DELETE FROM matches WHERE event_id = ? AND stage = 'playoff'").bind(event.id),
+    db.prepare("UPDATE events SET phase = 'group' WHERE id = ?").bind(event.id),
+  ];
+}
+
+/**
+ * Sets (result) or clears (null) a playoff match, then moves teams through the bracket: later
+ * matches that depended on it are emptied and filled in again from the new result.
+ */
+async function changePlayoffResult(
+  c: Context<AppEnv>,
+  event: EventRow,
+  match: MatchRow,
+  result: { s1: number; s2: number; winner: number | null } | null,
+) {
+  const db = c.env.DB;
+  const rows = await db.prepare("SELECT * FROM matches WHERE event_id = ? AND stage = 'playoff'").bind(event.id).all<MatchRow>();
+  const all = rows.results;
+  const me = all.find((m) => m.id === match.id)!;
+  const key = (m: MatchRow) => JSON.stringify([m.team1_id, m.team2_id, m.status, m.winner_id, m.is_bye]);
+  const before = new Map(all.map((m) => [m.id, { key: key(m), teams: `${m.team1_id}:${m.team2_id}` }]));
+  const deps = dependents(all as unknown as PMatch[], me.pkey!) as unknown as MatchRow[];
+  // A new score with the same winner (and so the same loser) doesn't move anyone.
+  const moves = !(result && me.status === "completed" && result.winner === me.winner_id);
+  if (moves && deps.some((d) => d.status === "completed" && !d.is_bye))
+    throw new ResultError(409, "A later playoff match already has a result that depends on this one. Clear that result first.");
+
+  me.score1 = result?.s1 ?? null;
+  me.score2 = result?.s2 ?? null;
+  me.winner_id = result?.winner ?? null;
+  me.status = result ? "completed" : "pending";
+  if (moves) {
+    for (const d of deps) {
+      if (d.team1_src) d.team1_id = null;
+      if (d.team2_src) d.team2_id = null;
+      d.status = "pending";
+      d.winner_id = null;
+      d.is_bye = 0;
+      d.score1 = null;
+      d.score2 = null;
+    }
+    resolvePlayoffs(all as unknown as PMatch[]);
+  }
+
+  const now = Date.now();
+  const statements = [
+    db
+      .prepare(`UPDATE matches SET score1 = ?, score2 = ?, winner_id = ?, status = ?, updated_at = ?, ${CLEAR_REPORT} WHERE id = ?`)
+      .bind(me.score1, me.score2, me.winner_id, me.status, now, me.id),
+  ];
+  for (const m of all) {
+    const was = before.get(m.id)!;
+    if (m === me || was.key === key(m)) continue;
+    const teamsChanged = was.teams !== `${m.team1_id}:${m.team2_id}`;
+    statements.push(
+      db
+        .prepare(
+          `UPDATE matches SET team1_id = ?, team2_id = ?, status = ?, winner_id = ?, is_bye = ?, score1 = ?, score2 = ?, updated_at = ?
+           ${teamsChanged ? `, ${CLEAR_REPORT}` : ""} WHERE id = ?`,
+        )
+        .bind(m.team1_id, m.team2_id, m.status, m.winner_id, m.is_bye, m.score1, m.score2, now, m.id),
+    );
+  }
+  const last = finalMatch(all as unknown as PMatch[]);
+  const done = last?.status === "completed";
+  statements.push(
+    db
+      .prepare("UPDATE events SET status = ?, champion_id = ? WHERE id = ?")
+      .bind(done ? "completed" : "in_progress", done ? last!.winner_id : null, event.id),
+  );
+  await db.batch(statements);
 }
 
 function handle(fn: (c: Context<AppEnv>) => Promise<Response>) {
@@ -571,6 +799,12 @@ events.post(
   }),
 );
 
+/** "Week 3", "Round 2" or a playoff match's name, for messages. */
+function matchWhere(kind: string, m: Pick<MatchRow, "stage" | "label" | "week" | "round">) {
+  if (m.stage === "playoff") return m.label ?? "Playoffs";
+  return kind === "league" ? `Week ${m.week ?? m.round}` : `Round ${m.round}`;
+}
+
 /** Tells the host and the event's admins that a match score is disputed. */
 async function notifyDispute(c: Context<AppEnv>, event: EventRow, match: MatchRow) {
   const db = c.env.DB;
@@ -578,7 +812,7 @@ async function notifyDispute(c: Context<AppEnv>, event: EventRow, match: MatchRo
     .prepare("SELECT GROUP_CONCAT(name, ' vs ') AS v FROM (SELECT name FROM teams WHERE id IN (?, ?) ORDER BY id = ? DESC)")
     .bind(match.team1_id, match.team2_id, match.team1_id)
     .first<{ v: string | null }>();
-  const where = event.kind === "league" ? `week ${match.round}` : `round ${match.round}`;
+  const where = matchWhere(event.kind, match);
   const message = `Disputed score in ${event.name} (${where}): ${names?.v ?? "a match"}. The captains reported different results.`;
   const link = `/event?id=${event.id}`;
   const now = Date.now();
@@ -643,7 +877,12 @@ events.delete(
       return c.json({ ok: true });
     }
     if (match.is_bye) return fail(c, 400, "There's no result to clear.");
+    if (match.stage === "playoff") {
+      await changePlayoffResult(c, event, match, null);
+      return c.json({ ok: true });
+    }
     const statements = [
+      ...(await unlockGroupStage(c, event, match)),
       db
         .prepare(`UPDATE matches SET score1 = NULL, score2 = NULL, winner_id = NULL, status = 'pending', updated_at = ?, ${CLEAR_REPORT} WHERE id = ?`)
         .bind(now, match.id),
@@ -663,7 +902,7 @@ events.delete(
       await db.batch(statements);
     } else {
       await db.batch(statements);
-      await refreshLeagueStatus(c, event);
+      await refreshLeagueStatus(c, event.id);
     }
     return c.json({ ok: true });
   }),
@@ -673,7 +912,7 @@ events.delete(
 export async function matchesToReport(db: D1Database, userId: number) {
   const r = await db
     .prepare(
-      `SELECT m.id, m.round, e.id AS event_id, e.name AS event_name, e.kind,
+      `SELECT m.id, m.round, m.week, m.stage, m.label, e.id AS event_id, e.name AS event_name, e.kind,
               mine.id AS my_team_id, mine.name AS my_team, opp.name AS opponent,
               m.report_team_id, m.disputed
          FROM matches m
@@ -685,29 +924,107 @@ export async function matchesToReport(db: D1Database, userId: number) {
         LIMIT 50`,
     )
     .bind(userId, userId)
-    .all<{ id: number; round: number; event_id: number; event_name: string; kind: string; my_team_id: number; my_team: string; opponent: string; report_team_id: number | null; disputed: number }>();
+    .all<{ id: number; round: number; week: number | null; stage: MatchRow["stage"]; label: string | null; event_id: number; event_name: string; kind: string; my_team_id: number; my_team: string; opponent: string; report_team_id: number | null; disputed: number }>();
   return r.results.map((m) => ({
     ...m,
+    where: matchWhere(m.kind, m),
     disputed: !!m.disputed,
     state: m.disputed ? "disputed" : m.report_team_id === null ? "report" : m.report_team_id === m.my_team_id ? "waiting" : "confirm",
   }));
 }
 
 
-/** A league finishes when every match has a result; the top of the table is champion. */
-async function refreshLeagueStatus(c: Context<AppEnv>, event: EventRow) {
+/**
+ * After a league result changes: once every league match has a result, the league either ends
+ * (no playoffs; the best team overall is champion) or its playoff bracket is drawn.
+ */
+async function refreshLeagueStatus(c: Context<AppEnv>, eventId: number) {
   const db = c.env.DB;
+  const event = await getEvent(c, eventId);
+  if (!event) return;
   const [matches, teams] = await Promise.all([
     db.prepare("SELECT * FROM matches WHERE event_id = ?").bind(event.id).all<MatchRow>(),
-    db.prepare("SELECT team_id FROM event_teams WHERE event_id = ?").bind(event.id).all<{ team_id: number }>(),
+    db.prepare("SELECT team_id, group_no FROM event_teams WHERE event_id = ?").bind(event.id).all<{ team_id: number; group_no: number | null }>(),
   ]);
-  const done = matches.results.every((m) => m.status === "completed");
-  if (done) {
-    const table = computeStandings(teams.results.map((t) => t.team_id), matches.results);
-    await db.prepare("UPDATE events SET status = 'completed', champion_id = ? WHERE id = ?").bind(table[0]?.team_id ?? null, event.id).run();
-  } else {
+  const league = groupStage(matches.results);
+  if (!league.every((m) => m.status === "completed")) {
     await db.prepare("UPDATE events SET status = 'in_progress', champion_id = NULL WHERE id = ?").bind(event.id).run();
+    return;
   }
+  if (event.playoff_format === "none") {
+    const table = computeStandings(teams.results.map((t) => t.team_id), league);
+    await db.prepare("UPDATE events SET status = 'completed', champion_id = ? WHERE id = ?").bind(table[0]?.team_id ?? null, event.id).run();
+    return;
+  }
+  if (event.phase === "playoffs") return;
+  // Only the first request to get here draws the bracket.
+  const claim = await db
+    .prepare("UPDATE events SET phase = 'playoffs', status = 'in_progress', champion_id = NULL WHERE id = ? AND phase IS NOT 'playoffs'")
+    .bind(event.id)
+    .run();
+  if (!claim.meta.changes) return;
+  const plan = drawPlayoffs(event, groupStandings(event, teams.results, league));
+  const pm: PMatch[] = plan.map((p, i) => ({
+    id: i,
+    pkey: p.pkey,
+    team1_id: "team" in p.a ? p.a.team : null,
+    team2_id: "team" in p.b ? p.b.team : null,
+    team1_src: srcToText(p.a),
+    team2_src: srcToText(p.b),
+    winner_id: null,
+    is_bye: 0,
+    status: "pending",
+    round: PLAYOFF_ROUND_BASE + i,
+  }));
+  resolvePlayoffs(pm); // byes go through straight away
+  await insertMatches(
+    db,
+    event.id,
+    Date.now(),
+    pm.map((m, i) => ({
+      round: m.round, slot: 0, team1_id: m.team1_id, team2_id: m.team2_id, winner_id: m.winner_id, is_bye: m.is_bye, status: m.status,
+      stage: "playoff", pkey: m.pkey, bracket: plan[i].bracket, bround: plan[i].bround, label: plan[i].label,
+      team1_src: m.team1_src, team2_src: m.team2_src,
+    })),
+  ).run();
+  await notifyPlayoffsStarted(c, event);
+}
+
+/**
+ * Seeds the playoffs from the final group tables. Group winners are seeded first (best record
+ * among them first), then the second-place teams, and so on. The first playoff_wb_per_group places
+ * start in the winners bracket; the next playoff_lb_per_group places start in the losers bracket.
+ */
+export function drawPlayoffs(
+  event: Pick<EventRow, "playoff_format" | "playoff_wb_per_group" | "playoff_lb_per_group" | "playoff_reset">,
+  groups: { standings: Standing[] }[],
+): PlanMatch[] {
+  const rate = (s: Standing) => (s.played ? s.wins / s.played : 0);
+  const diff = (s: Standing) => (s.played ? (s.maps_won - s.maps_lost) / s.played : 0);
+  const place = (p: number) =>
+    groups
+      .map((g) => g.standings[p])
+      .filter(Boolean)
+      .sort((x, y) => rate(y) - rate(x) || diff(y) - diff(x) || y.maps_won - x.maps_won)
+      .map((s) => s.team_id);
+  const range = (from: number, n: number) => Array.from({ length: n }, (_, i) => place(from + i)).flat();
+  const wb = range(0, event.playoff_wb_per_group);
+  if (event.playoff_format === "single") return singleElimination(wb);
+  const lb = range(event.playoff_wb_per_group, event.playoff_lb_per_group);
+  return doubleElimination(wb, lb, !!event.playoff_reset);
+}
+
+/** Lets the owners and captains of the playoff teams know the bracket is out. */
+async function notifyPlayoffsStarted(c: Context<AppEnv>, event: EventRow) {
+  await c.env.DB.prepare(
+    `INSERT INTO notifications (user_id, event_id, message, link, created_at)
+     SELECT DISTINCT u.id, ?1, ?2, ?3, ?4
+       FROM matches m JOIN teams t ON t.id IN (m.team1_id, m.team2_id)
+       JOIN users u ON u.id IN (t.owner_id, t.captain_id)
+      WHERE m.event_id = ?1 AND m.stage = 'playoff'`,
+  )
+    .bind(event.id, `League play in ${event.name} is over and your team made the playoffs. Check the bracket.`, `/event?id=${event.id}`, Date.now())
+    .run();
 }
 
 // ---- Organizer deletes the event ----

@@ -191,3 +191,22 @@ tr.manage-row td { white-space: normal; background: var(--panel-2); }
 .gear svg { transition: transform 0.3s; }
 .gear:hover svg { transform: rotate(45deg); }
 @media (max-width: 480px) { .gear span { display: none; } }
+
+/* League setup on the create form */
+fieldset { border: 1px solid var(--border, #2a2f3a); border-radius: 8px; padding: 12px 14px; margin: 0 0 16px; }
+legend { padding: 0 6px; font-weight: 600; }
+label.check { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-weight: normal; }
+label.check input { width: auto; margin: 0; }
+p.small { font-size: 0.85rem; margin: 4px 0 0; }
+
+/* League groups, weekly schedule and playoff qualification */
+.groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 12px 18px; }
+.groups h3 { margin: 6px 0; }
+tr.q-wb td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+tr.q-lb td:first-child { box-shadow: inset 3px 0 0 var(--muted); }
+.key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: middle; }
+.key.wb { background: var(--accent); }
+.key.lb { background: var(--muted); }
+details.week { border-top: 1px solid var(--border); padding: 8px 0; }
+details.week > summary { cursor: pointer; padding: 4px 0; }
+details.week > div { margin-top: 8px; }
