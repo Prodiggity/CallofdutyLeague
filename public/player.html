@@ -157,7 +157,8 @@
       $("recent-card").hidden = false;
       $("no-recent").hidden = d.recent_matches.length > 0;
       $("recent").replaceChildren(...d.recent_matches.map((m) => el("tr", {},
-        el("td", {}, el("span", { class: m.won ? "result win" : "result loss" }, m.won ? "W" : "L"), ` ${m.score}`),
+        el("td", {}, el("span", { class: m.won ? "result win" : "result loss" }, m.won ? "W" : "L"), " ",
+          m.match_id ? el("a", { href: `/match?id=${m.match_id}`, title: "Match details" }, m.score) : m.score),
         el("td", {}, m.team ? m.team.tag : "–"),
         el("td", {}, m.opponent ? m.opponent.name : "Disbanded team"),
         el("td", {}, el("a", { href: `/event?id=${m.event_id}` }, m.event_name), m.stage ? el("span", { class: "muted" }, ` · ${m.stage}`) : null),

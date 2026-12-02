@@ -169,9 +169,21 @@ profiles.get("/players/:username", async (c) => {
       const t = myPick.get(eventId);
       return t !== undefined && teams.includes(t) ? t : null;
     };
+    // Matches finished since match pages came in save exactly who played (subs included): those
+    // credit only the players saved. Older matches use the rules above.
+    const matchIds = JSON.stringify(rows.results.map((m) => m.id));
+    const [savedRows, mySaved] = await Promise.all([
+      db.prepare("SELECT DISTINCT match_id FROM match_players WHERE match_id IN (SELECT value FROM json_each(?))").bind(matchIds).all<{ match_id: number }>(),
+      db
+        .prepare("SELECT match_id, team_id FROM match_players WHERE user_id = ? AND match_id IN (SELECT value FROM json_each(?))")
+        .bind(p.id, matchIds)
+        .all<{ match_id: number; team_id: number }>(),
+    ]);
+    const saved = new Set(savedRows.results.map((r) => r.match_id));
+    const playedFor = new Map(mySaved.results.map((r) => [r.match_id, r.team_id]));
     const credited = [];
     for (const m of rows.results) {
-      const mine = creditedTeam(m.event_id, [m.team1_id, m.team2_id], m.updated_at);
+      const mine = saved.has(m.id) ? playedFor.get(m.id) ?? null : creditedTeam(m.event_id, [m.team1_id, m.team2_id], m.updated_at);
       if (mine === null) continue;
       const first = mine === m.team1_id;
       const [us, them] = first ? [m.score1 ?? 0, m.score2 ?? 0] : [m.score2 ?? 0, m.score1 ?? 0];
@@ -196,6 +208,7 @@ profiles.get("/players/:username", async (c) => {
     recent = credited.slice(0, 10).map(({ m, mine, us, them, won }) => {
       const opp = first(m, mine);
       return {
+        match_id: m.id,
         event_id: m.event_id,
         event_name: m.event_name,
         stage: m.label ?? (m.kind === "league" ? "League match" : null),
