@@ -84,6 +84,23 @@
             </select>
             <p class="muted small" id="mode-help"></p>
           </div>
+          <div class="field" id="t-format-field" hidden>
+            <label for="t_format">Bracket</label>
+            <select id="t_format" name="t_format">
+              <option value="single" selected>Single elimination (lose once and you're out)</option>
+              <option value="double">Double elimination (out after two losses)</option>
+            </select>
+          </div>
+          <div class="field" id="t-final-field" hidden>
+            <label for="t_final_best_of">Grand final is</label>
+            <select id="t_final_best_of" name="t_final_best_of">
+              <option value="1">Best of 1</option>
+              <option value="3">Best of 3</option>
+              <option value="5" selected>Best of 5</option>
+              <option value="7">Best of 7</option>
+            </select>
+            <label class="check"><input type="checkbox" name="t_reset" value="1" checked> Bracket reset: if the losers-bracket team wins the grand final, play it again</label>
+          </div>
         </div>
         <fieldset id="league-options" hidden>
           <legend>League setup</legend>
@@ -169,6 +186,7 @@
         e.kind === "league" && e.groups > 1 ? `${e.groups} groups` : null,
         e.kind === "league" && e.playoff_format !== "none" ? `${e.playoff_format === "double" ? "double" : "single"} elimination playoffs` : null, `best of ${e.best_of}`,
         e.kind === "tournament" ? modeText(e, true) : null,
+        e.kind === "tournament" && e.playoff_format === "double" ? "double elimination" : null,
         e.starts_at ? `starts ${formatDateTime(e.starts_at)}` : null, `hosted by ${e.organizer}`].filter(Boolean);
       return el("li", {},
         el("div", {},
@@ -242,6 +260,9 @@
       const bo1 = $("best_of").value === "1";
       $("mode-field").hidden = league;
       $("game_mode").required = !league;
+      // Tournaments: single or double elimination; double has its own grand final length.
+      $("t-format-field").hidden = league;
+      $("t-final-field").hidden = league || $("t_format").value !== "double";
       // Best of 1: one mode. Best of 3: one mode or all 3. Best of 5 and 7: always all 3.
       const long = Number($("best_of").value) >= 5;
       const all = $("game_mode").querySelector("[data-multi]");
@@ -289,6 +310,8 @@
       if (!league) {
         if (!f.game_mode) throw new Error("Choose the game mode.");
         body.game_mode = f.game_mode;
+        body.playoff_format = f.t_format;
+        if (f.t_format === "double") Object.assign(body, { final_best_of: Number(f.t_final_best_of), playoff_reset: f.t_reset === "1" });
       }
       if (league) Object.assign(body, {
         groups: Number(f.groups), weeks: f.weeks ? Number(f.weeks) : null,

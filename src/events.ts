@@ -369,6 +369,20 @@ events.post("/events", requireUser, async (c) => {
     finalBestOf = Number(body.final_best_of ?? bestOf);
     if (!FINAL_BEST_OF.includes(finalBestOf)) return fail(c, 400, "The grand final must be best of 5 or 7.");
   }
+  // Tournaments: single elimination (default) or double elimination. Double gets a grand final whose
+  // length the host picks from any of the best-of options, and an optional bracket reset.
+  let tourneyFormat: "single" | "double" = "single";
+  let tourneyReset = 1;
+  if (kind === "tournament") {
+    const f = String(body.playoff_format ?? "single");
+    if (f !== "single" && f !== "double") return fail(c, 400, "Choose single or double elimination.");
+    tourneyFormat = f;
+    if (f === "double") {
+      finalBestOf = Number(body.final_best_of ?? bestOf);
+      if (!(BEST_OF.tournament as readonly number[]).includes(finalBestOf)) return fail(c, 400, "The grand final must be best of 1, 3, 5 or 7.");
+      tourneyReset = body.playoff_reset === false || body.playoff_reset === 0 || body.playoff_reset === "0" ? 0 : 1;
+    }
+  }
   // Tournaments can be 4v4, 3v3, 2v2 or 1v1. Leagues are always 4v4 with subs.
   const teamSize = kind === "tournament" ? Number(body.team_size ?? 4) : 4;
   if (!TEAM_SIZES.includes(teamSize)) return fail(c, 400, "Choose 4v4, 3v3, 2v2 or 1v1.");
@@ -395,7 +409,8 @@ events.post("/events", requireUser, async (c) => {
   )
     .bind(
       kind, name, game, description, maxTeams, bestOf, startsAt, user.id, Date.now(),
-      league?.groups ?? 1, league?.weeks ?? null, league?.format ?? "none", league?.wb ?? 0, league?.lb ?? 0, league?.reset ?? 1, finalBestOf, teamSize, gameMode,
+      league?.groups ?? 1, league?.weeks ?? null, league?.format ?? (tourneyFormat === "double" ? "double" : "none"), league?.wb ?? 0, league?.lb ?? 0,
+      league?.reset ?? tourneyReset, finalBestOf, teamSize, gameMode,
     )
     .first<{ id: number }>();
   return c.json({ event: { id: row!.id } }, 201);
@@ -693,13 +708,19 @@ events.post("/events/:id/start", requireUser, async (c) => {
     const split = splitIntoGroups(event, seeded);
     if (typeof split === "string") return fail(c, 409, split);
     ({ plan, groupOf } = split);
+  } else if (event.playoff_format === "double") {
+    // Double-elimination tournaments use the same bracket engine as league playoffs.
+    plan = [];
   } else {
     plan = tournamentBracket(seeded);
   }
 
   // Only start if nobody else started it a moment ago.
   const claim = await db
-    .prepare(`UPDATE events SET status = 'in_progress', phase = ${event.kind === "league" ? "'group'" : "NULL"} WHERE id = ? AND status = 'registration'`)
+    .prepare(
+      `UPDATE events SET status = 'in_progress', phase = ${event.kind === "league" ? "'group'" : event.playoff_format === "double" ? "'playoffs'" : "NULL"}
+        WHERE id = ? AND status = 'registration'`,
+    )
     .bind(event.id)
     .run();
   if (!claim.meta.changes) return fail(c, 409, "This event has already started.");
@@ -726,6 +747,8 @@ events.post("/events/:id/start", requireUser, async (c) => {
       })),
     ),
   ]);
+  if (event.kind === "tournament" && event.playoff_format === "double")
+    await insertPlayoffPlan(db, event.id, doubleElimination(seeded, [], !!event.playoff_reset)).run();
   return c.json({ ok: true });
 });
 
@@ -1152,6 +1175,12 @@ async function refreshLeagueStatus(c: Context<AppEnv>, eventId: number) {
     .run();
   if (!claim.meta.changes) return;
   const plan = drawPlayoffs(event, groupStandings(event, teams.results, league));
+  await insertPlayoffPlan(db, event.id, plan).run();
+  await notifyPlayoffsStarted(c, event);
+}
+
+/** Turns a bracket plan into playoff matches (league playoffs, and double-elimination tournaments). */
+function insertPlayoffPlan(db: D1Database, eventId: number, plan: PlanMatch[]) {
   const pm: PMatch[] = plan.map((p, i) => ({
     id: i,
     pkey: p.pkey,
@@ -1165,17 +1194,16 @@ async function refreshLeagueStatus(c: Context<AppEnv>, eventId: number) {
     round: PLAYOFF_ROUND_BASE + i,
   }));
   resolvePlayoffs(pm); // byes go through straight away
-  await insertMatches(
+  return insertMatches(
     db,
-    event.id,
+    eventId,
     Date.now(),
     pm.map((m, i) => ({
       round: m.round, slot: 0, team1_id: m.team1_id, team2_id: m.team2_id, winner_id: m.winner_id, is_bye: m.is_bye, status: m.status,
       stage: "playoff", pkey: m.pkey, bracket: plan[i].bracket, bround: plan[i].bround, label: plan[i].label,
       team1_src: m.team1_src, team2_src: m.team2_src,
     })),
-  ).run();
-  await notifyPlayoffsStarted(c, event);
+  );
 }
 
 /**

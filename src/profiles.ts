@@ -62,7 +62,8 @@ export function placements(kind: string, championId: number | null, matches: Mat
     const l = loser(last);
     if (l && !out.has(l)) out.set(l, 2);
   }
-  if (kind === "tournament" && elim.length) {
+  // Single-elimination tournaments: semifinal and quarterfinal losers. (Double elimination uses "Losers Final" below.)
+  if (kind === "tournament" && elim.length && !matches.some((m) => m.stage === "playoff")) {
     const finalRound = Math.max(...elim.map((m) => m.round));
     for (const m of decided) {
       const l = loser(m);
