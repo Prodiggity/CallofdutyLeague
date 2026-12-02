@@ -35,6 +35,28 @@
       </div>
     </div>
 
+    <div class="card" id="rules-card">
+      <h2>CDL rules</h2>
+      <p class="muted">What players see under "CDL Rules" on the Leagues, Tournaments and event pages. When the CDL publishes new competitive settings, copy the changes in here.
+        Use "# " for a section, "## " for a sub-section, "### " for a small heading and "- " for each item.</p>
+      <form id="rules-form" novalidate>
+        <div class="field">
+          <label for="rules-source">Official source link</label>
+          <input id="rules-source" type="url" required>
+        </div>
+        <div class="field">
+          <label for="rules-text">Rules</label>
+          <textarea id="rules-text" rows="16" class="mono"></textarea>
+        </div>
+        <div class="row">
+          <button type="submit">Save rules</button>
+          <button type="button" class="secondary" onclick="showRules()">Preview</button>
+        </div>
+        <p class="muted small" id="rules-updated"></p>
+        <p class="error" role="alert" id="rules-error"></p>
+      </form>
+    </div>
+
     <div class="card">
       <h2>Banned emails</h2>
       <p class="muted">These email addresses can't be used to sign up. Remove one to undo the ban.</p>
@@ -223,9 +245,26 @@
       const me = await requireLogin();
       renderNav(me);
       if (!me.user.is_admin) { pageError.textContent = "This page is for admins only."; return; }
-      try { await load(); } catch (err) { pageError.textContent = err.message; }
+      try { await load(); await loadRules(); } catch (err) { pageError.textContent = err.message; }
     })();
     document.getElementById("search").addEventListener("input", draw);
+
+    async function loadRules() {
+      const { rules } = await api("/rules");
+      document.getElementById("rules-source").value = rules.source_url;
+      document.getElementById("rules-text").value = rules.content;
+      document.getElementById("rules-updated").textContent = `Last updated ${formatDateTime(rules.updated_at)} by ${rules.updated_by || "unknown"}.`;
+    }
+    document.getElementById("rules-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const box = document.getElementById("rules-error");
+      box.textContent = "";
+      try {
+        await api("/admin/rules", { method: "PUT", body: { content: document.getElementById("rules-text").value, source_url: document.getElementById("rules-source").value } });
+        await loadRules();
+        pageNotice.textContent = "CDL rules saved.";
+      } catch (err) { box.textContent = err.message; }
+    });
 
     const emailForm = document.getElementById("email-ban");
     emailForm.addEventListener("submit", async (e) => {

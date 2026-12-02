@@ -12,7 +12,10 @@
     <nav></nav>
   </header>
   <main>
-    <h1 id="page-title">Leagues</h1>
+    <div class="page-head">
+      <h1 id="page-title">Leagues</h1>
+      <button type="button" class="secondary" onclick="showRules()">CDL Rules</button>
+    </div>
     <p class="muted" id="page-intro"></p>
     <p class="error" id="page-error" role="alert"></p>
 
@@ -108,10 +111,7 @@
           </div>
           <p class="muted" id="playoff-summary" aria-live="polite"></p>
         </fieldset>
-        <div class="field">
-          <label for="description">Rules and details (optional)</label>
-          <textarea id="description" name="description" maxlength="1000" placeholder="Modes, maps, banned weapons, where to find you on Discord..."></textarea>
-        </div>
+        <p class="muted small">Every league and tournament uses the official CDL rules. <button type="button" class="link-button" onclick="showRules()">See the CDL rules</button></p>
         <button type="submit">Create</button>
         <p class="error" role="alert"></p>
       </form>
@@ -229,7 +229,7 @@
     handleForm(document.getElementById("create-event"), async (f) => {
       const league = f.kind === "league";
       const body = {
-        kind: f.kind, name: f.name, description: f.description,
+        kind: f.kind, name: f.name,
         max_teams: Number(f.max_teams), best_of: Number(f.best_of),
         starts_at: f.starts_at ? new Date(f.starts_at).getTime() : null,
       };

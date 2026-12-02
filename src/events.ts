@@ -325,7 +325,8 @@ events.post("/events", requireUser, async (c) => {
     return fail(c, 400, "Name must be 3 to 60 characters (letters, numbers, spaces and simple punctuation).");
   // Every event is for the current Call of Duty, so there is no game to pick (the old column stays empty).
   const game = "";
-  const description = String(body.description ?? "").trim().slice(0, 1000);
+  // Every event follows the official CDL rules (the "CDL Rules" pop-up), so there is no rules box any more.
+  const description = "";
   const maxTeams = Number(body.max_teams);
   const { min, max } = LIMITS[kind];
   if (!Number.isSafeInteger(maxTeams) || maxTeams < min || (max !== null && maxTeams > max))
