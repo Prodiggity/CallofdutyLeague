@@ -97,6 +97,12 @@
     const teamId = new URLSearchParams(location.search).get("id");
     const pageError = document.getElementById("page-error");
     const pageNotice = document.getElementById("page-notice");
+    // Anything that went wrong while creating the team from the dashboard pop-up (logo or invites).
+    try {
+      const problems = JSON.parse(sessionStorage.getItem("team-create-problems") || "[]");
+      sessionStorage.removeItem("team-create-problems");
+      if (problems.length) document.getElementById("page-error").textContent = `Team created, but the logo didn't upload. ${problems.join(" ")} You can upload it again from this page.`;
+    } catch {}
     let data;
 
     async function act(fn, notice) {

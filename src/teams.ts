@@ -125,6 +125,17 @@ teams.post("/teams", async (c) => {
   const exists = await db.prepare("SELECT 1 AS x FROM teams WHERE name = ?").bind(name).first();
   if (exists) return fail(c, 409, "A team with that name already exists.");
 
+  // Optional players to invite straight away. All are checked before the team is created.
+  const wanted = Array.isArray(body.invites) ? [...new Set(body.invites.map((u: unknown) => String(u ?? "").trim()).filter(Boolean))] : [];
+  if (wanted.length > MAX_TEAM_SIZE - 1) return fail(c, 400, `Teams can have at most ${MAX_TEAM_SIZE} players, so invite at most ${MAX_TEAM_SIZE - 1}.`);
+  const invitees: { id: number; username: string }[] = [];
+  for (const username of wanted) {
+    const t = await db.prepare("SELECT id, username FROM users WHERE username = ?").bind(username).first<{ id: number; username: string }>();
+    if (!t) return fail(c, 404, `No player named "${username}" was found.`);
+    if (t.id === user.id) return fail(c, 400, "You'll be on the team already, so there's no need to invite yourself.");
+    if (!invitees.some((x) => x.id === t.id)) invitees.push(t);
+  }
+
   const now = Date.now();
   let teamId: number;
   try {
@@ -136,8 +147,13 @@ teams.post("/teams", async (c) => {
   } catch {
     return fail(c, 409, "A team with that name already exists.");
   }
-  await db.prepare("INSERT INTO team_members (team_id, user_id, joined_at) VALUES (?, ?, ?)").bind(teamId, user.id, now).run();
-  return c.json({ team: { id: teamId, name, tag } }, 201);
+  await db.batch([
+    db.prepare("INSERT INTO team_members (team_id, user_id, joined_at) VALUES (?, ?, ?)").bind(teamId, user.id, now),
+    ...invitees.map((t) =>
+      db.prepare("INSERT OR IGNORE INTO team_invites (team_id, user_id, invited_by, created_at) VALUES (?, ?, ?, ?)").bind(teamId, t.id, user.id, now),
+    ),
+  ]);
+  return c.json({ team: { id: teamId, name, tag }, invited: invitees.map((t) => t.username) }, 201);
 });
 
 // ---- View a team ----
