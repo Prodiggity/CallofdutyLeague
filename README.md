@@ -18,7 +18,7 @@ A hub where amateur Call of Duty players sign up, build teams, and compete in le
   Search and Destroy, Hijacked or all 3). Open scrims are listed in each viewer's own time zone, with a mode filter. The posting team can
   cancel; another team's owner or captain can accept, which notifies the poster (with the accepting team) and removes the scrim from the list.
   Scrims whose time has passed drop off on their own. Banned players can't post or accept.
-- **Inbox** (`/inbox`, "Inbox (n)" in the menu shows unread messages): direct messages between players (Message button on profiles,
+- **Inbox** (on the dashboard, with the full chat view at `/inbox`; unread messages add to the number next to your username in the menu): direct messages between players (Message button on profiles,
   or type a username), a **team chat** for each team's players (Team chat button on the team page) and a **match chat** for each match
   between its two teams (Match chat button on the event page; the event host and event admins can read and post there too). Messages
   update every 10 seconds while the page is open. Players can delete their own messages, **block** a player (no direct messages either

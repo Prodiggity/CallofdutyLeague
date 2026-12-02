@@ -92,11 +92,9 @@ function renderNav(me) {
   if (me) {
     nav.append(
       ...(me.user.is_admin ? [el("a", { href: "/admin" }, "Admin")] : []),
-      el("a", { href: "/inbox", ...(here === "/inbox" ? { "aria-current": "page" } : {}) },
-        me.unread_messages ? `Inbox (${me.unread_messages > 99 ? "99+" : me.unread_messages})` : "Inbox"),
-      // Your own username opens your dashboard; the count is unread notifications.
+      // Your own username opens your dashboard (where your inbox is); the count is unread notifications plus unread messages.
       el("a", { href: "/dashboard", class: "me-link", ...(location.pathname === "/dashboard" ? { "aria-current": "page" } : {}) },
-        me.unread_notifications ? `${me.user.username} (${me.unread_notifications})` : me.user.username),
+        unreadTotal(me) ? `${me.user.username} (${unreadTotal(me) > 99 ? "99+" : unreadTotal(me)})` : me.user.username),
       el("button", {
         class: "secondary small",
         onclick: async () => {
@@ -108,6 +106,37 @@ function renderNav(me) {
   } else {
     nav.append(el("a", { href: "/login" }, "Log in"), el("a", { class: "button small", href: "/signup" }, "Sign up"));
   }
+}
+
+function unreadTotal(me) {
+  return (me.unread_notifications || 0) + (me.unread_messages || 0);
+}
+
+/** One conversation in an inbox list (dashboard and the chat page). */
+function chatListItem(c, myUsername, { active = false, onclick } = {}) {
+  const title = c.kind === "dm" ? c.other_username || "Deleted player"
+    : c.kind === "team" ? `${c.team_name} team chat`
+    : `${c.team1_tag || "TBD"} vs ${c.team2_tag || "TBD"}`;
+  const icon = c.kind === "dm" ? picture("user", c.other_id, c.other_avatar_at, c.other_username, 36)
+    : c.kind === "team" ? picture("team", c.team_id, c.team_logo_at, c.team_tag, 36)
+    : el("span", { class: "pic empty chat-vs", style: "width:36px;height:36px;font-size:11px", "aria-hidden": "true" }, "VS");
+  const when = (ms) => {
+    const d = new Date(ms);
+    return d.toDateString() === new Date().toDateString()
+      ? d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+      : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  };
+  const kindLabel = { dm: "Direct message", team: "Team chat", match: "Match chat" }[c.kind];
+  const preview = c.last_body ? `${c.last_sender === myUsername ? "You" : c.last_sender}: ${c.last_body}`
+    : c.last_message_at ? "Message deleted"
+    : c.kind === "match" ? `${c.event_name} · no messages yet` : `${kindLabel} · no messages yet`;
+  return el("li", {},
+    el("a", { href: `/inbox?c=${c.id}`, class: `chat-item${active ? " active" : ""}${c.unread ? " unread" : ""}`, onclick },
+      icon,
+      el("div", { class: "chat-text" },
+        el("div", { class: "chat-top" }, el("strong", {}, title), c.last_message_at ? el("span", { class: "muted small" }, when(c.last_message_at)) : null),
+        el("div", { class: "muted small chat-preview" }, preview)),
+      c.unread ? el("span", { class: "count" }, c.unread > 99 ? "99+" : String(c.unread)) : null));
 }
 
 /** A link to a player's public profile. */

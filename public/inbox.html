@@ -18,6 +18,7 @@
       <section class="card inbox-list" id="list-pane">
         <div class="page-head">
           <h1>Inbox</h1>
+          <a class="small" href="/dashboard">Dashboard</a>
         </div>
         <form class="row new-dm" id="new-dm" novalidate>
           <input id="new-dm-name" placeholder="Message a player (username)" autocomplete="off" aria-label="Username to message">
@@ -77,39 +78,14 @@
     let lastIds = "";        // message ids drawn, to avoid redrawing when nothing changed
     let reporting = null;
 
-    const KIND_LABEL = { dm: "Direct message", team: "Team chat", match: "Match chat" };
-    const shortTime = (ms) => {
-      const d = new Date(ms), now = new Date();
-      return d.toDateString() === now.toDateString()
-        ? d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
-        : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-    };
-
-    function chatTitle(c) {
-      if (c.kind === "dm") return c.other_username || "Deleted player";
-      if (c.kind === "team") return `${c.team_name} team chat`;
-      return `${c.team1_tag || "TBD"} vs ${c.team2_tag || "TBD"}`;
-    }
-    function chatIcon(c) {
-      if (c.kind === "dm") return picture("user", c.other_id, c.other_avatar_at, c.other_username, 36);
-      if (c.kind === "team") return picture("team", c.team_id, c.team_logo_at, c.team_tag, 36);
-      return el("span", { class: "pic empty chat-vs", style: "width:36px;height:36px;font-size:11px", "aria-hidden": "true" }, "VS");
-    }
 
     async function loadList() {
       const d = await api("/chats");
       $("banned-note").hidden = !d.banned;
       $("banned-note").textContent = d.banned ? "You're banned, so you can read messages but can't send them until your ban ends." : "";
       $("no-chats").hidden = d.chats.length > 0;
-      $("chats").replaceChildren(...d.chats.map((c) => el("li", {},
-        el("a", { href: `/inbox?c=${c.id}`, class: `chat-item${c.id === current ? " active" : ""}${c.unread ? " unread" : ""}`, onclick: (e) => { e.preventDefault(); openChat(c.id); } },
-          chatIcon(c),
-          el("div", { class: "chat-text" },
-            el("div", { class: "chat-top" }, el("strong", {}, chatTitle(c)),
-              c.last_message_at ? el("span", { class: "muted small" }, shortTime(c.last_message_at)) : null),
-            el("div", { class: "muted small chat-preview" },
-              c.last_body ? `${c.last_sender === me.user.username ? "You" : c.last_sender}: ${c.last_body}` : c.last_message_at ? "Message deleted" : c.kind === "match" ? `${c.event_name} · no messages yet` : `${KIND_LABEL[c.kind]} · no messages yet`)),
-          c.unread ? el("span", { class: "count" }, c.unread > 99 ? "99+" : String(c.unread)) : null))));
+      $("chats").replaceChildren(...d.chats.map((c) =>
+        chatListItem(c, me.user.username, { active: c.id === current, onclick: (e) => { e.preventDefault(); openChat(c.id); } })));
     }
 
     function drawMessages(list) {
