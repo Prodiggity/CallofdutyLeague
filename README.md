@@ -14,6 +14,10 @@ A hub where amateur Call of Duty players sign up, build teams, and compete in le
 - **Free Agents** (`/free-agents`, public, in the top menu): every player with "Looking for team" switched on in Settings, with
   picture, username, in-game name, platform, role, current team tags and bio. Search by name and filter by platform and role.
   Team owners can invite a player straight from the list. Banned players are hidden until their ban ends.
+- **Scrim Finder** (`/scrims`, in the top menu): a team owner or captain presses "Post a scrim" and picks a time and a mode (Hardpoint,
+  Search and Destroy, Hijacked or all 3). Open scrims are listed in each viewer's own time zone, with a mode filter. The posting team can
+  cancel; another team's owner or captain can accept, which notifies the poster (with the accepting team) and removes the scrim from the list.
+  Scrims whose time has passed drop off on their own. Banned players can't post or accept.
 - **Teams:** created from the dashboard's "Create team" pop-up (name, tag, optional logo and players to invite, all checked before the team is made). Whoever creates a team is its **owner**. The owner invites players (by username or share link), removes players, hands the team
   to someone else, uploads the team logo, disbands the team, and sets the **active roster**: 4 starters and up to 2 substitutes (the owner
   can include themselves). The owner also picks the **captain** (must be on the active roster) and an optional **coach** (a different player).
