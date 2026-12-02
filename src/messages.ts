@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { banLength, isBanned } from "./auth";
+import { messageAlert } from "./discord";
 import type { AppEnv, User } from "./types";
 import { fail, readJson } from "./util";
 
@@ -140,6 +141,13 @@ async function describe(db: D1Database, user: User, conv: Conversation) {
     can_send: true,
     send_note: null,
   };
+}
+
+/** The Discord DM for a new chat message: who, where, and the start of the message. */
+function discordText(from: string, kind: string, info: { title: string; subtitle: string }, body: string) {
+  const preview = body.length > 200 ? `${body.slice(0, 200)}…` : body;
+  const where = kind === "dm" ? "sent you a message" : kind === "team" ? `in ${info.title}` : `in the ${info.title} match chat (${info.subtitle.replace(/^Match chat · /, "").replace(/ · you're running this event$/, "")})`;
+  return `**${from}** ${where}:\n> ${preview.replace(/\n/g, "\n> ")}`;
 }
 
 async function loadConversation(db: D1Database, id: number) {
@@ -299,6 +307,8 @@ messages.post("/chats/:id/messages", async (c) => {
     db
       .prepare("INSERT INTO chat_reads (conversation_id, user_id, last_read_at) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET last_read_at = excluded.last_read_at")
       .bind(conv.id, user.id, now),
+    // Linked players get a Discord DM (one per burst of unread messages; see discord.ts).
+    messageAlert(db, conv, user.id, discordText(user.username, conv.kind, info, body), now),
   ]);
   return c.json({ ok: true }, 201);
 });

@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { REQUIRE_ACTIVISION_ID, bannedMessage, isBanned, requireUser, verificationProblem } from "./auth";
 import { expireNoShows } from "./schedule";
+import { CHECKIN_WINDOWS, checkinForStart, checkinState, checkinWindow, dropUnchecked } from "./checkin";
+import { eventAlert, teamAlert, webhookSummary } from "./discord";
 import type { AppEnv, User } from "./types";
 import { fail, readJson } from "./util";
 import { dependents, doubleElimination, finalMatch, resolvePlayoffs, singleElimination, srcToText } from "./playoffs";
@@ -58,6 +60,11 @@ export interface EventRow {
   final_best_of: number | null;
   game_mode: string | null; // tournaments: 'hardpoint', 'snd', 'hijack' or 'all' (CDL mode order); leagues: null
   team_size: number; // players per side: 4 (leagues always), or 3, 2 or 1 for tournaments
+  checkin_minutes: number; // tournaments: check-in opens this many minutes before starts_at (0 = no check-in)
+  checkin_opened_at: number | null;
+  checkin_reminded_at: number | null;
+  checkin_closed_at: number | null;
+  discord_webhook: string | null; // the host's Discord channel webhook ("id/token"); never sent to browsers
 }
 
 export interface MatchRow {
@@ -435,16 +442,20 @@ events.post("/events", requireUser, async (c) => {
     startsAt = Number(body.starts_at);
     if (!Number.isFinite(startsAt) || startsAt <= 0) return fail(c, 400, "That start date isn't valid.");
   }
+  // Tournaments: optional check-in window before the start (see checkin.ts).
+  const checkinMinutes = kind === "tournament" ? Number(body.checkin_minutes ?? 0) : 0;
+  if (!CHECKIN_WINDOWS.includes(checkinMinutes)) return fail(c, 400, "Pick a check-in window.");
+  if (checkinMinutes && !startsAt) return fail(c, 400, "Check-in needs a start time: it opens before the tournament starts. Add a start time or turn check-in off.");
 
   const row = await c.env.DB.prepare(
     `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
-                         groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode, season_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM seasons WHERE ended_at IS NULL)) RETURNING id`,
+                         groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode, checkin_minutes, season_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM seasons WHERE ended_at IS NULL)) RETURNING id`,
   )
     .bind(
       kind, name, game, description, maxTeams, bestOf, startsAt, user.id, Date.now(),
       league?.groups ?? 1, league?.weeks ?? null, league?.format ?? (tourneyFormat === "double" ? "double" : "none"), league?.wb ?? 0, league?.lb ?? 0,
-      league?.reset ?? tourneyReset, finalBestOf, teamSize, gameMode,
+      league?.reset ?? tourneyReset, finalBestOf, teamSize, gameMode, checkinMinutes,
     )
     .first<{ id: number }>();
   return c.json({ event: { id: row!.id } }, 201);
@@ -492,7 +503,7 @@ events.get("/events/:id", async (c) => {
     db.prepare("SELECT username FROM users WHERE id = ?").bind(event.organizer_id).first<{ username: string }>(),
     db
       .prepare(
-        `SELECT t.id, COALESCE(su.username, t.name) AS name, t.tag, t.logo_at, et.seed, et.group_no, et.registered_at,
+        `SELECT t.id, COALESCE(su.username, t.name) AS name, t.tag, t.logo_at, et.seed, et.group_no, et.registered_at, et.checked_in_at,
                 (SELECT COUNT(*) FROM team_members m WHERE m.team_id = t.id) AS member_count,
                 su.username AS solo_username, su.avatar_at AS solo_avatar_at, t.solo_user_id
            FROM event_teams et JOIN teams t ON t.id = et.team_id
@@ -501,7 +512,7 @@ events.get("/events/:id", async (c) => {
           ORDER BY COALESCE(et.seed, 9999), et.registered_at`,
       )
       .bind(event.id)
-      .all<{ id: number; name: string; tag: string; logo_at: number | null; seed: number | null; group_no: number | null; registered_at: number; member_count: number; solo_username: string | null; solo_avatar_at: number | null; solo_user_id: number | null }>(),
+      .all<{ id: number; name: string; tag: string; logo_at: number | null; seed: number | null; group_no: number | null; registered_at: number; checked_in_at: number | null; member_count: number; solo_username: string | null; solo_avatar_at: number | null; solo_user_id: number | null }>(),
     db.prepare("SELECT * FROM matches WHERE event_id = ? ORDER BY round, slot").bind(event.id).all<MatchRow>(),
     user
       ? db
@@ -535,7 +546,11 @@ events.get("/events/:id", async (c) => {
     : null;
 
   return c.json({
-    event: { ...event, organizer: organizer?.username ?? "unknown", season_name: season?.name ?? null },
+    event: (({ discord_webhook: _hook, ...rest }) => ({ ...rest, organizer: organizer?.username ?? "unknown", season_name: season?.name ?? null }))(event),
+    // Tournament check-in: when it opens and closes, and whether it's open now.
+    checkin: checkinWindow(event) ? { ...checkinWindow(event)!, state: checkinState(event), minutes: event.checkin_minutes } : null,
+    checkin_windows: CHECKIN_WINDOWS,
+    server_now: Date.now(),
     event_admins: admins.results,
     teams,
     matches: matches.map(({ veto, report_maps, counter_maps, map_scores, ...m }) => ({
@@ -571,6 +586,8 @@ events.get("/events/:id", async (c) => {
       // 1v1: whether the viewer has entered on their own, and their entry's id.
       solo_entry_id: soloId !== undefined && registered.has(soloId) ? soloId : null,
       has_ign: !!user?.ign,
+      // Only the host sees whether the event's Discord channel is set up (never the webhook itself).
+      discord: isOwner(user, event) ? webhookSummary(event.discord_webhook) : null,
     },
   });
 });
@@ -771,9 +788,12 @@ events.post("/events/:id/start", requireUser, async (c) => {
   const db = c.env.DB;
   const rows = await db.prepare("SELECT team_id FROM event_teams WHERE event_id = ?").bind(event.id).all<{ team_id: number }>();
   if (rows.results.length < 2) return fail(c, 409, "At least 2 teams need to sign up before you can start.");
+  // Tournaments with check-in: only checked-in teams play; the rest are dropped once the start goes through.
+  const checked = await checkinForStart(db, event);
+  if (checked && "error" in checked) return fail(c, 409, checked.error!);
 
   // Seeds are drawn at random.
-  const seeded = shuffle(rows.results.map((r) => r.team_id));
+  const seeded = shuffle(checked ? checked.keep : rows.results.map((r) => r.team_id));
   const now = Date.now();
   let plan: (NewMatch & { group_no?: number; week?: number })[];
   let groupOf: number[] = [];
@@ -797,6 +817,7 @@ events.post("/events/:id/start", requireUser, async (c) => {
     .bind(now, event.id)
     .run();
   if (!claim.meta.changes) return fail(c, 409, "This event has already started.");
+  if (checked) await dropUnchecked(db, event, checked.drop);
 
   // Everything goes in as two statements (seeds, then matches) however big the league is.
   const seeds = seeded.map((team, i) => ({ team, seed: i + 1, group: groupOf[i] ?? null }));
@@ -823,7 +844,12 @@ events.post("/events/:id/start", requireUser, async (c) => {
   if (event.kind === "tournament" && event.playoff_format === "double")
     await insertPlayoffPlan(db, event.id, doubleElimination(seeded, [], !!event.playoff_reset)).run();
   await markReady(db, { ...event, status: "in_progress" });
-  return c.json({ ok: true });
+  await eventAlert(
+    db, event.id,
+    `**${event.name}** has started with ${seeded.length} ${event.kind === "tournament" && event.team_size === 1 ? "players" : "teams"}${checked?.drop.length ? ` (${checked.drop.length} dropped for not checking in)` : ""}. ${event.kind === "league" ? "The schedule is up." : "The bracket is up."}`,
+    `/event?id=${event.id}`, false,
+  ).run();
+  return c.json({ ok: true, dropped: checked?.drop.length ?? 0 });
 });
 
 // ---- Match results ----
@@ -1153,13 +1179,15 @@ async function notifyDispute(c: Context<AppEnv>, event: EventRow, match: MatchRo
   const message = `Disputed score in ${event.name} (${where}): ${names?.v ?? "a match"}. The captains reported different results.`;
   const link = `/event?id=${event.id}`;
   const now = Date.now();
-  await db
-    .prepare(
-      `INSERT INTO notifications (user_id, event_id, message, link, created_at)
-       SELECT id, ?, ?, ?, ? FROM (SELECT ? AS id UNION SELECT user_id FROM event_admins WHERE event_id = ?)`,
-    )
-    .bind(event.id, message, link, now, event.organizer_id, event.id)
-    .run();
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO notifications (user_id, event_id, message, link, created_at)
+         SELECT id, ?, ?, ?, ? FROM (SELECT ? AS id UNION SELECT user_id FROM event_admins WHERE event_id = ?)`,
+      )
+      .bind(event.id, message, link, now, event.organizer_id, event.id),
+    eventAlert(db, event.id, message, `/match?id=${match.id}`),
+  ]);
 }
 
 // ---- Event admins: the host picks players to help run this one event ----
@@ -1401,6 +1429,15 @@ async function notifyPlayoffsStarted(c: Context<AppEnv>, event: EventRow) {
   )
     .bind(event.id, `League play in ${event.name} is over and your team made the playoffs. Check the bracket.`, `/event?id=${event.id}`, Date.now())
     .run();
+  const teams = await c.env.DB.prepare(
+    "SELECT DISTINCT t.id FROM matches m JOIN teams t ON t.id IN (m.team1_id, m.team2_id) WHERE m.event_id = ? AND m.stage = 'playoff'",
+  )
+    .bind(event.id)
+    .all<{ id: number }>();
+  await c.env.DB.batch([
+    ...teams.results.map((t) => teamAlert(c.env.DB, t.id, event.id, `League play in ${event.name} is over and your team made the playoffs. Check the bracket.`, `/event?id=${event.id}#playoffs`)),
+    eventAlert(c.env.DB, event.id, `League play in **${event.name}** is over. The playoff bracket is up.`, `/event?id=${event.id}#playoffs`, false),
+  ]);
 }
 
 // ---- Organizer deletes the event ----
@@ -1515,9 +1552,12 @@ export async function markReady(db: D1Database, event: EventRow) {
     .bind(JSON.stringify(r.results.flatMap((m) => [m.team1_id, m.team2_id])))
     .all<{ id: number; name: string }>();
   const nameOf = (id: number | null) => names.results.find((t) => t.id === id)?.name ?? "your opponent";
+  const readyText = (m: (typeof r.results)[number], teamId: number) =>
+    `Your next match in ${event.name} is ready: ${nameOf(teamId)} vs ${nameOf(teamId === m.team1_id ? m.team2_id : m.team1_id)} (${matchWhere(event.kind, m)}). Join now. After 10 minutes the other side can report a no-show.`;
   await db.batch(
     r.results.flatMap((m) =>
-      [m.team1_id!, m.team2_id!].map((teamId) =>
+      [m.team1_id!, m.team2_id!].flatMap((teamId) => [
+        teamAlert(db, teamId, event.id, readyText(m, teamId), `/match?id=${m.id}`),
         db
           .prepare(
             `INSERT INTO notifications (user_id, event_id, message, link, created_at)
@@ -1526,14 +1566,8 @@ export async function markReady(db: D1Database, event: EventRow) {
                UNION SELECT owner_id FROM teams WHERE id = ?5 UNION SELECT captain_id FROM teams WHERE id = ?5
                UNION SELECT coach_id FROM teams WHERE id = ?5) WHERE uid IS NOT NULL`,
           )
-          .bind(
-            event.id,
-            `Your next match in ${event.name} is ready: ${nameOf(teamId)} vs ${nameOf(teamId === m.team1_id ? m.team2_id : m.team1_id)} (${matchWhere(event.kind, m)}). Join now. After 10 minutes the other side can report a no-show.`,
-            `/match?id=${m.id}`,
-            now,
-            teamId,
-          ),
-      ),
+          .bind(event.id, readyText(m, teamId), `/match?id=${m.id}`, now, teamId),
+      ]),
     ),
   );
 }

@@ -1,0 +1,489 @@
+import { Hono } from "hono";
+import type { Context } from "hono";
+import { randomToken } from "./crypto";
+import type { AppEnv, Env } from "./types";
+import { fail, readJson } from "./util";
+
+// Discord alerts.
+//
+// 1. Channel webhooks (no setup needed by the site): a team owner pastes a Discord webhook URL on
+//    the team's Manage tab, and a host pastes one on the event page. Team alerts (match ready,
+//    match times, no-shows, forfeits, check-in) post in the team's channel; host alerts (disputed
+//    scores and no-shows, check-in closed) and announcements post in the event's channel.
+// 2. Linked accounts: players press "Connect Discord" in Settings (needs DISCORD_CLIENT_ID and
+//    DISCORD_CLIENT_SECRET). Linked players are @mentioned in those channel posts, and if the bot
+//    is set up (DISCORD_BOT_TOKEN) every site notification is also sent to them as a Discord DM,
+//    plus team invites. With DISCORD_GUILD_ID set, linking also adds them to the site's server so
+//    the bot can DM them.
+//
+// Alerts are queued in discord_outbox (channel posts and invite DMs) or read from notifications
+// (DMs), and sent right after the request that made them and by the one-minute cron.
+
+export const discord = new Hono<AppEnv>();
+
+const DISCORD = "https://discord.com/api/v10";
+const api = (env: Env) => (env.DISCORD_API ?? DISCORD).replace(/\/$/, "");
+const BRAND = "CoD Amateur League";
+const COLOR = 0xf5a623;
+/** Alerts older than this aren't sent any more (e.g. after Discord was down for a while). */
+const STALE_MS = 2 * 60 * 60_000;
+
+// https://discord.com/api/webhooks/<id>/<token> (also discordapp.com, ptb./canary., and /api/v10/).
+const WEBHOOK_RE = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/(\d{15,25})\/([A-Za-z0-9_-]{20,200})\/?$/;
+
+/** A pasted webhook URL as "id/token", or null if it isn't a Discord webhook URL. */
+export function parseWebhook(raw: unknown): string | null {
+  const m = WEBHOOK_RE.exec(String(raw ?? "").trim().split("?")[0]);
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
+const webhookUrl = (env: Env, hook: string) => `${api(env)}/webhooks/${hook}?wait=true`;
+
+// ---- Queueing alerts (used next to the on-site notifications) ----
+
+/** Post in a team's Discord channel, if the team has one. Linked owner, captain, coach (and a tournament's picked players) are @mentioned. */
+export function teamAlert(db: D1Database, teamId: number, eventId: number | null, message: string, link: string) {
+  return db
+    .prepare(
+      `INSERT INTO discord_outbox (kind, target_id, event_id, message, link, created_at)
+       SELECT 'team', id, ?, ?, ?, ? FROM teams WHERE id = ? AND discord_webhook IS NOT NULL`,
+    )
+    .bind(eventId, message, link, Date.now(), teamId);
+}
+
+/** Post in an event's Discord channel, if the host added one. mention = @ the host and event admins. */
+export function eventAlert(db: D1Database, eventId: number, message: string, link: string, mention = true) {
+  return db
+    .prepare(
+      `INSERT INTO discord_outbox (kind, target_id, event_id, message, link, mention, created_at)
+       SELECT 'event', id, id, ?, ?, ?, ? FROM events WHERE id = ? AND discord_webhook IS NOT NULL`,
+    )
+    .bind(message, link, mention ? 1 : 0, Date.now(), eventId);
+}
+
+/** A Discord DM for something that isn't an on-site notification (team invites). Only queued for linked players. */
+export function userAlert(db: D1Database, userId: number, message: string, link: string) {
+  return db
+    .prepare(
+      `INSERT INTO discord_outbox (kind, target_id, message, link, created_at)
+       SELECT 'user', id, ?, ?, ? FROM users WHERE id = ? AND discord_id IS NOT NULL AND discord_dm = 1`,
+    )
+    .bind(message, link, Date.now(), userId);
+}
+
+/**
+ * A Discord DM when someone messages a player on the site (direct message, team chat or match
+ * chat). To avoid a DM per message, it's only sent when the player has nothing unread in that
+ * chat from before this message, so a burst of messages gives one DM until they read it.
+ */
+export function messageAlert(db: D1Database, conv: { id: number; kind: string; user_a: number | null; user_b: number | null; team_id: number | null; match_id: number | null },
+  senderId: number, message: string, sentAt: number) {
+  return db
+    .prepare(
+      `INSERT INTO discord_outbox (kind, target_id, message, link, created_at)
+       SELECT 'user', u.id, ?1, ?2, ?3 FROM users u
+        WHERE u.discord_id IS NOT NULL AND u.discord_dm = 1 AND u.discord_msg = 1 AND u.id != ?4
+          AND u.id IN (
+            SELECT ?5 WHERE ?6 = 'dm' UNION SELECT ?7 WHERE ?6 = 'dm'
+            UNION SELECT user_id FROM team_members WHERE ?6 = 'team' AND team_id = ?8
+            UNION SELECT tm.user_id FROM matches m JOIN team_members tm ON tm.team_id IN (m.team1_id, m.team2_id) WHERE ?6 = 'match' AND m.id = ?9
+            UNION SELECT t.solo_user_id FROM matches m JOIN teams t ON t.id IN (m.team1_id, m.team2_id) WHERE ?6 = 'match' AND m.id = ?9)
+          AND NOT EXISTS (
+            SELECT 1 FROM messages x WHERE x.conversation_id = ?10 AND x.sender_id != u.id AND x.deleted_at IS NULL AND x.created_at < ?3
+               AND x.created_at > COALESCE((SELECT last_read_at FROM chat_reads r WHERE r.conversation_id = ?10 AND r.user_id = u.id), 0))
+          AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE b.blocker_id = u.id AND b.blocked_id = ?4)`,
+    )
+    .bind(message, `/inbox?c=${conv.id}`, sentAt, senderId, conv.user_a, conv.kind, conv.user_b, conv.team_id, conv.match_id, conv.id);
+}
+
+// ---- Sending ----
+
+let knownOrigin: string | null = null;
+
+/** The site's address for links. Remembered from requests so the cron can use it too. */
+async function siteOrigin(env: Env, fromRequest?: string) {
+  if (env.SITE_URL) return env.SITE_URL.replace(/\/$/, "");
+  if (fromRequest && fromRequest !== knownOrigin && /^https:\/\//.test(fromRequest)) {
+    knownOrigin = fromRequest;
+    await env.DB.prepare("INSERT INTO app_state (key, value) VALUES ('site_origin', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1")
+      .bind(fromRequest)
+      .run();
+  }
+  if (fromRequest) return fromRequest;
+  if (knownOrigin) return knownOrigin;
+  const r = await env.DB.prepare("SELECT value FROM app_state WHERE key = 'site_origin'").first<{ value: string }>();
+  return (knownOrigin = r?.value ?? "");
+}
+
+function embed(message: string, link: string, origin: string) {
+  const url = link && origin ? `${origin}${link}` : undefined;
+  return {
+    color: COLOR,
+    description: message,
+    ...(url ? { url, title: link.startsWith("/match") ? "Open the match" : link.startsWith("/event") ? "Open the event" : link.startsWith("/team") ? "Open the team" : link.startsWith("/inbox") ? "Open the chat" : "Open on the site" } : {}),
+    footer: { text: BRAND },
+  };
+}
+
+type Sent = { ok: true } | { ok: false; retry: boolean; gone: boolean; status: number };
+
+async function post(url: string, body: unknown, auth?: string): Promise<Sent> {
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(auth ? { Authorization: auth } : {}) },
+      body: JSON.stringify(body),
+    });
+    if (res.ok) return { ok: true };
+    return { ok: false, retry: res.status === 429 || res.status >= 500, gone: res.status === 404 || res.status === 401, status: res.status };
+  } catch {
+    return { ok: false, retry: true, gone: false, status: 0 };
+  }
+}
+
+/** Posts one message through a channel webhook, @mentioning the given Discord user ids. */
+export function sendWebhook(env: Env, hook: string, message: string, link: string, origin: string, mentions: string[] = []) {
+  return post(webhookUrl(env, hook), {
+    username: BRAND,
+    content: mentions.length ? mentions.map((id) => `<@${id}>`).join(" ") : undefined,
+    embeds: [embed(message, link, origin)],
+    allowed_mentions: { parse: [], users: mentions.slice(0, 100) },
+  });
+}
+
+/** Sends a DM from the site's bot, opening (and saving) the DM channel the first time. */
+export async function sendDm(env: Env, user: { id: number; discord_id: string; discord_channel: string | null }, message: string, link: string, origin: string): Promise<Sent> {
+  const token = env.DISCORD_BOT_TOKEN;
+  if (!token) return { ok: false, retry: false, gone: false, status: 0 };
+  const auth = `Bot ${token}`;
+  let channel = user.discord_channel;
+  if (!channel) {
+    try {
+      const res = await fetch(`${api(env)}/users/@me/channels`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: auth },
+        body: JSON.stringify({ recipient_id: user.discord_id }),
+      });
+      if (!res.ok) return { ok: false, retry: res.status === 429 || res.status >= 500, gone: false, status: res.status };
+      channel = ((await res.json()) as { id: string }).id;
+      await env.DB.prepare("UPDATE users SET discord_channel = ? WHERE id = ?").bind(channel, user.id).run();
+    } catch {
+      return { ok: false, retry: true, gone: false, status: 0 };
+    }
+  }
+  return post(`${api(env)}/channels/${channel}/messages`, { embeds: [embed(message, link, origin)], allowed_mentions: { parse: [] } }, auth);
+}
+
+/** Linked Discord ids of a team's owner, captain and coach, plus the players it picked for the event. */
+async function teamMentions(db: D1Database, teamId: number, eventId: number | null) {
+  const r = await db
+    .prepare(
+      `SELECT DISTINCT u.discord_id FROM users u WHERE u.discord_id IS NOT NULL AND u.id IN (
+         SELECT owner_id FROM teams WHERE id = ?1 UNION SELECT captain_id FROM teams WHERE id = ?1
+         UNION SELECT coach_id FROM teams WHERE id = ?1 UNION SELECT solo_user_id FROM teams WHERE id = ?1
+         UNION SELECT user_id FROM event_players WHERE event_id = ?2 AND team_id = ?1)`,
+    )
+    .bind(teamId, eventId ?? 0)
+    .all<{ discord_id: string }>();
+  return r.results.map((x) => x.discord_id);
+}
+
+/** Linked Discord ids of an event's host and event admins. */
+async function officialMentions(db: D1Database, eventId: number) {
+  const r = await db
+    .prepare(
+      `SELECT DISTINCT u.discord_id FROM users u WHERE u.discord_id IS NOT NULL AND u.id IN (
+         SELECT organizer_id FROM events WHERE id = ?1 UNION SELECT user_id FROM event_admins WHERE event_id = ?1)`,
+    )
+    .bind(eventId)
+    .all<{ discord_id: string }>();
+  return r.results.map((x) => x.discord_id);
+}
+
+type OutboxRow = { id: number; kind: "team" | "event" | "user"; target_id: number; event_id: number | null; message: string; link: string; mention: number; created_at: number; tries: number };
+
+async function flushOutbox(env: Env, origin: string) {
+  const db = env.DB;
+  const now = Date.now();
+  const rows = await db
+    .prepare(
+      `UPDATE discord_outbox SET claimed_at = ?1, tries = tries + 1
+        WHERE id IN (SELECT id FROM discord_outbox WHERE claimed_at IS NULL ORDER BY id LIMIT 40)
+        RETURNING id, kind, target_id, event_id, message, link, mention, created_at, tries`,
+    )
+    .bind(now)
+    .all<OutboxRow>();
+  const retry: number[] = [];
+  for (const row of rows.results.sort((a, b) => a.id - b.id)) {
+    if (now - row.created_at > STALE_MS) continue;
+    let sent: Sent;
+    if (row.kind === "user") {
+      const u = await db
+        .prepare("SELECT id, discord_id, discord_channel FROM users WHERE id = ? AND discord_id IS NOT NULL AND discord_dm = 1")
+        .bind(row.target_id)
+        .first<{ id: number; discord_id: string; discord_channel: string | null }>();
+      if (!u) continue;
+      sent = await sendDm(env, u, row.message, row.link, origin);
+    } else {
+      const table = row.kind === "team" ? "teams" : "events";
+      const hook = await db.prepare(`SELECT discord_webhook AS h FROM ${table} WHERE id = ?`).bind(row.target_id).first<{ h: string | null }>();
+      if (!hook?.h) continue;
+      const mentions = !row.mention ? []
+        : row.kind === "team" ? await teamMentions(db, row.target_id, row.event_id)
+        : await officialMentions(db, row.target_id);
+      sent = await sendWebhook(env, hook.h, row.message, row.link, origin, mentions);
+      // The webhook was deleted in Discord: stop using it and tell whoever set it up.
+      if (!sent.ok && sent.gone) await webhookGone(db, row.kind, row.target_id, hook.h);
+    }
+    if (!sent.ok && sent.retry && row.tries < 3) retry.push(row.id);
+  }
+  if (retry.length)
+    await db.prepare("UPDATE discord_outbox SET claimed_at = NULL WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(retry)).run();
+  // Keep the table small.
+  await db.prepare("DELETE FROM discord_outbox WHERE claimed_at IS NOT NULL AND claimed_at < ?").bind(now - 24 * 60 * 60_000).run();
+}
+
+async function webhookGone(db: D1Database, kind: "team" | "event", id: number, hook: string) {
+  const r = await db.prepare(`UPDATE ${kind === "team" ? "teams" : "events"} SET discord_webhook = NULL WHERE id = ? AND discord_webhook = ?`).bind(id, hook).run();
+  if (!r.meta.changes) return;
+  await db
+    .prepare(
+      kind === "team"
+        ? `INSERT INTO notifications (user_id, message, link, created_at)
+           SELECT owner_id, 'Discord alerts for ' || name || ' stopped: the webhook was deleted in Discord. Add a new one on the team''s Manage tab.', '/team?id=' || id || '#manage', ? FROM teams WHERE id = ?`
+        : `INSERT INTO notifications (user_id, event_id, message, link, created_at)
+           SELECT organizer_id, id, 'Discord alerts for ' || name || ' stopped: the webhook was deleted in Discord. Add a new one under Host tools.', '/event?id=' || id, ? FROM events WHERE id = ?`,
+    )
+    .bind(Date.now(), id)
+    .run();
+}
+
+/** Sends new site notifications as DMs to linked players who have DMs on. */
+async function flushDms(env: Env, origin: string) {
+  const db = env.DB;
+  const cur = await db.prepare("SELECT value FROM app_state WHERE key = 'discord_dm_cursor'").first<{ value: string }>();
+  if (!cur) return;
+  const rows = await db
+    .prepare(
+      `SELECT n.id, n.message, n.link, n.created_at, u.id AS user_id, u.discord_id, u.discord_channel, u.discord_dm
+         FROM notifications n JOIN users u ON u.id = n.user_id
+        WHERE n.id > ? ORDER BY n.id LIMIT 100`,
+    )
+    .bind(Number(cur.value))
+    .all<{ id: number; message: string; link: string; created_at: number; user_id: number; discord_id: string | null; discord_channel: string | null; discord_dm: number }>();
+  if (!rows.results.length) return;
+  // Move the cursor first (only if nobody else just did), so each notification is sent once.
+  const last = rows.results[rows.results.length - 1].id;
+  const claim = await db
+    .prepare("UPDATE app_state SET value = ? WHERE key = 'discord_dm_cursor' AND value = ?")
+    .bind(String(last), cur.value)
+    .run();
+  if (!claim.meta.changes || !env.DISCORD_BOT_TOKEN) return;
+  const now = Date.now();
+  for (const n of rows.results) {
+    if (!n.discord_id || !n.discord_dm || now - n.created_at > STALE_MS) continue;
+    await sendDm(env, { id: n.user_id, discord_id: n.discord_id, discord_channel: n.discord_channel }, n.message, n.link, origin);
+  }
+}
+
+/** Sends everything waiting. Safe to call often: it does two small queries when there's nothing to send. */
+export async function flushDiscord(env: Env, fromRequest?: string) {
+  const origin = await siteOrigin(env, fromRequest);
+  await Promise.all([flushOutbox(env, origin), flushDms(env, origin)]);
+}
+
+// ---- Settings: link your Discord account ----
+
+const linkConfigured = (env: Env) => !!(env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET);
+
+discord.get("/discord/me", async (c) => {
+  const user = c.get("user")!;
+  const row = await c.env.DB.prepare("SELECT discord_id, discord_name, discord_dm, discord_msg FROM users WHERE id = ?")
+    .bind(user.id)
+    .first<{ discord_id: string | null; discord_name: string | null; discord_dm: number; discord_msg: number }>();
+  return c.json({
+    can_link: linkConfigured(c.env),
+    can_dm: !!c.env.DISCORD_BOT_TOKEN,
+    linked: row?.discord_id ? { name: row.discord_name } : null,
+    dm: !!row?.discord_dm,
+    msg: !!row?.discord_msg,
+  });
+});
+
+const redirectUri = (c: Context<AppEnv>) => `${new URL(c.req.url).origin}/api/discord/callback`;
+
+// Step 1: off to Discord to approve.
+discord.get("/discord/link", async (c) => {
+  if (!linkConfigured(c.env)) return c.redirect("/settings?discord=off#discord");
+  const state = randomToken(24);
+  const db = c.env.DB;
+  await db.batch([
+    db.prepare("DELETE FROM discord_link_states WHERE created_at < ? OR user_id = ?").bind(Date.now() - 10 * 60_000, c.get("user")!.id),
+    db.prepare("INSERT INTO discord_link_states (state, user_id, created_at) VALUES (?, ?, ?)").bind(state, c.get("user")!.id, Date.now()),
+  ]);
+  const params = new URLSearchParams({
+    client_id: c.env.DISCORD_CLIENT_ID!,
+    response_type: "code",
+    redirect_uri: redirectUri(c),
+    // guilds.join lets the bot add them to the site's server, which it needs to DM them.
+    scope: c.env.DISCORD_GUILD_ID && c.env.DISCORD_BOT_TOKEN ? "identify guilds.join" : "identify",
+    state,
+    prompt: "consent",
+  });
+  return c.redirect(`https://discord.com/oauth2/authorize?${params}`);
+});
+
+// Step 2: Discord sends them back here with a code.
+discord.get("/discord/callback", async (c) => {
+  const done = (result: string) => c.redirect(`/settings?discord=${result}#discord`);
+  if (!linkConfigured(c.env)) return done("off");
+  const user = c.get("user")!;
+  const db = c.env.DB;
+  const state = c.req.query("state") ?? "";
+  const code = c.req.query("code");
+  const saved = await db
+    .prepare("DELETE FROM discord_link_states WHERE state = ? AND user_id = ? AND created_at > ? RETURNING state")
+    .bind(state, user.id, Date.now() - 10 * 60_000)
+    .first();
+  if (!saved) return done("expired");
+  if (!code) return done("cancelled");
+  try {
+    const tokenRes = await fetch(`${api(c.env)}/oauth2/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: c.env.DISCORD_CLIENT_ID!,
+        client_secret: c.env.DISCORD_CLIENT_SECRET!,
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: redirectUri(c),
+      }),
+    });
+    if (!tokenRes.ok) return done("failed");
+    const { access_token } = (await tokenRes.json()) as { access_token: string };
+    const meRes = await fetch(`${api(c.env)}/users/@me`, { headers: { Authorization: `Bearer ${access_token}` } });
+    if (!meRes.ok) return done("failed");
+    const me = (await meRes.json()) as { id: string; username: string; global_name?: string | null };
+    const taken = await db.prepare("SELECT id FROM users WHERE discord_id = ? AND id != ?").bind(me.id, user.id).first();
+    if (taken) return done("taken");
+    await db
+      .prepare("UPDATE users SET discord_id = ?, discord_name = ?, discord_channel = NULL WHERE id = ?")
+      .bind(me.id, me.global_name && me.global_name !== me.username ? `${me.global_name} (@${me.username})` : `@${me.username}`, user.id)
+      .run();
+    // Add them to the site's Discord server so the bot can DM them (does nothing if they're already in).
+    if (c.env.DISCORD_GUILD_ID && c.env.DISCORD_BOT_TOKEN) {
+      await fetch(`${api(c.env)}/guilds/${c.env.DISCORD_GUILD_ID}/members/${me.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bot ${c.env.DISCORD_BOT_TOKEN}` },
+        body: JSON.stringify({ access_token }),
+      }).catch(() => null);
+    }
+    return done("linked");
+  } catch {
+    return done("failed");
+  }
+});
+
+discord.put("/discord/me", async (c) => {
+  const body = await readJson(c);
+  const db = c.env.DB;
+  const id = c.get("user")!.id;
+  if (body.dm !== undefined) await db.prepare("UPDATE users SET discord_dm = ? WHERE id = ?").bind(body.dm ? 1 : 0, id).run();
+  if (body.msg !== undefined) await db.prepare("UPDATE users SET discord_msg = ? WHERE id = ?").bind(body.msg ? 1 : 0, id).run();
+  return c.json({ ok: true });
+});
+
+discord.delete("/discord/me", async (c) => {
+  await c.env.DB.prepare("UPDATE users SET discord_id = NULL, discord_name = NULL, discord_channel = NULL WHERE id = ?").bind(c.get("user")!.id).run();
+  return c.json({ ok: true });
+});
+
+discord.post("/discord/me/test", async (c) => {
+  const user = c.get("user")!;
+  const row = await c.env.DB.prepare("SELECT id, discord_id, discord_channel FROM users WHERE id = ?")
+    .bind(user.id)
+    .first<{ id: number; discord_id: string | null; discord_channel: string | null }>();
+  if (!row?.discord_id) return fail(c, 409, "Connect your Discord account first.");
+  if (!c.env.DISCORD_BOT_TOKEN) return fail(c, 409, "Discord DMs aren't switched on for this site yet.");
+  const sent = await sendDm(c.env, { id: row.id, discord_id: row.discord_id, discord_channel: row.discord_channel },
+    `Test alert for ${user.username}. Match alerts, no-shows and team invites will arrive here.`, "/dashboard", new URL(c.req.url).origin);
+  if (!sent.ok)
+    return fail(c, 502, sent.status === 403 || sent.status === 400
+      ? "Discord wouldn't deliver the DM. Make sure you're in the site's Discord server and allow DMs from server members."
+      : "Discord didn't accept the message. Try again in a minute.");
+  return c.json({ ok: true });
+});
+
+// ---- Team and event channel webhooks ----
+
+/** The bits of a webhook that are safe to show back: never the token. */
+export const webhookSummary = (hook: string | null) => (hook ? { set: true, id_end: hook.split("/")[0].slice(-4) } : { set: false });
+
+async function webhookTarget(c: Context<AppEnv>, kind: "team" | "event") {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id <= 0) return fail(c, 404, "Not found.");
+  const user = c.get("user")!;
+  if (kind === "team") {
+    const t = await c.env.DB.prepare("SELECT id, name, owner_id, discord_webhook FROM teams WHERE id = ? AND solo_user_id IS NULL")
+      .bind(id)
+      .first<{ id: number; name: string; owner_id: number; discord_webhook: string | null }>();
+    if (!t) return fail(c, 404, "Team not found.");
+    if (t.owner_id !== user.id) return fail(c, 403, "Only the team owner can set up Discord alerts.");
+    return { id: t.id, name: t.name, hook: t.discord_webhook };
+  }
+  const e = await c.env.DB.prepare("SELECT id, name, organizer_id, discord_webhook FROM events WHERE id = ?")
+    .bind(id)
+    .first<{ id: number; name: string; organizer_id: number; discord_webhook: string | null }>();
+  if (!e) return fail(c, 404, "Event not found.");
+  if (e.organizer_id !== user.id && !user.is_admin) return fail(c, 403, "Only the host can set up the event's Discord alerts.");
+  return { id: e.id, name: e.name, hook: e.discord_webhook };
+}
+
+for (const kind of ["team", "event"] as const) {
+  const base = kind === "team" ? "/teams/:id/discord" : "/events/:id/discord";
+  const table = kind === "team" ? "teams" : "events";
+
+  discord.get(base, async (c) => {
+    const t = await webhookTarget(c, kind);
+    if (t instanceof Response) return t;
+    return c.json({ webhook: webhookSummary(t.hook) });
+  });
+
+  // Save a webhook. A welcome message is posted first, so a bad URL is caught straight away.
+  discord.put(base, async (c) => {
+    const t = await webhookTarget(c, kind);
+    if (t instanceof Response) return t;
+    const hook = parseWebhook((await readJson(c)).url);
+    if (!hook) return fail(c, 400, "That isn't a Discord webhook link. In Discord: channel settings, Integrations, Webhooks, New Webhook, Copy Webhook URL.");
+    const origin = new URL(c.req.url).origin;
+    const sent = await sendWebhook(c.env, hook, kind === "team"
+      ? `Discord alerts are on for **${t.name}**. Match-ready pings, match times, no-show reports and check-in reminders will post here. Players who link Discord in Settings get @mentioned.`
+      : `Discord alerts are on for **${t.name}**. Check-in, disputed scores and no-show disputes will post here.`,
+      kind === "team" ? `/team?id=${t.id}` : `/event?id=${t.id}`, origin);
+    if (!sent.ok)
+      return fail(c, 400, sent.gone ? "Discord says that webhook doesn't exist. Copy the webhook URL again." : "Discord didn't accept a test message. Check the link and try again.");
+    await c.env.DB.prepare(`UPDATE ${table} SET discord_webhook = ? WHERE id = ?`).bind(hook, t.id).run();
+    return c.json({ webhook: webhookSummary(hook) });
+  });
+
+  discord.delete(base, async (c) => {
+    const t = await webhookTarget(c, kind);
+    if (t instanceof Response) return t;
+    await c.env.DB.prepare(`UPDATE ${table} SET discord_webhook = NULL WHERE id = ?`).bind(t.id).run();
+    return c.json({ webhook: webhookSummary(null) });
+  });
+
+  discord.post(`${base}/test`, async (c) => {
+    const t = await webhookTarget(c, kind);
+    if (t instanceof Response) return t;
+    if (!t.hook) return fail(c, 409, "Add a webhook first.");
+    const db = c.env.DB;
+    const mentions = kind === "team" ? await teamMentions(db, t.id, null) : await officialMentions(db, t.id);
+    const sent = await sendWebhook(c.env, t.hook, `Test alert for **${t.name}**. Everything's working.`, kind === "team" ? `/team?id=${t.id}` : `/event?id=${t.id}`, new URL(c.req.url).origin, mentions);
+    if (!sent.ok) {
+      if (sent.gone) await db.prepare(`UPDATE ${table} SET discord_webhook = NULL WHERE id = ?`).bind(t.id).run();
+      return fail(c, 502, sent.gone ? "That webhook was deleted in Discord. Add a new one." : "Discord didn't accept the message. Try again in a minute.");
+    }
+    return c.json({ ok: true, mentioned: mentions.length });
+  });
+}

@@ -70,6 +70,13 @@ A hub where amateur Call of Duty players sign up, build teams, and compete in le
     Blocked if they're the only player on a team that is mid-event (ban them instead).
   - Admin and owner status belong to the account, so they survive username changes.
 
+- **Tournament check-in**: when creating a tournament (or later under "Start time and check-in" on the event page) the host picks a start time and a check-in window: off, or opening 10, 15, 20, 30, 45 or 60 minutes before the start. Check-in closes at the start time. The owner, captain or coach of each entered team (or the player in a 1v1) presses "Check in" on the event's Overview tab; the host or an event admin can check entries in (or undo) by hand on the Teams tab. Everyone entered gets an alert when check-in opens and, if they still haven't checked in, 5 minutes before it closes; the host and event admins get one when it closes. When the host starts the tournament, entries that didn't check in are removed (and told) before the seeds are drawn. Starting needs at least 2 checked-in entries and can't happen before check-in opens. Leagues don't use check-in.
+- **Discord alerts**:
+  - *Team channel*: a team owner pastes a Discord webhook link on the team's Manage tab. Match ready (tournaments), match times proposed, accepted or turned down, no-show reports and disputes, forfeits, check-in and "made the playoffs" alerts post there, @mentioning the linked owner, captain, coach and (tournaments) picked players.
+  - *Event channel*: the host pastes a webhook link under "Discord alerts" on the event page. Check-in opening and closing, the event starting, playoffs starting, disputed scores and no-show disputes post there, @mentioning the linked host and event admins when they need to act.
+  - *Linked accounts and DMs*: players press "Connect Discord" in Settings. They're @mentioned in those channels, and if the site's bot is set up every site notification (plus team invites) also arrives as a Discord DM. New direct messages, team chat and match chat messages also send a DM (one per burst: no more until they read the chat). Players can turn either kind of DM off.
+  - Webhook links are only shown back as their last 4 digits, and a webhook deleted in Discord is switched off automatically with a notification to whoever added it. Alerts go out right after the action and the one-minute cron sends anything left.
+
 ## How it's built
 
 - One **Cloudflare Worker** (`src/`) using [Hono](https://hono.dev) for the `/api/*` routes.
@@ -97,6 +104,17 @@ npm run deploy                     # publishes the site
 ```
 
 Whenever a new file is added to `migrations/`, run `npm run db:migrate:remote` again before deploying.
+
+## Discord setup (optional)
+
+Team and event channel webhooks work with no setup. To let players connect Discord (for @mentions) and get DMs:
+
+1. Go to https://discord.com/developers/applications, press **New Application** and name it (e.g. "CoD Amateur League").
+2. **OAuth2** page: copy the **Client ID**, press **Reset Secret** and copy the **Client Secret**. Under **Redirects** add `https://<your site>/api/discord/callback` (e.g. `https://cod-amateur-league.<your-subdomain>.workers.dev/api/discord/callback`).
+3. For DMs: **Bot** page, press **Reset Token** and copy the token. A bot can only DM people it shares a server with, so make (or use) a Discord server for the site and invite the bot to it: **OAuth2 > URL Generator**, tick `bot`, open the link and pick the server. Then in Discord turn on Developer Mode (User Settings > Advanced), right-click the server and **Copy Server ID**.
+4. In Cloudflare: Workers & Pages > cod-amateur-league > Settings > Variables and Secrets, add these as **Secrets**: `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, and for DMs `DISCORD_BOT_TOKEN` and `DISCORD_GUILD_ID` (the server ID). With the server ID set, connecting Discord also adds the player to that server so DMs reach them.
+
+Optional `SITE_URL` (e.g. a custom domain) sets the address used in links in Discord messages; otherwise the address the site was last visited on is used.
 
 ## Running it on your own computer
 

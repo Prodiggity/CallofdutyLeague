@@ -413,6 +413,22 @@ table.map-table { table-layout: fixed; }
 input[type="datetime-local"] { max-width: 100%; }
 .match .when { font-size: 12px; padding: 4px 8px 0; }
 
+/* Tournament check-in */
+.checkin-card.open { border-color: var(--ok); }
+.checkin-card.open h2 { color: var(--ok); }
+.checkin-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--border); }
+.checkin-row:first-child { border-top: 0; }
+.checkin-row .who { display: flex; align-items: center; gap: 6px; flex: 1 1 200px; min-width: 0; }
+.checkin-done { color: var(--ok); }
+.checkin-pill { display: inline-flex; align-items: center; gap: 8px; font-size: 0.8rem; color: var(--muted); margin-left: auto; }
+.checkin-pill.in { color: var(--ok); }
+
+/* Discord alerts */
+details.howto { margin: 10px 0 0; }
+details.howto summary { cursor: pointer; color: var(--accent); font-size: 0.9rem; }
+details.howto ol { margin: 8px 0 4px; padding-left: 20px; }
+.discord-linked { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#discord-actions { margin-top: 8px; }
 /* Game IDs on player profiles */
 .game-ids { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 6px 0; font-size: 0.9rem; }
 .game-ids dt { color: var(--muted); }

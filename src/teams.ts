@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
+import { userAlert, webhookSummary } from "./discord";
 import { nextUsernameChange, USERNAME_CHANGE_DAYS, REQUIRE_ACTIVISION_ID } from "./auth";
 import { emailEnabled } from "./email";
 import { randomToken } from "./crypto";
@@ -28,6 +29,7 @@ interface TeamRow {
   logo_at: number | null;
   join_code: string;
   created_at: number;
+  discord_webhook: string | null;
 }
 
 export const teams = new Hono<AppEnv>();
@@ -154,9 +156,10 @@ teams.post("/teams", async (c) => {
   }
   await db.batch([
     db.prepare("INSERT INTO team_members (team_id, user_id, joined_at) VALUES (?, ?, ?)").bind(teamId, user.id, now),
-    ...invitees.map((t) =>
+    ...invitees.flatMap((t) => [
       db.prepare("INSERT OR IGNORE INTO team_invites (team_id, user_id, invited_by, created_at) VALUES (?, ?, ?, ?)").bind(teamId, t.id, user.id, now),
-    ),
+      inviteAlert(db, t.id, user.username, name),
+    ]),
   ]);
   return c.json({ team: { id: teamId, name, tag }, invited: invitees.map((t) => t.username) }, 201);
 });
@@ -208,6 +211,8 @@ teams.get("/teams/:id", async (c) => {
       max_subs: MAX_SUBS,
       // Only the owner sees the join code, so only they can hand out the share link.
       join_code: isOwner ? team.join_code : undefined,
+      // Only the owner sees whether Discord alerts are set up (never the webhook itself).
+      discord: isOwner ? webhookSummary(team.discord_webhook) : undefined,
     },
     members: members.results.map((m) => ({
       ...m,
@@ -237,6 +242,11 @@ function clearTitles(db: D1Database, team: TeamRow, userId: number) {
   return out;
 }
 
+/** Team invites aren't site notifications (they have their own list), so linked players get a Discord DM for them here. */
+function inviteAlert(db: D1Database, userId: number, from: string, teamName: string) {
+  return userAlert(db, userId, `${from} invited you to join ${teamName}. Accept or decline on your dashboard.`, "/dashboard");
+}
+
 // ---- Owner invites a player by username ----
 teams.post("/teams/:id/invites", async (c) => {
   const user = c.get("user")!;
@@ -258,6 +268,7 @@ teams.post("/teams/:id/invites", async (c) => {
       .prepare("INSERT INTO team_invites (team_id, user_id, invited_by, created_at) VALUES (?, ?, ?, ?) RETURNING id")
       .bind(team.id, target.id, user.id, Date.now())
       .first<{ id: number }>();
+    await inviteAlert(db, target.id, user.username, team.name).run();
     return c.json({ invite: { id: row!.id, username: target.username } }, 201);
   } catch {
     return fail(c, 409, `${target.username} already has an invite to this team.`);
