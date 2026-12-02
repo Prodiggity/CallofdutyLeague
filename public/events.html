@@ -242,10 +242,16 @@
       const bo1 = $("best_of").value === "1";
       $("mode-field").hidden = league;
       $("game_mode").required = !league;
+      // Best of 1: one mode. Best of 3: one mode or all 3. Best of 5 and 7: always all 3.
+      const long = Number($("best_of").value) >= 5;
       const all = $("game_mode").querySelector("[data-multi]");
       all.hidden = all.disabled = bo1;
-      if (bo1 && $("game_mode").value === "all") $("game_mode").value = "";
-      $("mode-help").textContent = bo1
+      $("game_mode").querySelectorAll("option:not([data-multi])").forEach((o) => { o.hidden = o.disabled = long; });
+      if (long) $("game_mode").value = "all";
+      else if (bo1 && $("game_mode").value === "all") $("game_mode").value = "";
+      $("mode-help").textContent = long
+        ? "Best of 5 and 7 always play all 3 modes in the CDL order. Teams agree on maps from the CDL pool."
+        : bo1
         ? "A best of 1 is one game, so pick its mode. The two teams agree on a map from that mode's CDL map pool."
         : $("game_mode").value === "all" ? "Maps follow the CDL mode order (Hardpoint, Search and Destroy, Hijack, ...). Teams agree on maps from the CDL pool."
         : "Every map in a series is this mode. The two teams agree on maps from that mode's CDL map pool.";

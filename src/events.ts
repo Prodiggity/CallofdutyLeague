@@ -372,12 +372,12 @@ events.post("/events", requireUser, async (c) => {
   // Tournaments can be 4v4, 3v3, 2v2 or 1v1. Leagues are always 4v4 with subs.
   const teamSize = kind === "tournament" ? Number(body.team_size ?? 4) : 4;
   if (!TEAM_SIZES.includes(teamSize)) return fail(c, 400, "Choose 4v4, 3v3, 2v2 or 1v1.");
-  // Tournaments: the host picks one mode for every map, or all 3 in the CDL mode order (a best of 1
-  // is a single game, so it needs one mode). Teams agree on maps from the CDL pool (Richard's choice).
-  // Leagues always follow the CDL mode order.
+  // Tournaments: a best of 1 plays one mode; a best of 3 plays one mode on every map or all 3 in the
+  // CDL mode order; best of 5 and 7 always play all 3 (Richard's choice). Teams agree on maps from the
+  // CDL pool. Leagues always follow the CDL mode order.
   let gameMode: string | null = null;
   if (kind === "tournament") {
-    gameMode = String(body.game_mode ?? "");
+    gameMode = bestOf >= 5 ? "all" : String(body.game_mode ?? "");
     if (bestOf === 1 && !["hardpoint", "snd", "hijack"].includes(gameMode))
       return fail(c, 400, "A best of 1 needs one game mode: Hardpoint, Search and Destroy or Hijack.");
     if (!(gameMode in GAME_MODES)) return fail(c, 400, "Choose the game mode: Hardpoint, Search and Destroy, Hijack or all 3.");
