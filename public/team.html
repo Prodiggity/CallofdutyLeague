@@ -104,7 +104,7 @@
         <h2>Leagues and tournaments</h2>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Event</th><th>Type</th><th>Status</th><th>Finish</th></tr></thead>
+            <thead><tr><th>Event</th><th>Season</th><th>Type</th><th>Status</th><th>Finish</th></tr></thead>
             <tbody id="events"></tbody>
           </table>
         </div>
@@ -361,9 +361,7 @@
       $("s-trophies").textContent = String(prof.trophies.filter((t) => t.place === 1).length);
       fill("ov-lineup", members.filter((m) => m.roster_role === "starter"), "No starters picked yet.");
       $("no-trophies").hidden = prof.trophies.length > 0;
-      $("trophies").replaceChildren(...prof.trophies.map((t) => el("li", {},
-        el("div", {}, el("strong", {}, PLACE[t.place] || `Top ${t.place}`),
-          el("div", { class: "muted" }, el("a", { href: `/event?id=${t.event_id}` }, t.event_name), ` · ${EVENT_KIND[t.kind]}${t.at ? ` · ${formatDate(t.at)}` : ""}`)))));
+      $("trophies").replaceChildren(...trophyItems(prof.trophies));
       $("active-title").hidden = live.length === 0;
       $("active").replaceChildren(...live.map((e) => el("li", {},
         el("div", {}, el("a", { href: `/event?id=${e.id}` }, el("strong", {}, e.name)),
@@ -398,6 +396,7 @@
       $("no-events").hidden = prof.events.length > 0;
       $("events").replaceChildren(...prof.events.map((e) => el("tr", {},
         el("td", {}, el("a", { href: `/event?id=${e.id}` }, e.name)),
+        el("td", { class: "muted" }, e.season_name || "–"),
         el("td", {}, EVENT_KIND[e.kind] + (e.kind === "tournament" && e.team_size && e.team_size !== 4 ? ` · ${e.team_size}v${e.team_size}` : "")),
         el("td", {}, STATUS[e.status] || e.status),
         el("td", {}, e.place ? (PLACE[e.place] || `Top ${e.place}`) : e.status === "completed" ? "Took part" : "–"))));

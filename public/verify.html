@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Confirm email · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main>
+    <div class="card narrow">
+      <h1>Confirm your email</h1>
+      <p id="status" role="status">Confirming...</p>
+      <p><a class="button" href="/dashboard">Go to your dashboard</a></p>
+    </div>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    getMe().then(renderNav).catch(() => renderNav(null));
+    const token = new URLSearchParams(location.search).get("token") || "";
+    history.replaceState(null, "", "/verify");
+    const status = document.getElementById("status");
+    // Confirmed with a button-free POST from the page (not by just loading the link), so email
+    // scanners that open links don't use it up.
+    api("/auth/verify", { method: "POST", body: { token } })
+      .then(() => { status.textContent = "Thanks, your email is confirmed. You can sign up for leagues and tournaments."; status.className = "notice"; })
+      .catch((err) => { status.textContent = err.message; status.className = "error"; });
+  </script>
+</body>
+</html>

@@ -16,6 +16,14 @@
     <h1>Settings</h1>
     <p class="muted" id="email-line"></p>
 
+    <div class="tabs" id="settings-tabs" role="tablist" aria-label="Settings sections">
+      <button class="small secondary" data-tab="profile" role="tab" type="button">Profile</button>
+      <button class="small secondary" data-tab="game-ids" role="tab" type="button">Game IDs</button>
+      <button class="small secondary" data-tab="account" role="tab" type="button">Account &amp; security</button>
+      <button class="small secondary" data-tab="discord" role="tab" type="button">Discord</button>
+    </div>
+
+    <section data-panel="profile">
     <div class="card">
       <h2>Profile</h2>
       <div class="row" style="margin-bottom:12px">
@@ -33,9 +41,9 @@
       <p class="notice" id="username-notice"></p>
 
       <h3 id="ign" style="margin-top:18px">In-game name</h3>
-      <p class="muted" id="ign-help">Your in-game name (e.g. your Activision ID) is shown next to your username on rosters, so opponents can check who is in the lobby. You need one to play in leagues and tournaments.</p>
+      <p class="muted" id="ign-help">Your in-game name is shown next to your username on rosters, so opponents can check who is in the lobby. You need one to play in leagues and tournaments.</p>
       <form id="change-ign" class="row" novalidate>
-        <input name="ign" placeholder="Prodiggity#1234567" aria-label="In-game name" required minlength="2" maxlength="40" autocomplete="off">
+        <input name="ign" placeholder="Prodiggity" aria-label="In-game name" required minlength="2" maxlength="40" autocomplete="off">
         <button type="submit">Save in-game name</button>
       </form>
       <p class="error" id="ign-error" role="alert"></p>
@@ -81,13 +89,85 @@
         <p class="notice" id="profile-notice"></p>
       </form>
     </div>
+    </section>
 
+    <section data-panel="game-ids" hidden>
+    <div class="card">
+      <h2>Game IDs</h2>
+      <p class="muted">Your IDs are shown on your public profile so opponents and hosts can check who is really in the lobby. Each ID can only belong to one player. <span id="game-ids-required"></span></p>
+      <p class="error" id="game-ids-locked" hidden>You're playing in a league or tournament right now, so your game IDs are locked until it ends. Ask the host or a site admin if one is wrong.</p>
+      <form id="game-ids-form" novalidate>
+        <div class="grid-2" id="game-ids-fields"></div>
+        <button type="submit" style="margin-top:12px">Save game IDs</button>
+        <p class="error" role="alert"></p>
+        <p class="notice" id="game-ids-notice"></p>
+      </form>
+    </div>
+    </section>
+
+    <section data-panel="discord" hidden>
     <div class="card" id="discord">
       <h2>Discord</h2>
       <p class="muted">Connect your Discord account to get @mentioned when your team's or event's alerts post in Discord, and to get your alerts (match ready, no-shows, disputes, check-in, team invites) as Discord DMs.</p>
       <div id="discord-body"></div>
       <p class="error" id="discord-error" role="alert"></p>
       <p class="notice" id="discord-notice"></p>
+    </div>
+
+    </section>
+
+    <section data-panel="account" hidden>
+    <div class="card">
+      <h2>Email</h2>
+      <p id="email-status"></p>
+      <button class="small secondary" id="resend-verify" type="button" hidden>Send a new confirmation link</button>
+      <p class="notice" id="resend-notice" role="status"></p>
+      <form id="change-email" novalidate style="margin-top:12px">
+        <div class="grid-2">
+          <div class="field">
+            <label for="new-email">New email</label>
+            <input id="new-email" name="email" type="email" autocomplete="email" required>
+          </div>
+          <div class="field">
+            <label for="email-password">Your password</label>
+            <input id="email-password" name="password" type="password" autocomplete="current-password" required>
+          </div>
+        </div>
+        <button type="submit">Change email</button>
+        <p class="error" role="alert"></p>
+        <p class="notice" id="email-notice"></p>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>Password</h2>
+      <form id="change-password" novalidate>
+        <div class="field">
+          <label for="current-password">Current password</label>
+          <input id="current-password" name="current" type="password" autocomplete="current-password" required>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="new-password">New password (at least 8 characters)</label>
+            <input id="new-password" name="password" type="password" autocomplete="new-password" required minlength="8">
+          </div>
+          <div class="field">
+            <label for="confirm-password">Confirm new password</label>
+            <input id="confirm-password" name="confirm" type="password" autocomplete="new-password" required>
+          </div>
+        </div>
+        <button type="submit">Change password</button>
+        <p class="error" role="alert"></p>
+        <p class="notice" id="password-notice"></p>
+      </form>
+      <p class="muted small">Changing your password logs you out on every other device.</p>
+    </div>
+
+    <div class="card">
+      <h2>Devices</h2>
+      <p class="muted">Logged in somewhere you don't recognise, or on a shared computer? Log out everywhere except here.</p>
+      <button class="secondary" id="logout-others" type="button">Log out other devices</button>
+      <p class="notice" id="logout-notice" role="status"></p>
     </div>
 
     <div class="card">
@@ -99,13 +179,28 @@
       </form>
       <p class="error" id="delete-error" role="alert"></p>
     </div>
+    </section>
   </main>
   <script src="/app.js"></script>
   <script src="/settings-discord.js"></script>
   <script>
+    // ---- Tabs: Profile, Game IDs, Account & security, Discord (linkable, e.g. /settings#account) ----
+    const TABS = { profile: "profile", "game-ids": "game-ids", account: "account", discord: "discord", ign: "profile" };
+    function showTab(name) {
+      for (const b of document.querySelectorAll("#settings-tabs button")) {
+        b.classList.toggle("active", b.dataset.tab === name);
+        b.setAttribute("aria-selected", b.dataset.tab === name);
+      }
+      for (const p of document.querySelectorAll("[data-panel]")) p.hidden = p.dataset.panel !== name;
+    }
+    for (const b of document.querySelectorAll("#settings-tabs button"))
+      b.addEventListener("click", () => { showTab(b.dataset.tab); history.replaceState(null, "", `#${b.dataset.tab}`); });
+    showTab(TABS[location.hash.slice(1)] || "profile");
+
     async function render() {
       const me = await requireLogin();
       renderNav(me);
+      renderAccount(me);
       document.getElementById("email-line").textContent = `Signed in as ${me.user.username} (${me.user.email}).`;
       ignForm.ign.value = me.user.ign || "";
       loadProfile(me).catch((err) => (profileForm.querySelector(".error").textContent = err.message));
@@ -203,6 +298,72 @@
       } catch (err) {
         box.textContent = err.message;
       }
+    });
+
+    // ---- Game IDs ----
+    const gameForm = document.getElementById("game-ids-form");
+    async function loadGameIds() {
+      const { ids, fields, required, locked } = await api("/me/game-ids");
+      document.getElementById("game-ids-locked").hidden = !locked;
+      document.getElementById("game-ids-required").textContent = required.length
+        ? "You need an Activision ID to play in leagues and tournaments; the others are optional." : "";
+      document.getElementById("game-ids-fields").replaceChildren(...fields.map((f) =>
+        el("div", { class: "field" },
+          el("label", { for: `gid-${f.key}` }, f.label, required.includes(f.key) ? " (required to play)" : " (optional)"),
+          el("input", { id: `gid-${f.key}`, name: f.key, maxlength: 40, placeholder: f.example, autocomplete: "off", disabled: locked }),
+          el("p", { class: "muted small" }, f.help))));
+      for (const f of fields) gameForm.elements[f.key].value = ids[f.key] || "";
+      gameForm.querySelector("button[type=submit]").hidden = locked;
+    }
+    handleForm(gameForm, async (values) => {
+      document.getElementById("game-ids-notice").textContent = "";
+      await api("/me/game-ids", { method: "PUT", body: values });
+      document.getElementById("game-ids-notice").textContent = "Game IDs saved.";
+      await loadGameIds();
+    });
+    loadGameIds().catch((err) => (gameForm.querySelector(".error").textContent = err.message));
+
+    // ---- Account & security ----
+    function renderAccount(me) {
+      const status = document.getElementById("email-status");
+      const verified = me.user.email_verified;
+      status.replaceChildren(
+        "Your email is ", el("strong", {}, me.user.email), ". ",
+        !me.account.email_enabled ? el("span", { class: "muted" }, "It's never shown to other players.")
+          : verified ? el("span", { class: "pill" }, "Confirmed")
+          : el("span", { class: "error" }, "Not confirmed yet: check your inbox for the link."));
+      document.getElementById("resend-verify").hidden = !me.account.email_enabled || verified;
+    }
+    document.getElementById("resend-verify").addEventListener("click", async (e) => {
+      const box = document.getElementById("resend-notice");
+      e.target.disabled = true;
+      try { await api("/auth/verify/resend", { method: "POST", body: {} }); box.textContent = "Sent. Check your inbox (and spam folder)."; }
+      catch (err) { box.textContent = err.message; }
+      finally { e.target.disabled = false; }
+    });
+    const emailForm = document.getElementById("change-email");
+    handleForm(emailForm, async ({ email, password }) => {
+      document.getElementById("email-notice").textContent = "";
+      const r = await api("/auth/email", { method: "POST", body: { email, password } });
+      emailForm.reset();
+      document.getElementById("email-notice").textContent = r.verification_sent
+        ? `Saved. We sent a confirmation link to ${r.email}.` : `Saved. Your email is now ${r.email}.`;
+      await render();
+    });
+    const passwordForm = document.getElementById("change-password");
+    handleForm(passwordForm, async ({ current, password, confirm }) => {
+      document.getElementById("password-notice").textContent = "";
+      if (password !== confirm) throw new Error("New passwords don't match.");
+      await api("/auth/password", { method: "POST", body: { current, password } });
+      passwordForm.reset();
+      document.getElementById("password-notice").textContent = "Password changed. Other devices have been logged out.";
+    });
+    document.getElementById("logout-others").addEventListener("click", async () => {
+      const box = document.getElementById("logout-notice");
+      try {
+        const { ended } = await api("/auth/logout-others", { method: "POST", body: {} });
+        box.textContent = ended ? `Done. Logged out ${ended} other ${ended === 1 ? "device" : "devices"}.` : "You weren't logged in anywhere else.";
+      } catch (err) { box.textContent = err.message; }
     });
 
     render();

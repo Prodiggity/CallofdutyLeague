@@ -1,7 +1,8 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { userAlert, webhookSummary } from "./discord";
-import { nextUsernameChange, USERNAME_CHANGE_DAYS } from "./auth";
+import { nextUsernameChange, USERNAME_CHANGE_DAYS, REQUIRE_ACTIVISION_ID } from "./auth";
+import { emailEnabled } from "./email";
 import { randomToken } from "./crypto";
 import { unreadCount } from "./notifications";
 import { unreadMessages } from "./messages";
@@ -110,6 +111,8 @@ teams.get("/me", async (c) => {
     unread_messages: await unreadMessages(db, user.id),
     avatar_at: (await db.prepare("SELECT avatar_at FROM users WHERE id = ?").bind(user.id).first<{ avatar_at: number | null }>())?.avatar_at ?? null,
     username_change: { every_days: USERNAME_CHANGE_DAYS, next_allowed_at: await nextUsernameChange(db, user.id) },
+    // Account checks: email confirmation only applies once the site can send email (src/email.ts).
+    account: { email_enabled: emailEnabled(c.env), activision_required: REQUIRE_ACTIVISION_ID },
     teams: myTeams.results.map((t) => ({ ...t, is_owner: !!t.is_owner, is_captain: !!t.is_captain, is_coach: !!t.is_coach })),
     invites: invites.results,
   });

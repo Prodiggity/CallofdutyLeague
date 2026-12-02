@@ -520,7 +520,7 @@
             ...(starters.length < size
               ? [el("p", { class: "error" }, `${team.name} has ${starters.length} player${starters.length === 1 ? "" : "s"} in its starting lineup and needs at least ${size}. Set the lineup on the team page.`)]
               : starters.map((p) => {
-                  const why = !p.ign ? "needs an in-game name" : p.banned ? "banned" : null;
+                  const why = !p.ign ? "needs an in-game name" : p.no_activision ? "needs an Activision ID" : p.banned ? "banned" : null;
                   return el("label", { class: "check" },
                     el("input", { type: "checkbox", value: p.id, "data-blocked": why ? "1" : "0", disabled: !!why,
                       // A full lineup of exactly the right size is picked for you.
@@ -661,7 +661,7 @@
         event.final_best_of ? `grand final best of ${event.final_best_of}${event.game_mode && event.final_best_of !== event.best_of ? ` (${modeFor(event, event.final_best_of)})` : ""}` : null,
         event.playoff_reset ? "bracket reset" : null,
       ] : [];
-      document.getElementById("sub").textContent = [EVENT_KIND[event.kind], event.kind === "tournament" ? `${event.team_size}v${event.team_size}` : null, `best of ${event.best_of}`,
+      document.getElementById("sub").textContent = [event.season_name, EVENT_KIND[event.kind], event.kind === "tournament" ? `${event.team_size}v${event.team_size}` : null, `best of ${event.best_of}`,
         event.kind === "tournament" ? modeText(event) : null, ...leagueBits,
         event.starts_at ? `starts ${formatDateTime(event.starts_at)}` : null, `hosted by ${event.organizer}`].filter(Boolean).join(" · ");
 
@@ -679,7 +679,7 @@
       showTab(tab);
 
       document.getElementById("manage-card").hidden = !viewer.can_manage;
-      document.getElementById("delete").hidden = !viewer.is_owner;
+      document.getElementById("delete").hidden = !viewer.can_delete;
       const admins = data.event_admins;
       document.getElementById("admins-card").hidden = !viewer.can_manage && admins.length === 0;
       document.getElementById("admin-form").hidden = !viewer.is_owner;

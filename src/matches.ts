@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { bannedMessage, isBanned, requireUser } from "./auth";
+import { REQUIRE_ACTIVISION_ID, bannedMessage, isBanned, requireUser } from "./auth";
 import {
   bestOfFor,
   canManage,
@@ -321,14 +321,15 @@ matches.post(
     if (teamId !== match.team1_id && teamId !== match.team2_id) return fail(c, 400, "That team isn't in this match.");
     if (!(await leadTeams(db, user.id, match)).includes(teamId)) return fail(c, 403, "Only your team's owner, captain or coach can bring in a sub.");
     const rows = await db
-      .prepare("SELECT m.user_id, m.roster_role, u.ign, u.banned_until, u.username FROM team_members m JOIN users u ON u.id = m.user_id WHERE m.team_id = ? AND m.user_id IN (?, ?)")
+      .prepare("SELECT m.user_id, m.roster_role, u.ign, u.activision_id, u.banned_until, u.username FROM team_members m JOIN users u ON u.id = m.user_id WHERE m.team_id = ? AND m.user_id IN (?, ?)")
       .bind(teamId, outId, inId)
-      .all<{ user_id: number; roster_role: string | null; ign: string | null; banned_until: number | null; username: string }>();
+      .all<{ user_id: number; roster_role: string | null; ign: string | null; activision_id: string | null; banned_until: number | null; username: string }>();
     const out = rows.results.find((r) => r.user_id === outId);
     const sub = rows.results.find((r) => r.user_id === inId);
     if (!out || out.roster_role !== "starter") return fail(c, 400, "Choose one of your starters to sit out.");
     if (!sub || sub.roster_role !== "sub") return fail(c, 400, "Choose one of your team's subs to play.");
     if (!sub.ign) return fail(c, 400, `${sub.username} needs an in-game name before they can play.`);
+    if (REQUIRE_ACTIVISION_ID && !sub.activision_id) return fail(c, 400, `${sub.username} needs an Activision ID on their profile before they can play.`);
     if (isBanned(sub.banned_until)) return fail(c, 403, `${sub.username} is banned and can't play.`);
     const r = await db
       .prepare(

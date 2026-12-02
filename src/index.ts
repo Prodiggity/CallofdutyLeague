@@ -14,8 +14,10 @@ import { scrims } from "./scrims";
 import { expireNoShows, schedule } from "./schedule";
 import { adminRules, rules } from "./rules";
 import { matches } from "./matches";
+import { rankings } from "./rankings";
 import { messages } from "./messages";
 import { teams } from "./teams";
+import { HOUR, MINUTE, rateLimit } from "./ratelimit";
 import type { AppEnv, Env } from "./types";
 
 const app = new Hono<AppEnv>();
@@ -36,6 +38,31 @@ api.use("*", async (c, next) => {
   }
 });
 
+// Changes must come from this site's own pages. Browsers say where a request came from
+// (Sec-Fetch-Site, or Origin in older ones); anything from another website is refused.
+api.use("*", async (c, next) => {
+  if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
+    const site = c.req.header("Sec-Fetch-Site");
+    const origin = c.req.header("Origin");
+    const cross = site ? site !== "same-origin" && site !== "none" : !!origin && origin !== new URL(c.req.url).origin;
+    if (cross) return c.json({ error: "Request blocked." }, 403);
+  }
+  await next();
+});
+
+// Rate limits (per player, or per IP address when logged out). Login, sign-up, password reset and
+// email links have their own tighter limits in auth.ts.
+const writes = rateLimit("writes", 120, MINUTE);
+api.use("*", async (c, next) => (["GET", "HEAD", "OPTIONS"].includes(c.req.method) ? next() : writes(c, next)));
+api.on("POST", ["/chats/:id/messages", "/chats/dm"], rateLimit("messages", 20, MINUTE));
+api.on("POST", "/messages/:id/report", rateLimit("reports", 20, HOUR));
+api.on("POST", "/teams", rateLimit("create-team", 10, HOUR));
+api.on("POST", "/teams/:id/invites", rateLimit("invites", 60, HOUR));
+api.on("POST", "/scrims", rateLimit("scrims", 20, HOUR));
+api.on("POST", "/events", rateLimit("create-event", 20, HOUR));
+api.on("PUT", ["/me/avatar", "/teams/:id/logo"], rateLimit("uploads", 30, HOUR));
+api.on(["PUT", "POST"], ["/me/game-ids", "/auth/ign", "/auth/username"], rateLimit("ids", 20, HOUR));
+
 api.route("/auth", auth);
 // Leagues and tournaments can be browsed without logging in; changes need a login.
 api.route("/", events);
@@ -46,6 +73,8 @@ api.route("/", profiles);
 api.route("/", scrims);
 api.route("/", rules);
 api.route("/", checkin);
+// Home page summary, rankings, seasons and site-wide search are public too.
+api.route("/", rankings);
 
 api.use("*", requireUser);
 api.route("/", teams);
@@ -86,6 +115,14 @@ export default {
         await checkinTick(env).catch((e) => console.error("checkin", e?.stack ?? e));
         await flushDiscord(env).catch((e) => console.error("discord", e?.stack ?? e));
       })(),
+    );
+    // Tidy up used-up rate limit counters and expired email / reset links.
+    const now = Date.now();
+    ctx.waitUntil(
+      env.DB.batch([
+        env.DB.prepare("DELETE FROM rate_limits WHERE reset_at < ?").bind(now),
+        env.DB.prepare("DELETE FROM account_tokens WHERE expires_at < ?").bind(now),
+      ]).catch((e) => console.error("cron cleanup", e?.stack ?? e)),
     );
   },
 } satisfies ExportedHandler<Env>;
