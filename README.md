@@ -13,7 +13,7 @@ A hub where amateur Call of Duty players sign up, build teams, and compete in le
   and they're stored in D1 (`images` table, PNG/JPEG/WebP only, max 300 KB), so no extra storage service is needed.
 - **Settings** (`/settings`, gear button on the dashboard): profile picture, username change (once every 30 days, if the new name isn't taken),
   and deleting your own account (password required; the site owner's account can't be deleted). Events a deleted player hosted go to the site owner.
-- **Leagues** (`/leagues`) and **Tournaments** (`/tournaments`): separate pages, each with Open for sign-ups (the default), In progress and Finished tabs. Anyone can browse. Admins and approved hosts create events. Team captains sign their teams up.
+- **Leagues** (`/leagues`) and **Tournaments** (`/tournaments`): separate pages, each with Open for sign-ups (the default), In progress and Finished tabs. Anyone can browse. Admins and approved hosts create events from the "Create League" or "Create Tournament" tab, which only shows for players allowed to host that kind of event. Team captains sign their teams up.
   The organizer starts the event (seeds are drawn at random).
   - *Scores:* the captains of the two teams in a match report its score (maps won); only they can. One captain reports, the other confirms.
     If the second captain reports a different score, the match is flagged as disputed for the host. The host or an admin can set, correct or clear any score.
@@ -28,7 +28,7 @@ A hub where amateur Call of Duty players sign up, build teams, and compete in le
     - League results lock once a playoff match has been played or reported. Before that, changing one throws the draw away and redraws it.
   - *Tournament:* single elimination. Byes go to the top seeds when the team count isn't a power of two (2, 4, 8, 16, 32...). There is no maximum team count. Winners advance automatically.
   - A team can't be disbanded while it is playing in an event.
-- **Admin page** (`/admin`): admins see every player, switch on "Can host", ban players (1 day to permanent, with a reason, and lift bans),
+- **Admin page** (`/admin`): admins see every player, choose under Manage whether they can host leagues, tournaments or both, ban players (1 day to permanent, with a reason, and lift bans),
   delete players (optionally also banning their email), and keep a list of banned emails that can't sign up (remove one to undo).
   - The **owner** (`users.is_owner`, the original `Prodiggity` account) is the only one who can make or remove admins, and nobody can ban,
     delete, demote or email-ban the owner. Only the owner can ban or delete another admin. Change `ADMINS_MANAGED_BY` in `src/admin.ts` to let any admin manage admins.

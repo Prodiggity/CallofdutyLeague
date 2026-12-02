@@ -97,7 +97,11 @@ teams.get("/me", async (c) => {
       .all(),
   ]);
   return c.json({
-    user: { ...user, can_host: user.is_admin || user.can_host },
+    user: {
+      ...user,
+      can_host_leagues: user.is_admin || user.can_host_leagues,
+      can_host_tournaments: user.is_admin || user.can_host_tournaments,
+    },
     matches_to_report: await matchesToReport(db, user.id),
     unread_notifications: await unreadCount(db, user.id),
     avatar_at: (await db.prepare("SELECT avatar_at FROM users WHERE id = ?").bind(user.id).first<{ avatar_at: number | null }>())?.avatar_at ?? null,

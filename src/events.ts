@@ -86,11 +86,12 @@ export const events = new Hono<AppEnv>();
 
 // ---- Permissions ----
 // Admins (users.is_admin) can host events, manage any event, and allow other players to host
-// from the Admin page. Hosts (users.can_host) can create events and run the ones they created.
+// from the Admin page, separately for leagues (users.can_host_leagues) and tournaments
+// (users.can_host_tournaments). Hosts can create that kind of event and run the ones they created.
 
 /** Admins, and players an admin has marked as hosts, can create events. */
-function canCreate(user: User | null) {
-  return !!user && (user.is_admin || user.can_host);
+function canCreate(user: User | null, kind: Kind) {
+  return !!user && (user.is_admin || (kind === "league" ? user.can_host_leagues : user.can_host_tournaments));
 }
 
 /** The host (organizer) or a site admin: can delete the event and choose its event admins. */
@@ -307,17 +308,17 @@ events.get("/events", async (c) => {
                COALESCE(e.starts_at, e.created_at) DESC
       LIMIT 200`,
   ).all();
-  return c.json({ events: rows.results, can_create: canCreate(user), limits: LIMITS, best_of_options: BEST_OF, default_best_of: DEFAULT_BEST_OF, final_best_of_options: FINAL_BEST_OF });
+  return c.json({ events: rows.results, can_create: { league: canCreate(user, "league"), tournament: canCreate(user, "tournament") }, limits: LIMITS, best_of_options: BEST_OF, default_best_of: DEFAULT_BEST_OF, final_best_of_options: FINAL_BEST_OF });
 });
 
 // ---- Create an event ----
 events.post("/events", requireUser, async (c) => {
   const user = c.get("user")!;
-  if (!canCreate(user))
-    return fail(c, 403, "Only admins and approved hosts can create leagues and tournaments.");
   const body = await readJson(c);
   const kind = String(body.kind ?? "");
   if (kind !== "league" && kind !== "tournament") return fail(c, 400, "Choose league or tournament.");
+  if (!canCreate(user, kind))
+    return fail(c, 403, `Only admins and players approved to host ${kind}s can create one.`);
   const name = String(body.name ?? "").trim().replace(/\s+/g, " ");
   if (!EVENT_NAME_RE.test(name))
     return fail(c, 400, "Name must be 3 to 60 characters (letters, numbers, spaces and simple punctuation).");

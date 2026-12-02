@@ -49,20 +49,21 @@ admin.get("/users", async (c) => {
   const [rows, emails] = await Promise.all([
     db
       .prepare(
-        `SELECT u.id, u.username, u.email, u.created_at, u.can_host, u.is_admin, u.is_owner, u.banned_until, u.ban_reason,
+        `SELECT u.id, u.username, u.email, u.created_at, u.can_host_leagues, u.can_host_tournaments, u.is_admin, u.is_owner, u.banned_until, u.ban_reason,
                 (SELECT COUNT(*) FROM team_members m WHERE m.user_id = u.id) AS team_count,
                 (SELECT COUNT(*) FROM events e WHERE e.organizer_id = u.id) AS event_count
            FROM users u
           ORDER BY u.created_at DESC`,
       )
-      .all<{ id: number; can_host: number; is_admin: number; is_owner: number; banned_until: number | null }>(),
+      .all<{ id: number; can_host_leagues: number; can_host_tournaments: number; is_admin: number; is_owner: number; banned_until: number | null }>(),
     db.prepare("SELECT email, reason, banned_by, created_at FROM banned_emails ORDER BY created_at DESC").all(),
   ]);
   const user = c.get("user")!;
   return c.json({
     users: rows.results.map((u) => ({
       ...u,
-      can_host: !!u.can_host,
+      can_host_leagues: !!u.can_host_leagues,
+      can_host_tournaments: !!u.can_host_tournaments,
       is_admin: !!u.is_admin,
       is_owner: !!u.is_owner,
       banned_until: isBanned(u.banned_until) ? u.banned_until : null,
@@ -76,10 +77,13 @@ admin.get("/users", async (c) => {
 admin.post("/users/:id/host", async (c) => {
   const id = Number(c.req.param("id"));
   const body = await readJson(c);
-  const allow = body.can_host === true;
-  const r = await c.env.DB.prepare("UPDATE users SET can_host = ? WHERE id = ?").bind(allow ? 1 : 0, Number.isInteger(id) ? id : 0).run();
+  // Separate rights for leagues and tournaments: { kind: "league" | "tournament", allow: boolean }.
+  const column = body.kind === "league" ? "can_host_leagues" : body.kind === "tournament" ? "can_host_tournaments" : null;
+  if (!column) return fail(c, 400, "Choose leagues or tournaments.");
+  const allow = body.allow === true;
+  const r = await c.env.DB.prepare(`UPDATE users SET ${column} = ? WHERE id = ?`).bind(allow ? 1 : 0, Number.isInteger(id) ? id : 0).run();
   if (!r.meta.changes) return fail(c, 404, "Player not found.");
-  return c.json({ ok: true, can_host: allow });
+  return c.json({ ok: true, [column]: allow });
 });
 
 // ---- Make or remove admins ----
