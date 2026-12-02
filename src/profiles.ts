@@ -9,7 +9,7 @@ import { fail, readJson } from "./util";
 export const profiles = new Hono<AppEnv>();
 
 export const PLATFORMS = { playstation: "PlayStation", xbox: "Xbox", pc: "PC" } as const;
-export const PLAY_ROLES = { smg: "SMG", ar: "AR", sniper: "Sniper", flex: "Flex", objective: "Objective", support: "Support" } as const;
+export const PLAY_ROLES = { smg: "SMG", ar: "AR", flex: "Flex" } as const;
 const MAX_BIO = 300;
 const HANDLE = {
   twitch: { re: /^[A-Za-z0-9_]{3,25}$/, help: "Twitch names are 3 to 25 letters, numbers or underscores." },
