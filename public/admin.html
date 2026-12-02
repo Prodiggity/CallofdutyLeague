@@ -147,7 +147,7 @@
       document.getElementById("count").textContent = `${shown.length} of ${data.users.length} players`;
       document.getElementById("users").replaceChildren(...shown.flatMap((u) => {
         const row = el("tr", {},
-          el("td", {}, el("strong", {}, u.username),
+          el("td", {}, el("strong", {}, playerLink(u.username)),
             u.is_owner ? el("span", { class: "badge" }, "Owner") : u.is_admin ? el("span", { class: "badge" }, "Admin") : null,
             u.banned_until ? el("span", { class: "pill banned" }, "Banned") : null),
           el("td", {}, u.email),

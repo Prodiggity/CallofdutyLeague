@@ -89,9 +89,10 @@ function renderNav(me) {
   );
   if (me) {
     nav.append(
-      el("a", { href: "/dashboard" }, me.unread_notifications ? `Dashboard (${me.unread_notifications})` : "Dashboard"),
       ...(me.user.is_admin ? [el("a", { href: "/admin" }, "Admin")] : []),
-      el("span", { class: "muted" }, me.user.username),
+      // Your own username opens your dashboard; the count is unread notifications.
+      el("a", { href: "/dashboard", class: "me-link", ...(location.pathname === "/dashboard" ? { "aria-current": "page" } : {}) },
+        me.unread_notifications ? `${me.user.username} (${me.unread_notifications})` : me.user.username),
       el("button", {
         class: "secondary small",
         onclick: async () => {
@@ -103,6 +104,11 @@ function renderNav(me) {
   } else {
     nav.append(el("a", { href: "/login" }, "Log in"), el("a", { class: "button small", href: "/signup" }, "Sign up"));
   }
+}
+
+/** A link to a player's public profile. */
+function playerLink(username, text) {
+  return el("a", { href: `/player?u=${encodeURIComponent(username)}`, class: "player-link" }, text ?? username);
 }
 
 function formatDate(ms) {

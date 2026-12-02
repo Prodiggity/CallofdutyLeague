@@ -109,7 +109,7 @@
           players.length
             ? el("ul", { class: "lineup" }, ...players.map((p) => el("li", {},
                 p.ign ? el("span", {}, p.ign) : el("span", { class: "muted" }, "no in-game name"),
-                el("span", { class: "muted" }, ` (${p.username}${p.role === "sub" ? ", sub" : ""})`))))
+                el("span", { class: "muted" }, " (", playerLink(p.username), p.role === "sub" ? ", sub)" : ")"))))
             : el("p", { class: "muted small" }, "No active roster set."));
       };
       return el("details", { class: "lineups" }, el("summary", {}, "Lineups (in-game names)"),
@@ -379,7 +379,7 @@
       document.getElementById("no-admins").hidden = admins.length > 0;
       const myId = me ? me.user.id : null;
       document.getElementById("admins").replaceChildren(...admins.map((a) =>
-        el("li", {}, el("strong", {}, a.username),
+        el("li", {}, el("strong", {}, playerLink(a.username)),
           viewer.is_owner || a.id === myId
             ? el("button", { class: "small secondary", type: "button", onclick: () => {
                 if (confirm(a.id === myId ? "Step down as event admin?" : `Remove ${a.username} as an event admin?`))

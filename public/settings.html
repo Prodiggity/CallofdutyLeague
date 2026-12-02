@@ -43,6 +43,46 @@
     </div>
 
     <div class="card">
+      <div class="row" style="justify-content:space-between;align-items:center">
+        <h2>Public profile</h2>
+        <a class="button small secondary" id="view-profile" href="#">View my profile</a>
+      </div>
+      <p class="muted">Anyone can see your profile. Your email is never shown.</p>
+      <form id="profile-form" novalidate>
+        <div class="field">
+          <label for="bio">Bio (optional, up to 300 characters)</label>
+          <textarea id="bio" name="bio" maxlength="300" placeholder="Who you are, what you play, when you're on..."></textarea>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="platform">Platform</label>
+            <select id="platform" name="platform"><option value="">Not set</option></select>
+          </div>
+          <div class="field">
+            <label for="play_role">Preferred role</label>
+            <select id="play_role" name="play_role"><option value="">Not set</option></select>
+          </div>
+          <div class="field">
+            <label for="twitch">Twitch name</label>
+            <input id="twitch" name="twitch" maxlength="60" placeholder="yourname" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="youtube">YouTube handle</label>
+            <input id="youtube" name="youtube" maxlength="60" placeholder="@yourchannel" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="x_handle">X handle</label>
+            <input id="x_handle" name="x_handle" maxlength="60" placeholder="@yourname" autocomplete="off">
+          </div>
+        </div>
+        <label class="check"><input type="checkbox" id="looking_for_team" name="looking_for_team"> Looking for a team (shows a badge on your profile)</label>
+        <button type="submit" style="margin-top:12px">Save profile</button>
+        <p class="error" role="alert"></p>
+        <p class="notice" id="profile-notice"></p>
+      </form>
+    </div>
+
+    <div class="card">
       <h2>Delete your account</h2>
       <p class="muted" id="delete-help">This removes your account for good and can't be undone. Teams you own pass to your longest-serving teammate (a team with no one else on it is removed), and any events you host are handed to the site owner.</p>
       <form id="delete-account" class="row" novalidate>
@@ -59,6 +99,7 @@
       renderNav(me);
       document.getElementById("email-line").textContent = `Signed in as ${me.user.username} (${me.user.email}).`;
       ignForm.ign.value = me.user.ign || "";
+      loadProfile(me).catch((err) => (profileForm.querySelector(".error").textContent = err.message));
       document.getElementById("ign").textContent = me.user.ign ? `In-game name: ${me.user.ign}` : "In-game name (required)";
       if (!me.user.ign && location.hash === "#ign") ignForm.ign.focus();
       if (me.user.is_owner) {
@@ -102,6 +143,28 @@
       }
     });
 
+
+    // ---- Public profile details ----
+    const profileForm = document.getElementById("profile-form");
+    async function loadProfile(me) {
+      document.getElementById("view-profile").href = `/player?u=${encodeURIComponent(me.user.username)}`;
+      const { profile, platforms, play_roles } = await api("/me/profile");
+      for (const [id, options] of [["platform", platforms], ["play_role", play_roles]]) {
+        const select = document.getElementById(id);
+        select.replaceChildren(el("option", { value: "" }, "Not set"), ...Object.entries(options).map(([v, label]) => el("option", { value: v }, label)));
+        select.value = profile[id] || "";
+      }
+      for (const id of ["bio", "twitch", "youtube", "x_handle"]) document.getElementById(id).value = profile[id] || "";
+      document.getElementById("looking_for_team").checked = profile.looking_for_team;
+    }
+    handleForm(profileForm, async (f) => {
+      document.getElementById("profile-notice").textContent = "";
+      await api("/me/profile", { method: "PUT", body: {
+        bio: f.bio, platform: f.platform, play_role: f.play_role, twitch: f.twitch, youtube: f.youtube, x_handle: f.x_handle,
+        looking_for_team: document.getElementById("looking_for_team").checked,
+      } });
+      document.getElementById("profile-notice").textContent = "Profile saved.";
+    });
 
     const ignForm = document.getElementById("change-ign");
     ignForm.addEventListener("submit", async (e) => {

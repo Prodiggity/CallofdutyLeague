@@ -122,7 +122,7 @@
       const { team, viewer } = data;
       return el("li", {},
         el("div", { class: "who" }, picture("user", m.id, m.avatar_at, m.username, 36),
-          el("div", {}, el("strong", {}, m.username), ...badges(m),
+          el("div", {}, el("strong", {}, playerLink(m.username)), ...badges(m),
             el("div", { class: "muted" }, m.ign ? `In-game: ${m.ign}` : "No in-game name yet", ` · Joined ${formatDate(m.joined_at)}`))),
         viewer.is_owner && !m.is_owner
           ? el("div", { class: "row" },
