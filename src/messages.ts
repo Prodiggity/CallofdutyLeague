@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { banLength, isBanned } from "./auth";
 import { messageAlert } from "./discord";
+import { unfriendStatements } from "./friends";
 import type { AppEnv, User } from "./types";
 import { fail, readJson } from "./util";
 
@@ -347,7 +348,7 @@ messages.post("/messages/:id/report", async (c) => {
   return c.json({ ok: true }, 201);
 });
 
-// ---- Blocking (direct messages only) ----
+// ---- Blocking (direct messages and friend requests) ----
 messages.get("/blocks", async (c) => {
   const user = c.get("user")!;
   const rows = await c.env.DB.prepare(
@@ -365,7 +366,11 @@ messages.post("/blocks", async (c) => {
   const other = await db.prepare("SELECT id FROM users WHERE username = ? COLLATE NOCASE").bind(username).first<{ id: number }>();
   if (!other) return fail(c, 404, "No player with that username.");
   if (other.id === user.id) return fail(c, 400, "You can't block yourself.");
-  await db.prepare("INSERT OR IGNORE INTO user_blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)").bind(user.id, other.id, Date.now()).run();
+  // Blocking also ends any friendship and friend requests between the two.
+  await db.batch([
+    db.prepare("INSERT OR IGNORE INTO user_blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)").bind(user.id, other.id, Date.now()),
+    ...unfriendStatements(db, user.id, other.id),
+  ]);
   return c.json({ ok: true });
 });
 

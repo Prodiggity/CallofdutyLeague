@@ -508,3 +508,21 @@ a.result-link:hover strong { color: var(--accent); }
 ul.list li.season-head { font-size: 0.8rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent); padding: 12px 0 4px; }
 ul.list li.season-head:first-child { padding-top: 0; }
 .season-filter { margin-bottom: 8px; }
+
+/* Friends list */
+.friend .who { gap: 10px; min-width: 0; }
+.friend-pic { position: relative; display: inline-flex; flex: 0 0 auto; }
+.friend-pic .pic { margin: 0; }
+.presence { position: absolute; right: -1px; bottom: -1px; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); border: 2px solid var(--panel); }
+.presence.on { background: var(--ok); }
+.online-text { color: var(--ok); }
+.friend-text { min-width: 0; }
+.friend-text .pill { margin-left: 6px; text-decoration: none; }
+.friend-actions { gap: 6px; }
+.friend-actions .danger-text { color: var(--danger); }
+.add-friend input { flex: 1 1 auto; min-width: 0; }
+.add-friend { flex-wrap: nowrap; }
+.friend-search { margin-bottom: 8px; }
+.small-head { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 12px 0 0; }
+.friend-pill { margin-left: 0; text-decoration: none; padding: 4px 10px; font-size: 0.85rem; }
+.friend-actions a.button.small { padding: 6px 10px; font-size: 0.85rem; }
