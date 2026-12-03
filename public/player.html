@@ -114,6 +114,7 @@
       if (d.viewer.is_self && !p.game_ids.some((g) => g.key === "activision_id"))
         actions.push(el("a", { class: "button small", href: "/settings#game-ids" }, "Add your Activision ID"));
       if (!d.viewer.is_self && d.viewer.logged_in) actions.push(el("a", { class: "button small", href: `/inbox?to=${encodeURIComponent(p.username)}` }, "Message"));
+      if (d.viewer.friend) actions.push(...friendActions(p, d.viewer.friend));
       if (!d.viewer.is_self && d.viewer.invite_teams.length) {
         const select = el("select", { "aria-label": "Team to invite to" }, ...d.viewer.invite_teams.map((t) => el("option", { value: t.id }, `[${t.tag}] ${t.name}`)));
         actions.push(el("div", { class: "row" }, select, el("button", { class: "small", type: "button", onclick: async () => {
@@ -166,6 +167,31 @@
         el("td", {}, m.opponent ? m.opponent.name : "Disbanded team"),
         el("td", {}, el("a", { href: `/event?id=${m.event_id}` }, m.event_name), m.stage ? el("span", { class: "muted" }, ` · ${m.stage}`) : null),
         el("td", {}, formatDate(m.at)))));
+    }
+
+    /** Add friend / Request sent / Accept / Friends, depending on where you stand with this player. */
+    function friendActions(p, f) {
+      const run = (fn, notice) => async () => {
+        $("page-error").textContent = $("page-notice").textContent = "";
+        try {
+          const r = await fn();
+          $("page-notice").textContent = (r && r.message) || notice;
+          await render();
+        } catch (err) { $("page-error").textContent = err.message; }
+      };
+      if (f.status === "friends")
+        return [el("a", { class: "pill open friend-pill", href: "/friends", title: `Friends since ${formatDate(f.since)}` }, "✓ Friends")];
+      if (f.status === "sent")
+        return [el("button", { class: "small secondary", type: "button", title: "Cancel your friend request",
+          onclick: run(() => api(`/friends/requests/${f.request_id}`, { method: "DELETE" }), "Friend request cancelled.") }, "Request sent · Cancel")];
+      if (f.status === "received")
+        return [
+          el("button", { class: "small", type: "button", onclick: run(() => api(`/friends/requests/${f.request_id}/accept`, { method: "POST", body: {} }), `You and ${p.username} are now friends.`) }, "Accept friend request"),
+          el("button", { class: "small secondary", type: "button", onclick: run(() => api(`/friends/requests/${f.request_id}/decline`, { method: "POST", body: {} }), "Request declined.") }, "Decline"),
+        ];
+      if (f.status === "none")
+        return [el("button", { class: "small secondary", type: "button", onclick: run(() => api("/friends/requests", { method: "POST", body: { username: p.username } })) }, "Add friend")];
+      return []; // blocked either way: no friend button
     }
 
     render();

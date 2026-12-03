@@ -6,6 +6,7 @@ import { emailEnabled } from "./email";
 import { randomToken } from "./crypto";
 import { unreadCount } from "./notifications";
 import { unreadMessages } from "./messages";
+import { incomingRequests } from "./friends";
 import { activeEventsForTeam, matchesToReport } from "./events";
 import type { AppEnv } from "./types";
 import { fail, readJson } from "./util";
@@ -109,6 +110,8 @@ teams.get("/me", async (c) => {
     matches_to_report: await matchesToReport(db, user.id),
     unread_notifications: await unreadCount(db, user.id),
     unread_messages: await unreadMessages(db, user.id),
+    // Friend requests waiting for an answer (they count toward the number next to the username).
+    friend_requests: await incomingRequests(db, user.id),
     avatar_at: (await db.prepare("SELECT avatar_at FROM users WHERE id = ?").bind(user.id).first<{ avatar_at: number | null }>())?.avatar_at ?? null,
     username_change: { every_days: USERNAME_CHANGE_DAYS, next_allowed_at: await nextUsernameChange(db, user.id) },
     // Account checks: email confirmation only applies once the site can send email (src/email.ts).

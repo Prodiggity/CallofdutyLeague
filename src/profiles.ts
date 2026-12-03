@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { REQUIRE_ACTIVISION_ID, isBanned, requireUser } from "./auth";
+import { friendState } from "./friends";
 import type { AppEnv } from "./types";
 import { fail, readJson } from "./util";
 
@@ -344,7 +345,13 @@ profiles.get("/players/:username", async (c) => {
     recent_matches: recent,
     trophies,
     active_events: active.map((a) => ({ ...a, status: eventStatus.get(a.id) ?? "in_progress" })),
-    viewer: { logged_in: !!viewer, is_self: !!viewer && viewer.id === p.id, invite_teams: inviteTeams },
+    viewer: {
+      logged_in: !!viewer,
+      is_self: !!viewer && viewer.id === p.id,
+      invite_teams: inviteTeams,
+      // Friends, request sent, request received, blocked, or none (null when logged out or your own profile).
+      friend: viewer && viewer.id !== p.id ? await friendState(db, viewer.id, p.id) : null,
+    },
   });
 
   function first(m: MatchRow, mine: number) {

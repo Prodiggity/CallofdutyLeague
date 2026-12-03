@@ -111,9 +111,37 @@ function renderNav(me) {
   }
 }
 
-/** The number next to your username: unread notifications, unread messages and team invites waiting for an answer. */
+/** The number next to your username: unread notifications, unread messages, and team invites and friend requests waiting for an answer. */
 function unreadTotal(me) {
-  return (me.unread_notifications || 0) + (me.unread_messages || 0) + (me.invites ? me.invites.length : 0);
+  return (me.unread_notifications || 0) + (me.unread_messages || 0) + (me.invites ? me.invites.length : 0) + (me.friend_requests || 0);
+}
+
+/** A friend's online status: "Online now", "Last seen 5 min ago", "Last seen Dec 1". */
+function lastSeenText(f) {
+  if (f.online) return "Online now";
+  if (!f.last_seen_at) return "Not seen yet";
+  const mins = Math.round((Date.now() - f.last_seen_at) / 60000);
+  if (mins < 60) return `Last seen ${mins} min ago`;
+  if (mins < 24 * 60) return `Last seen ${Math.round(mins / 60)} h ago`;
+  if (mins < 7 * 24 * 60) return `Last seen ${Math.round(mins / 1440)} d ago`;
+  return `Last seen ${new Date(f.last_seen_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
+}
+
+/**
+ * One player row in a friends list (Friends page and dashboard): picture with an online dot,
+ * username, in-game name or status line, team tags, and the given action buttons.
+ */
+function friendItem(f, { line, actions = [] } = {}) {
+  const pic = el("span", { class: "friend-pic" }, picture("user", f.id, f.avatar_at, f.username, 40),
+    f.online !== undefined ? el("span", { class: `presence${f.online ? " on" : ""}`, title: lastSeenText(f) }) : null);
+  return el("li", { class: "friend" },
+    el("div", { class: "who" }, pic,
+      el("div", { class: "friend-text" },
+        el("div", {}, playerLink(f.username, el("strong", {}, f.username)),
+          ...f.teams.map((t) => el("a", { class: "pill", href: `/team?id=${t.id}`, title: t.name }, t.tag)),
+          f.banned ? el("span", { class: "pill banned" }, "Banned") : null),
+        el("div", { class: `muted small${f.online ? " online-text" : ""}` }, line ?? [f.ign ? `In-game: ${f.ign}` : null, f.platform].filter(Boolean).join(" · ")))),
+    actions.length ? el("div", { class: "row friend-actions" }, ...actions) : null);
 }
 
 /** One conversation in an inbox list (dashboard and the chat page). */

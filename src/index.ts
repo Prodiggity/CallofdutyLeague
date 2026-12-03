@@ -7,6 +7,7 @@ import { admin } from "./admin";
 import { checkin, checkinTick } from "./checkin";
 import { discord, flushDiscord } from "./discord";
 import { events } from "./events";
+import { friends } from "./friends";
 import { images } from "./images";
 import { notifications } from "./notifications";
 import { profiles } from "./profiles";
@@ -58,6 +59,7 @@ api.on("POST", ["/chats/:id/messages", "/chats/dm"], rateLimit("messages", 20, M
 api.on("POST", "/messages/:id/report", rateLimit("reports", 20, HOUR));
 api.on("POST", "/teams", rateLimit("create-team", 10, HOUR));
 api.on("POST", "/teams/:id/invites", rateLimit("invites", 60, HOUR));
+api.on("POST", "/friends/requests", rateLimit("friend-requests", 30, HOUR));
 api.on("POST", "/scrims", rateLimit("scrims", 20, HOUR));
 api.on("POST", "/events", rateLimit("create-event", 20, HOUR));
 api.on("PUT", ["/me/avatar", "/teams/:id/logo"], rateLimit("uploads", 30, HOUR));
@@ -80,6 +82,7 @@ api.use("*", requireUser);
 api.route("/", teams);
 api.route("/", notifications);
 api.route("/", messages);
+api.route("/", friends);
 api.route("/", discord);
 api.route("/admin", admin);
 

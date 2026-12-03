@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Friends · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main>
+    <p class="muted small"><a href="/dashboard">&larr; Dashboard</a></p>
+    <h1>Friends</h1>
+    <p class="error" id="ban-note" hidden></p>
+
+    <div class="tabs" id="friend-tabs" role="tablist" aria-label="Friends sections">
+      <button class="small secondary" data-tab="friends" role="tab" type="button">Friends <span class="count" id="n-friends"></span></button>
+      <button class="small secondary" data-tab="requests" role="tab" type="button">Requests <span class="count" id="n-requests"></span></button>
+      <button class="small secondary" data-tab="sent" role="tab" type="button">Sent <span class="count" id="n-sent"></span></button>
+      <button class="small secondary" data-tab="add" role="tab" type="button">Add friend</button>
+    </div>
+    <p class="error" id="page-error" role="alert"></p>
+    <p class="notice" id="page-notice" role="status"></p>
+
+    <section class="card" data-panel="friends">
+      <input class="friend-search" id="q" type="search" placeholder="Search your friends" aria-label="Search your friends" hidden>
+      <p class="muted small" id="online-line"></p>
+      <ul class="list" id="friends"></ul>
+      <p class="muted" id="no-friends" hidden>No friends yet. Add someone on the <a href="#add" data-go="add">Add friend</a> tab, or press "Add friend" on a player's profile.</p>
+    </section>
+
+    <section class="card" data-panel="requests">
+      <h2>Friend requests</h2>
+      <ul class="list" id="incoming"></ul>
+      <p class="muted" id="no-incoming" hidden>No friend requests waiting for you.</p>
+    </section>
+
+    <section class="card" data-panel="sent">
+      <h2>Requests you sent</h2>
+      <ul class="list" id="outgoing"></ul>
+      <p class="muted" id="no-outgoing" hidden>No requests waiting for an answer.</p>
+    </section>
+
+    <section class="card" data-panel="add">
+      <h2>Add a friend</h2>
+      <form class="row add-friend" id="add-form" novalidate>
+        <input id="add-name" name="username" placeholder="Their username" autocomplete="off" aria-label="Username to add">
+        <button type="submit" class="small">Send request</button>
+      </form>
+      <p class="error" role="alert" id="add-error"></p>
+      <p class="muted small">They'll see your request on their dashboard and can accept or decline it. Friends see when each other are online and can message each other. You can also press "Add friend" on any player's profile, or find players with <a href="/search">Search</a>.</p>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let me = null;
+    let data = null;
+
+    // ---- Tabs (linkable, e.g. /friends#requests) ----
+    const TABS = ["friends", "requests", "sent", "add"];
+    function showTab(name) {
+      for (const b of document.querySelectorAll("#friend-tabs button")) {
+        b.classList.toggle("active", b.dataset.tab === name);
+        b.setAttribute("aria-selected", b.dataset.tab === name);
+      }
+      for (const p of document.querySelectorAll("[data-panel]")) p.hidden = p.dataset.panel !== name;
+      if (name === "add") $("add-name").focus();
+    }
+    function go(name) { showTab(name); history.replaceState(null, "", `#${name}`); }
+    for (const b of document.querySelectorAll("#friend-tabs button")) b.addEventListener("click", () => go(b.dataset.tab));
+    for (const a of document.querySelectorAll("[data-go]")) a.addEventListener("click", (e) => { e.preventDefault(); go(a.dataset.go); });
+
+    /** Runs an action, shows any error, and reloads the lists. */
+    async function act(fn, notice) {
+      $("page-error").textContent = $("page-notice").textContent = "";
+      try {
+        const r = await fn();
+        $("page-notice").textContent = (r && r.message) || notice || "";
+        await load();
+      } catch (err) { $("page-error").textContent = err.message; }
+    }
+
+    /** "Remove" asks once more in the button itself (no browser pop-ups). */
+    function removeButton(f) {
+      const b = el("button", { class: "small secondary", type: "button" }, "Remove");
+      b.addEventListener("click", () => {
+        if (!b.dataset.sure) {
+          b.dataset.sure = "1";
+          b.textContent = "Sure? Remove";
+          b.classList.add("danger-text");
+          setTimeout(() => { delete b.dataset.sure; b.textContent = "Remove"; b.classList.remove("danger-text"); }, 4000);
+          return;
+        }
+        act(() => api(`/friends/${f.id}`, { method: "DELETE" }), `${f.username} is no longer on your friends list.`);
+      });
+      return b;
+    }
+
+    const messageButton = (f) => el("a", { class: "button small", href: `/inbox?to=${encodeURIComponent(f.username)}` }, "Message");
+
+    function drawFriends() {
+      const q = $("q").value.trim().toLowerCase();
+      const list = data.friends.filter((f) => !q || f.username.toLowerCase().includes(q) || (f.ign || "").toLowerCase().includes(q));
+      const online = data.friends.filter((f) => f.online).length;
+      $("q").hidden = data.friends.length < 8;
+      $("online-line").textContent = data.friends.length
+        ? `${online} of ${data.friends.length} friend${data.friends.length === 1 ? "" : "s"} online`
+        : "";
+      $("no-friends").hidden = data.friends.length > 0;
+      $("friends").replaceChildren(...list.map((f) => friendItem(f, {
+        line: [lastSeenText(f), f.ign ? `In-game: ${f.ign}` : null].filter(Boolean).join(" · "),
+        actions: [messageButton(f), removeButton(f)],
+      })));
+    }
+
+    function draw() {
+      const count = (id, n) => { $(id).textContent = n ? String(n) : ""; };
+      count("n-friends", data.friends.length);
+      count("n-requests", data.incoming.length);
+      count("n-sent", data.outgoing.length);
+      $("ban-note").hidden = !data.banned;
+      $("ban-note").textContent = data.banned ? "You're banned, so you can't send friend requests right now. You can still answer requests and message friends you can already reach." : "";
+      drawFriends();
+
+      $("no-incoming").hidden = data.incoming.length > 0;
+      $("incoming").replaceChildren(...data.incoming.map((r) => friendItem(r, {
+        line: `Sent ${formatDate(r.at)}${r.ign ? ` · In-game: ${r.ign}` : ""}`,
+        actions: [
+          el("button", { class: "small", type: "button", onclick: () => act(() => api(`/friends/requests/${r.request_id}/accept`, { method: "POST", body: {} }), `You and ${r.username} are now friends.`) }, "Accept"),
+          el("button", { class: "small secondary", type: "button", onclick: () => act(() => api(`/friends/requests/${r.request_id}/decline`, { method: "POST", body: {} }), "Request declined.") }, "Decline"),
+        ],
+      })));
+
+      $("no-outgoing").hidden = data.outgoing.length > 0;
+      $("outgoing").replaceChildren(...data.outgoing.map((r) => friendItem(r, {
+        line: `Sent ${formatDate(r.at)} · waiting for an answer`,
+        actions: [el("button", { class: "small secondary", type: "button", onclick: () => act(() => api(`/friends/requests/${r.request_id}`, { method: "DELETE" }), "Request cancelled.") }, "Cancel")],
+      })));
+    }
+
+    async function load() {
+      data = await api("/friends");
+      draw();
+      // The count next to your username includes friend requests.
+      renderNav({ ...me, friend_requests: data.incoming.length });
+    }
+
+    $("q").addEventListener("input", drawFriends);
+    $("add-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("add-error").textContent = "";
+      const username = $("add-name").value.trim();
+      if (!username) { $("add-error").textContent = "Enter the username of the player to add."; return; }
+      try {
+        const r = await api("/friends/requests", { method: "POST", body: { username } });
+        $("add-name").value = "";
+        $("page-error").textContent = "";
+        $("page-notice").textContent = r.message;
+        await load();
+        go(r.status === "friends" ? "friends" : "sent");
+      } catch (err) { $("add-error").textContent = err.message; }
+    });
+
+    (async () => {
+      me = await requireLogin();
+      renderNav(me);
+      const start = location.hash.slice(1);
+      showTab(TABS.includes(start) ? start : me.friend_requests ? "requests" : "friends");
+      try { await load(); } catch (err) { $("page-error").textContent = err.message; }
+    })();
+  </script>
+</body>
+</html>

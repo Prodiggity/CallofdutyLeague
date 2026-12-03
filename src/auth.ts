@@ -65,6 +65,9 @@ export function bannedMessage(user: { banned_until: number | null; ban_reason: s
   return `You're banned from leagues and tournaments ${banLength(user.banned_until!)}.${user.ban_reason ? ` Reason: ${user.ban_reason}` : ""}`;
 }
 
+/** How often last_seen_at is updated while a player uses the site. */
+export const LAST_SEEN_EVERY_MS = 2 * 60_000;
+
 /** Looks up the session cookie and puts the logged-in user (or null) on the request. */
 export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.set("user", null);
@@ -72,12 +75,12 @@ export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (token) {
     const id = await sha256Hex(token);
     const row = await c.env.DB.prepare(
-      `SELECT u.id, u.username, u.email, u.is_admin, u.is_owner, u.can_host_leagues, u.can_host_tournaments, u.banned_until, u.ban_reason, u.ign, u.email_verified_at, u.activision_id, s.expires_at
+      `SELECT u.id, u.username, u.email, u.is_admin, u.is_owner, u.can_host_leagues, u.can_host_tournaments, u.banned_until, u.ban_reason, u.ign, u.email_verified_at, u.activision_id, u.last_seen_at, s.expires_at
          FROM sessions s JOIN users u ON u.id = s.user_id
         WHERE s.id = ?`,
     )
       .bind(id)
-      .first<{ id: number; username: string; email: string; is_admin: number; is_owner: number; can_host_leagues: number; can_host_tournaments: number; banned_until: number | null; ban_reason: string | null; ign: string | null; email_verified_at: number | null; activision_id: string | null; expires_at: number }>();
+      .first<{ id: number; username: string; email: string; is_admin: number; is_owner: number; can_host_leagues: number; can_host_tournaments: number; banned_until: number | null; ban_reason: string | null; ign: string | null; email_verified_at: number | null; activision_id: string | null; last_seen_at: number | null; expires_at: number }>();
     // Banned players stay logged in; they just can't take part in events (see events.ts).
     if (row && row.expires_at > Date.now()) {
       c.set("user", {
@@ -94,6 +97,10 @@ export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
         email_verified: !!row.email_verified_at,
         activision_id: row.activision_id,
       });
+      // Remember when they were last on the site (friends see "Online now"), at most every 2 minutes.
+      const now = Date.now();
+      if (!row.last_seen_at || now - row.last_seen_at > LAST_SEEN_EVERY_MS)
+        await c.env.DB.prepare("UPDATE users SET last_seen_at = ? WHERE id = ?").bind(now, row.id).run();
     } else if (row) {
       await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(id).run();
     }

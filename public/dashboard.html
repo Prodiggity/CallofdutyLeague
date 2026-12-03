@@ -27,7 +27,7 @@
       <button class="small secondary" id="verify-resend" type="button">Send a new link</button>
       <span id="verify-status" role="status"></span>
     </div>
-    <p class="muted">Your teams and invites. <a id="my-profile" href="#">View your public profile</a></p>
+    <p class="muted">Your teams, friends and invites. <a id="my-profile" href="#">View your public profile</a></p>
 
     <div class="card" id="invites-card" hidden>
       <h2>Team invites</h2>
@@ -48,6 +48,21 @@
       <ul class="chat-list" id="chats"></ul>
       <p class="muted" id="no-chats" hidden>No messages yet. Message a player above or from their profile. Your team chats and match chats show up here too.</p>
       <p class="muted small" id="more-chats" hidden></p>
+    </div>
+
+    <div class="card" id="friends-card">
+      <div class="page-head">
+        <h2 style="margin:0">Friends <span class="count" id="friends-requests-count" hidden></span></h2>
+        <a class="button small secondary" href="/friends">Open friends list</a>
+      </div>
+      <div id="friend-requests-box" hidden>
+        <h3 class="small-head">Friend requests</h3>
+        <ul class="list" id="friend-requests"></ul>
+      </div>
+      <p class="muted small" id="friends-online" style="margin:10px 0 0"></p>
+      <ul class="list" id="friends-preview"></ul>
+      <p class="muted" id="no-friends" hidden>No friends yet. Press "Add friend" on a player's profile, or add someone by username on your <a href="/friends#add">friends list</a>.</p>
+      <p class="error" id="friend-error" role="alert"></p>
     </div>
 
     <div class="card">
@@ -130,6 +145,7 @@
 
 
       loadInbox(me).catch(() => {});
+      loadFriends(me).catch((err) => { document.getElementById("friend-error").textContent = err.message; });
 
       const invitesCard = document.getElementById("invites-card");
       invitesCard.hidden = me.invites.length === 0;
@@ -214,6 +230,43 @@
         location.href = `/inbox?c=${id}`;
       } catch (err) { box.textContent = err.message; }
     });
+
+    // ---- Friends: requests to answer, and who's online (the full list is on /friends) ----
+    const FRIENDS_SHOWN = 5;
+    async function loadFriends(me) {
+      const data = await api("/friends");
+      const reqs = data.incoming;
+      const badge = document.getElementById("friends-requests-count");
+      badge.hidden = reqs.length === 0;
+      badge.textContent = String(reqs.length);
+      badge.title = `${reqs.length} friend request${reqs.length === 1 ? "" : "s"}`;
+      document.getElementById("friend-requests-box").hidden = reqs.length === 0;
+      const answer = async (r, action) => {
+        document.getElementById("friend-error").textContent = "";
+        try {
+          await api(`/friends/requests/${r.request_id}/${action}`, { method: "POST", body: {} });
+          me.friend_requests = Math.max(0, (me.friend_requests || 0) - 1);
+          renderNav(me);
+          await loadFriends(me);
+        } catch (err) { document.getElementById("friend-error").textContent = err.message; }
+      };
+      document.getElementById("friend-requests").replaceChildren(...reqs.map((r) => friendItem(r, {
+        line: `Sent ${formatDate(r.at)}`,
+        actions: [
+          el("button", { class: "small", type: "button", onclick: () => answer(r, "accept") }, "Accept"),
+          el("button", { class: "small secondary", type: "button", onclick: () => answer(r, "decline") }, "Decline"),
+        ],
+      })));
+      const online = data.friends.filter((f) => f.online).length;
+      document.getElementById("no-friends").hidden = data.friends.length > 0;
+      document.getElementById("friends-online").textContent = data.friends.length
+        ? `${online} of ${data.friends.length} friend${data.friends.length === 1 ? "" : "s"} online${data.friends.length > FRIENDS_SHOWN ? `. Showing ${FRIENDS_SHOWN}, open your friends list to see everyone.` : ""}`
+        : "";
+      document.getElementById("friends-preview").replaceChildren(...data.friends.slice(0, FRIENDS_SHOWN).map((f) => friendItem(f, {
+        line: lastSeenText(f),
+        actions: [el("a", { class: "button small secondary", href: `/inbox?to=${encodeURIComponent(f.username)}` }, "Message")],
+      })));
+    }
 
     async function respond(id, action) {
       const box = document.getElementById("invite-error");
