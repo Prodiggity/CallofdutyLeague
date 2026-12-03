@@ -411,6 +411,7 @@ teams.delete("/teams/:id", async (c) => {
   await db.batch([
     db.prepare("DELETE FROM team_invites WHERE team_id = ?").bind(team.id),
     db.prepare("DELETE FROM team_members WHERE team_id = ?").bind(team.id),
+    db.prepare("DELETE FROM event_signup_requests WHERE team_id = ?").bind(team.id),
     db.prepare("DELETE FROM images WHERE kind = 'team' AND ref_id = ?").bind(team.id),
     db.prepare("DELETE FROM teams WHERE id = ?").bind(team.id),
   ]);

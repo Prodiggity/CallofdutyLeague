@@ -166,6 +166,11 @@
               <p class="muted small">You choose for each minor whether it counts. Bonus points help decide playoff seeds.</p>
             </div>
             <div class="field">
+              <label>Sign-ups</label>
+              <label class="check"><input type="checkbox" name="signup_approval" value="1"> Sign-ups need host approval</label>
+              <p class="muted small">Teams that sign up wait as "Pending" until you or an event admin approve them. Pending teams don't count toward the team limit and aren't placed in a group. You can turn this on or off later, until the league starts.</p>
+            </div>
+            <div class="field">
               <label for="groups">Number of groups</label>
               <input id="groups" name="groups" type="number" value="1" min="1" max="64">
               <p class="muted small">Teams are split evenly into groups when you start. Each team plays every team in its group (once, or as often as you pick).</p>
@@ -261,6 +266,7 @@
       const bits = [e.parent_name ? `minor of ${e.parent_name}` : null, e.series_name ? `${e.series_name} · Season ${e.series_season}` : null, e.season_name, e.kind === "tournament" ? `${e.team_size}v${e.team_size}` : null,
         e.max_teams ? `${e.team_count}/${e.max_teams} ${unit}` : `${e.team_count} ${unit}`,
         e.kind === "league" && e.groups > 1 ? `${e.groups} groups` : null,
+        e.kind === "league" && e.signup_approval && e.status === "registration" ? "host approves sign-ups" : null,
         e.kind === "league" && e.round_robins > 1 ? `play each team ${e.round_robins === 2 ? "twice" : `${e.round_robins} times`}` : null,
         e.kind === "league" && e.playoff_format !== "none" ? `${e.playoff_format === "double" ? "double" : "single"} elimination playoffs` : null, `best of ${e.best_of}`,
         e.kind === "tournament" ? modeText(e, true) : null,
@@ -546,7 +552,7 @@
         if (f.t_format === "double") Object.assign(body, { final_best_of: Number(f.t_final_best_of), playoff_reset: f.t_reset === "1" });
       }
       if (league) Object.assign(body, {
-        scoring: f.scoring, minor_bonus: f.scoring === "points" && f.minor_bonus === "1",
+        scoring: f.scoring, minor_bonus: f.scoring === "points" && f.minor_bonus === "1", signup_approval: f.signup_approval === "1",
         groups: Number(f.groups), weeks: f.weeks ? Number(f.weeks) : null, round_robins: Number(f.round_robins),
         playoff_format: f.playoff_format,
         playoff_wb_per_group: Number(f.playoff_wb_per_group), playoff_lb_per_group: Number(f.playoff_lb_per_group),
