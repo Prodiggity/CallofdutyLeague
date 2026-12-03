@@ -118,7 +118,7 @@ series.get("/series", async (c) => {
   const user = c.get("user");
   const kind = c.req.query("kind");
   const rows = await c.env.DB.prepare(
-    `SELECT s.id, s.kind, s.name, s.host_id, u.username AS host, s.created_at,
+    `SELECT s.id, s.kind, s.name, s.host_id, u.username AS host, u.is_partner AS partner, s.created_at,
             (SELECT COUNT(*) FROM events e WHERE e.series_id = s.id) AS season_count,
             le.id AS latest_event_id, le.series_season AS latest_season, le.status AS latest_status,
             le.starts_at AS latest_starts_at,
@@ -127,12 +127,14 @@ series.get("/series", async (c) => {
        JOIN users u ON u.id = s.host_id
        LEFT JOIN events le ON le.id = (SELECT id FROM events WHERE series_id = s.id ORDER BY series_season DESC LIMIT 1)
       WHERE ?1 IS NULL OR s.kind = ?1
-      ORDER BY CASE le.status WHEN 'registration' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END, s.name COLLATE NOCASE
+      ORDER BY u.is_partner DESC, -- partnered hosts' series first
+               CASE le.status WHEN 'registration' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END, s.name COLLATE NOCASE
       LIMIT 200`,
   )
     .bind(kind === "league" || kind === "tournament" ? kind : null)
-    .all();
-  return c.json({ series: rows.results, my_series: user ? rows.results.filter((r) => r.host_id === user.id || user.is_admin) : [] });
+    .all<{ host_id: number; partner: number }>();
+  const list = rows.results.map((r) => ({ ...r, partner: !!r.partner }));
+  return c.json({ series: list, my_series: user ? list.filter((r) => r.host_id === user.id || user.is_admin) : [] });
 });
 
 // ---- One series and all its seasons (anyone) ----
@@ -142,7 +144,7 @@ series.get("/series/:id", async (c) => {
   const s = await db.prepare("SELECT * FROM series WHERE id = ?").bind(idParam(c, "id")).first<SeriesRow>();
   if (!s) return fail(c, 404, "Series not found.");
   const [host, seasons, entries] = await Promise.all([
-    db.prepare("SELECT username FROM users WHERE id = ?").bind(s.host_id).first<{ username: string }>(),
+    db.prepare("SELECT username, is_partner FROM users WHERE id = ?").bind(s.host_id).first<{ username: string; is_partner: number }>(),
     db
       .prepare(
         `SELECT e.id, e.name, e.series_season AS season, e.status, e.starts_at, e.started_at, e.created_at, e.max_teams,
@@ -179,7 +181,7 @@ series.get("/series/:id", async (c) => {
   const minors = s.kind === "league" ? await minorsOf(db, list.map((e) => e.id)) : [];
   const open = list.find((e) => e.status === "registration");
   return c.json({
-    series: { ...s, host: host?.username ?? "unknown" },
+    series: { ...s, host: host?.username ?? "unknown", partner: !!host?.is_partner },
     seasons: list,
     minors,
     next_season: (list[0]?.season ?? 0) + 1,

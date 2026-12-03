@@ -244,7 +244,7 @@
       const back = document.getElementById("back");
       back.href = `/${s.kind === "league" ? "leagues" : "tournaments"}?tab=series`;
       back.textContent = `← All ${s.kind} series`;
-      document.getElementById("title").textContent = s.name;
+      document.getElementById("title").replaceChildren(s.name, s.partner ? partnerBadge() : "");
       document.getElementById("sub").replaceChildren(`${EVENT_KIND[s.kind]} series hosted by `, playerLink(s.host),
         ` · ${data.seasons.length} season${data.seasons.length === 1 ? "" : "s"}`);
       renderCurrent();

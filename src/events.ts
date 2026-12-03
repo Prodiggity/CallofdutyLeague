@@ -443,7 +443,7 @@ events.get("/events", async (c) => {
   const rows = await c.env.DB.prepare(
     `SELECT e.id, e.kind, e.name, e.game, e.max_teams, e.best_of, e.starts_at, e.status, e.created_at,
             e.groups, e.weeks, e.round_robins, e.signup_approval, e.playoff_format, e.team_size, e.game_mode, u.username AS organizer,
-            e.season_id, s.name AS season_name, e.series_id, e.series_season, sr.name AS series_name,
+            u.is_partner AS partner, e.season_id, s.name AS season_name, e.series_id, e.series_season, sr.name AS series_name,
             e.parent_event_id, pe.name AS parent_name,
             (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
             COALESCE(cu.username, ct.name) AS champion_name, ct.tag AS champion_tag
@@ -455,10 +455,11 @@ events.get("/events", async (c) => {
        LEFT JOIN series sr ON sr.id = e.series_id
        LEFT JOIN events pe ON pe.id = e.parent_event_id
       ORDER BY CASE e.status WHEN 'registration' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END,
+               u.is_partner DESC, -- partnered hosts' events first in each tab
                COALESCE(e.starts_at, e.created_at) DESC
       LIMIT 200`,
-  ).all();
-  return c.json({ events: rows.results, can_create: { league: canCreate(user, "league"), tournament: canCreate(user, "tournament") }, limits: LIMITS, best_of_options: BEST_OF, default_best_of: DEFAULT_BEST_OF, final_best_of_options: FINAL_BEST_OF,
+  ).all<{ partner: number }>();
+  return c.json({ events: rows.results.map((e) => ({ ...e, partner: !!e.partner })), can_create: { league: canCreate(user, "league"), tournament: canCreate(user, "tournament") }, limits: LIMITS, best_of_options: BEST_OF, default_best_of: DEFAULT_BEST_OF, final_best_of_options: FINAL_BEST_OF,
     game_modes: GAME_MODES });
 });
 
@@ -654,7 +655,7 @@ events.get("/events/:id", async (c) => {
   const rosters: Record<number, { username: string; ign: string | null; role: string }[]> = {};
   for (const r of rosterRows.results) (rosters[r.team_id] ??= []).push({ username: r.username, ign: r.ign, role: r.roster_role });
   const [organizer, teamRows, matchRows, myTeams] = await Promise.all([
-    db.prepare("SELECT username FROM users WHERE id = ?").bind(event.organizer_id).first<{ username: string }>(),
+    db.prepare("SELECT username, is_partner FROM users WHERE id = ?").bind(event.organizer_id).first<{ username: string; is_partner: number }>(),
     db
       .prepare(
         `SELECT t.id, COALESCE(su.username, t.name) AS name, t.tag, t.logo_at, et.seed, et.group_no, et.registered_at, et.checked_in_at,
@@ -712,7 +713,7 @@ events.get("/events/:id", async (c) => {
     : null;
 
   return c.json({
-    event: (({ discord_webhook: _hook, ...rest }) => ({ ...rest, organizer: organizer?.username ?? "unknown", season_name: season?.name ?? null }))(event),
+    event: (({ discord_webhook: _hook, ...rest }) => ({ ...rest, organizer: organizer?.username ?? "unknown", partner: !!organizer?.is_partner, season_name: season?.name ?? null }))(event),
     // The host's series this event is a season of, with every season for the season switcher.
     series: event.parent_event_id ? null : await seriesInfo(db, event),
     // Minor tournaments: the league this one belongs to, or (for a league) the minors inside it.

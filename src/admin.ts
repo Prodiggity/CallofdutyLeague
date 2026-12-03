@@ -52,13 +52,13 @@ admin.get("/users", async (c) => {
   const [rows, emails] = await Promise.all([
     db
       .prepare(
-        `SELECT u.id, u.username, u.email, u.created_at, u.can_host_leagues, u.can_host_tournaments, u.is_admin, u.is_owner, u.banned_until, u.ban_reason, u.email_verified_at, u.activision_id,
+        `SELECT u.id, u.username, u.email, u.created_at, u.can_host_leagues, u.can_host_tournaments, u.is_partner, u.is_admin, u.is_owner, u.banned_until, u.ban_reason, u.email_verified_at, u.activision_id,
                 (SELECT COUNT(*) FROM team_members m WHERE m.user_id = u.id) AS team_count,
                 (SELECT COUNT(*) FROM events e WHERE e.organizer_id = u.id) AS event_count
            FROM users u
           ORDER BY u.created_at DESC`,
       )
-      .all<{ id: number; can_host_leagues: number; can_host_tournaments: number; is_admin: number; is_owner: number; banned_until: number | null; email_verified_at: number | null }>(),
+      .all<{ id: number; can_host_leagues: number; can_host_tournaments: number; is_partner: number; is_admin: number; is_owner: number; banned_until: number | null; email_verified_at: number | null }>(),
     db.prepare("SELECT email, reason, banned_by, created_at FROM banned_emails ORDER BY created_at DESC").all(),
   ]);
   const user = c.get("user")!;
@@ -67,6 +67,7 @@ admin.get("/users", async (c) => {
       ...u,
       can_host_leagues: !!u.can_host_leagues,
       can_host_tournaments: !!u.can_host_tournaments,
+      is_partner: !!u.is_partner,
       is_admin: !!u.is_admin,
       is_owner: !!u.is_owner,
       banned_until: isBanned(u.banned_until) ? u.banned_until : null,
@@ -89,6 +90,34 @@ admin.post("/users/:id/host", async (c) => {
   const r = await c.env.DB.prepare(`UPDATE users SET ${column} = ? WHERE id = ?`).bind(allow ? 1 : 0, Number.isInteger(id) ? id : 0).run();
   if (!r.meta.changes) return fail(c, 404, "Player not found.");
   return c.json({ ok: true, [column]: allow });
+});
+
+// ---- Partnered hosts ----
+// A partner can host leagues and tournaments, gets a "Partner" badge on their profile, and their
+// events and series are badged and listed first. The "Can host" checkboxes are kept as they were,
+// so taking partner status away leaves whatever hosting rights were ticked separately.
+admin.post("/users/:id/partner", async (c) => {
+  const id = Number(c.req.param("id"));
+  const partner = (await readJson(c)).is_partner === true;
+  const db = c.env.DB;
+  const r = await db.prepare("UPDATE users SET is_partner = ? WHERE id = ? AND is_partner != ?").bind(partner ? 1 : 0, Number.isInteger(id) ? id : 0, partner ? 1 : 0).run();
+  if (!r.meta.changes) {
+    const exists = await db.prepare("SELECT 1 AS x FROM users WHERE id = ?").bind(Number.isInteger(id) ? id : 0).first();
+    if (!exists) return fail(c, 404, "Player not found.");
+    return c.json({ ok: true, is_partner: partner });
+  }
+  await db
+    .prepare("INSERT INTO notifications (user_id, message, link, created_at) VALUES (?, ?, ?, ?)")
+    .bind(
+      id,
+      partner
+        ? "You're now a partnered host. You can host leagues and tournaments, your profile shows a Partner badge, and your events are listed first."
+        : "You're no longer a partnered host. Your Partner badge has been removed.",
+      partner ? "/leagues?tab=create" : "/dashboard",
+      Date.now(),
+    )
+    .run();
+  return c.json({ ok: true, is_partner: partner });
 });
 
 // ---- Make or remove admins ----

@@ -764,7 +764,7 @@
           sr.seasons.length > 1 ? pick : null);
       }
       const statusClass = { registration: "pill open", in_progress: "pill live", completed: "pill" }[event.status];
-      document.getElementById("title").replaceChildren(event.name, el("span", { class: statusClass }, EVENT_STATUS[event.status]));
+      document.getElementById("title").replaceChildren(event.name, event.partner ? partnerBadge() : "", el("span", { class: statusClass }, EVENT_STATUS[event.status]));
       const leagueBits = event.kind === "league" ? [
         event.groups > 1 ? `${event.groups} groups` : null,
         event.round_robins > 1 ? `teams play each other ${event.round_robins === 2 ? "twice" : `${event.round_robins} times`}` : null,
