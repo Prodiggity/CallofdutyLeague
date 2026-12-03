@@ -526,3 +526,7 @@ ul.list li.season-head:first-child { padding-top: 0; }
 .small-head { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 12px 0 0; }
 .friend-pill { margin-left: 0; text-decoration: none; padding: 4px 10px; font-size: 0.85rem; }
 .friend-actions a.button.small { padding: 6px 10px; font-size: 0.85rem; }
+
+/* Event page: "Season 2 of <series>" with a season switcher. */
+.series-line { align-items: center; gap: 10px; margin: -4px 0 8px; }
+.series-line select { padding: 4px 8px; font-size: 0.9rem; }

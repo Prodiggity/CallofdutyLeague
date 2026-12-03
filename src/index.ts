@@ -16,6 +16,7 @@ import { expireNoShows, schedule } from "./schedule";
 import { adminRules, rules } from "./rules";
 import { matches } from "./matches";
 import { rankings } from "./rankings";
+import { series } from "./series";
 import { messages } from "./messages";
 import { teams } from "./teams";
 import { HOUR, MINUTE, rateLimit } from "./ratelimit";
@@ -62,6 +63,7 @@ api.on("POST", "/teams/:id/invites", rateLimit("invites", 60, HOUR));
 api.on("POST", "/friends/requests", rateLimit("friend-requests", 30, HOUR));
 api.on("POST", "/scrims", rateLimit("scrims", 20, HOUR));
 api.on("POST", "/events", rateLimit("create-event", 20, HOUR));
+api.on("POST", ["/series", "/series/:id/seasons"], rateLimit("create-series", 20, HOUR));
 api.on("PUT", ["/me/avatar", "/teams/:id/logo"], rateLimit("uploads", 30, HOUR));
 api.on(["PUT", "POST"], ["/me/game-ids", "/auth/ign", "/auth/username"], rateLimit("ids", 20, HOUR));
 
@@ -75,6 +77,8 @@ api.route("/", profiles);
 api.route("/", scrims);
 api.route("/", rules);
 api.route("/", checkin);
+// Host series (a host's recurring league or tournament and its seasons).
+api.route("/", series);
 // Home page summary, rankings, seasons and site-wide search are public too.
 api.route("/", rankings);
 

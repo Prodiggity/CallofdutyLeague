@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Series · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main>
+    <p><a href="/leagues?tab=series" id="back">&larr; All league series</a></p>
+    <div class="page-head">
+      <h1 id="title">Series</h1>
+      <button type="button" class="secondary small" onclick="showRules()">CDL Rules</button>
+    </div>
+    <p class="muted" id="sub"></p>
+    <p class="error" id="page-error" role="alert"></p>
+    <p class="notice" id="page-notice"></p>
+
+    <!-- A host's recurring league or tournament: each season is its own event. -->
+    <div class="tabs" id="tabs" role="tablist" aria-label="Series sections">
+      <button class="small secondary" data-tab="current" role="tab" type="button">Current season</button>
+      <button class="small secondary" data-tab="past" role="tab" type="button">Past seasons <span class="count"></span></button>
+      <button class="small secondary" data-tab="champions" role="tab" type="button">Champions <span class="count"></span></button>
+      <button class="small secondary" data-tab="manage" role="tab" type="button" id="manage-tab" hidden>Manage</button>
+    </div>
+
+    <section data-panel="current">
+      <div class="card" id="current-card">
+        <h2 id="current-title">Current season</h2>
+        <ul class="list glance" id="current"></ul>
+        <div class="row" id="current-actions"></div>
+        <p class="muted small" id="current-note"></p>
+      </div>
+    </section>
+
+    <section data-panel="past" hidden>
+      <div class="card">
+        <h2>Past seasons</h2>
+        <p class="muted small">Every season keeps its own teams, seeds, standings, brackets and results. Open one to see how it played out.</p>
+        <ul class="list" id="past"></ul>
+        <p class="muted" id="past-empty" hidden>No past seasons yet.</p>
+      </div>
+    </section>
+
+    <section data-panel="champions" hidden>
+      <div class="card">
+        <h2>Champions</h2>
+        <ul class="list" id="champions"></ul>
+        <p class="muted" id="champions-empty" hidden>No champions yet. A season's winner shows here when it finishes.</p>
+      </div>
+    </section>
+
+    <section data-panel="manage" hidden>
+      <div class="card">
+        <h2 id="next-title">Start the next season</h2>
+        <p class="muted">The new season copies the last season's settings (format, best of, groups, weeks, playoffs, check-in,
+          Discord channel and event admins) and opens for sign-ups with <strong>no teams in it</strong>. Every team signs up again,
+          and seeding, groups, standings and team stats start fresh. Teams that played last season get a notification that sign-ups are open.</p>
+        <p class="error" id="next-blocked"></p>
+        <form id="next-form" novalidate>
+          <div class="grid-2">
+            <div class="field">
+              <label for="next-name">Name</label>
+              <input id="next-name" name="name" maxlength="60">
+            </div>
+            <div class="field">
+              <label for="next-start">Start date and time (optional)</label>
+              <input id="next-start" name="starts_at" type="datetime-local">
+              <p class="muted small" id="next-start-help"></p>
+            </div>
+            <div class="field">
+              <label for="next-max" id="next-max-label">Maximum teams</label>
+              <input id="next-max" name="max_teams" type="number" min="2">
+            </div>
+          </div>
+          <button type="submit" id="next-submit">Open sign-ups</button>
+          <p class="muted small" id="next-other"></p>
+          <p class="error" role="alert"></p>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>Series name</h2>
+        <form id="rename-form" class="row" novalidate>
+          <input name="name" maxlength="40" aria-label="Series name" style="flex:1 1 200px;width:auto">
+          <button type="submit" class="secondary">Rename</button>
+          <p class="error" role="alert" style="flex-basis:100%"></p>
+        </form>
+        <p class="muted small">Renaming the series doesn't rename seasons that already exist.</p>
+        <button type="button" class="danger" id="delete-series" hidden>Delete series</button>
+      </div>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    const seriesId = new URLSearchParams(location.search).get("id");
+    const askedTab = (location.hash || "").slice(1);
+    let tab = ["current", "past", "champions", "manage"].includes(askedTab) ? askedTab : "current";
+    let data = null;
+    const notice = document.getElementById("page-notice");
+    const pageError = document.getElementById("page-error");
+
+    function showTab(t) {
+      if (t === "manage" && !(data && data.viewer.can_manage)) t = "current";
+      tab = t;
+      document.querySelectorAll("#tabs button").forEach((b) => {
+        b.classList.toggle("active", b.dataset.tab === t);
+        b.setAttribute("aria-selected", String(b.dataset.tab === t));
+      });
+      document.querySelectorAll("section[data-panel]").forEach((p) => (p.hidden = p.dataset.panel !== t));
+    }
+    document.getElementById("tabs").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-tab]");
+      if (!b) return;
+      showTab(b.dataset.tab);
+      history.replaceState(null, "", b.dataset.tab === "current" ? location.pathname + location.search : `#${b.dataset.tab}`);
+    });
+
+    const unit = (s) => (data.series.kind === "tournament" && s.team_size === 1 ? "players" : "teams");
+    function champion(s) {
+      if (!s.champion_id) return null;
+      return el("span", { class: "who" },
+        s.champion_solo_id ? null : s.champion_logo_at ? picture("team", s.champion_id, s.champion_logo_at, s.champion_tag, 24) : null,
+        s.champion_solo_id ? playerLink(s.champion_name) : [el("span", { class: "tag" }, s.champion_tag), el("a", { href: `/team?id=${s.champion_id}` }, s.champion_name)]);
+    }
+    function statusPill(status) {
+      return el("span", { class: { registration: "pill open", in_progress: "pill live", completed: "pill" }[status] }, EVENT_STATUS[status]);
+    }
+    function settingsText(s) {
+      return [
+        data.series.kind === "tournament" ? `${s.team_size}v${s.team_size}` : null,
+        `best of ${s.best_of}`,
+        data.series.kind === "league" && s.groups > 1 ? `${s.groups} groups` : null,
+        data.series.kind === "league" && s.weeks ? `${s.weeks} weeks` : null,
+        s.playoff_format !== "none" ? `${s.playoff_format === "double" ? "double" : "single"} elimination${data.series.kind === "league" ? " playoffs" : ""}` : null,
+      ].filter(Boolean).join(" · ");
+    }
+    function seasonItem(s) {
+      return el("li", {},
+        el("div", {},
+          el("a", { href: `/event?id=${s.id}` }, el("strong", {}, `Season ${s.season}`), s.name !== `${data.series.name} Season ${s.season}` ? ` · ${s.name}` : ""),
+          statusPill(s.status),
+          el("div", { class: "muted" }, [
+            `${s.team_count} ${unit(s)}`,
+            s.returning_teams !== null ? `${s.returning_teams} back from Season ${s.season - 1}` : null,
+            s.started_at ? `started ${formatDate(s.started_at)}` : s.starts_at ? `starts ${formatDateTime(s.starts_at)}` : null,
+            s.site_season ? `site season: ${s.site_season}` : null,
+          ].filter(Boolean).join(" · ")),
+          s.champion_id ? el("div", {}, "🏆 Champion: ", champion(s)) : null),
+        el("a", { class: "button small secondary", href: `/event?id=${s.id}` }, s.status === "registration" ? "View & sign up" : "View"));
+    }
+
+    function renderCurrent() {
+      const cur = data.seasons[0];
+      const box = document.getElementById("current");
+      const actions = document.getElementById("current-actions");
+      const note = document.getElementById("current-note");
+      if (!cur) {
+        document.getElementById("current-title").textContent = "No seasons yet";
+        box.replaceChildren();
+        actions.replaceChildren();
+        note.textContent = data.viewer.can_manage
+          ? `Create Season 1 from the Create ${data.series.kind === "league" ? "League" : "Tournament"} tab and pick this series.`
+          : "The host hasn't opened the first season yet.";
+        return;
+      }
+      document.getElementById("current-title").replaceChildren(`Season ${cur.season}`, statusPill(cur.status));
+      const row = (k, v) => el("li", {}, el("span", { class: "muted" }, k), el("span", {}, v));
+      box.replaceChildren(...[
+        row("Event", el("a", { href: `/event?id=${cur.id}` }, cur.name)),
+        row(cur.status === "registration" ? "Signed up" : unit(cur)[0].toUpperCase() + unit(cur).slice(1),
+          cur.max_teams ? `${cur.team_count} / ${cur.max_teams}` : String(cur.team_count)),
+        cur.returning_teams !== null ? row(`Back from Season ${cur.season - 1}`, String(cur.returning_teams)) : null,
+        row("Format", settingsText(cur)),
+        cur.started_at ? row("Started", formatDate(cur.started_at)) : cur.starts_at ? row("Starts", formatDateTime(cur.starts_at)) : null,
+        cur.champion_id ? row("Champion", champion(cur)) : null,
+      ].filter(Boolean));
+      actions.replaceChildren(el("a", { class: "button", href: `/event?id=${cur.id}` }, cur.status === "registration" ? "View & sign up" : "Open the season"));
+      note.textContent = cur.status === "registration"
+        ? "Each season has its own sign-ups: teams from earlier seasons aren't carried over, so sign up again to play. Seeds and groups are drawn fresh when the season starts."
+        : cur.status === "completed" ? "This season is finished. The next one shows here when the host opens sign-ups." : "";
+    }
+
+    function renderManage() {
+      const v = data.viewer;
+      document.getElementById("manage-tab").hidden = !v.can_manage;
+      if (!v.can_manage) return;
+      const last = data.seasons[0];
+      const form = document.getElementById("next-form");
+      document.getElementById("next-title").textContent = `Start Season ${data.next_season}`;
+      document.getElementById("next-blocked").textContent = v.blocked_reason || (!last
+        ? `This series has no seasons yet. Create Season 1 from the Create ${data.series.kind === "league" ? "League" : "Tournament"} tab and pick this series.` : "");
+      form.hidden = !v.can_start_season;
+      if (last && !form.dataset.filled) {
+        form.name.value = `${data.series.name} Season ${data.next_season}`;
+        form.max_teams.value = last.max_teams || "";
+        form.dataset.filled = "1";
+      }
+      document.getElementById("next-max-label").textContent = last && last.team_size === 1 && data.series.kind === "tournament" ? "Maximum players" : "Maximum teams";
+      document.getElementById("next-start-help").textContent = last && last.checkin_minutes ? "Needed: this series uses check-in, which opens before the start." : "";
+      document.getElementById("next-other").textContent = last
+        ? `Copies from Season ${last.season}: ${settingsText(last)}. To change other settings, use the Create ${data.series.kind === "league" ? "League" : "Tournament"} tab and pick this series instead.` : "";
+      const rename = document.getElementById("rename-form");
+      if (!rename.dataset.filled) { rename.name.value = data.series.name; rename.dataset.filled = "1"; }
+      document.getElementById("delete-series").hidden = !v.can_delete;
+    }
+
+    async function render() {
+      const me = await getMe();
+      renderNav(me);
+      try {
+        data = await api(`/series/${encodeURIComponent(seriesId)}`);
+      } catch (err) {
+        pageError.textContent = err.message;
+        return;
+      }
+      const s = data.series;
+      document.title = `${s.name} · CoD Amateur League`;
+      const back = document.getElementById("back");
+      back.href = `/${s.kind === "league" ? "leagues" : "tournaments"}?tab=series`;
+      back.textContent = `← All ${s.kind} series`;
+      document.getElementById("title").textContent = s.name;
+      document.getElementById("sub").replaceChildren(`${EVENT_KIND[s.kind]} series hosted by `, playerLink(s.host),
+        ` · ${data.seasons.length} season${data.seasons.length === 1 ? "" : "s"}`);
+      renderCurrent();
+      const past = data.seasons.slice(1);
+      document.getElementById("past").replaceChildren(...past.map(seasonItem));
+      document.getElementById("past-empty").hidden = past.length > 0;
+      document.querySelector('[data-tab="past"] .count').textContent = past.length ? `(${past.length})` : "";
+      const champs = data.seasons.filter((x) => x.champion_id);
+      document.getElementById("champions").replaceChildren(...champs.map((x) =>
+        el("li", {}, el("div", { class: "who" }, el("strong", { style: "min-width:84px;display:inline-block" }, `Season ${x.season}`), "🏆 ", champion(x)),
+          el("a", { class: "button small secondary", href: `/event?id=${x.id}` }, "View"))));
+      document.getElementById("champions-empty").hidden = champs.length > 0;
+      document.querySelector('[data-tab="champions"] .count').textContent = champs.length ? `(${champs.length})` : "";
+      renderManage();
+      showTab(tab);
+    }
+
+    handleForm(document.getElementById("next-form"), async (f) => {
+      const { event } = await api(`/series/${data.series.id}/seasons`, { method: "POST", body: {
+        name: f.name, max_teams: f.max_teams ? Number(f.max_teams) : null,
+        starts_at: f.starts_at ? new Date(f.starts_at).getTime() : null,
+      } });
+      location.href = `/event?id=${event.id}`;
+    });
+    handleForm(document.getElementById("rename-form"), async (f) => {
+      await api(`/series/${data.series.id}`, { method: "PUT", body: { name: f.name } });
+      notice.textContent = "Series renamed.";
+      document.getElementById("next-form").dataset.filled = "";
+      await render();
+    });
+    document.getElementById("delete-series").addEventListener("click", async () => {
+      if (!confirm(`Delete ${data.series.name}? It has no seasons, so nothing else is lost.`)) return;
+      try {
+        await api(`/series/${data.series.id}`, { method: "DELETE" });
+        location.href = `/${data.series.kind === "league" ? "leagues" : "tournaments"}?tab=series`;
+      } catch (err) { pageError.textContent = err.message; }
+    });
+
+    if (!seriesId) pageError.textContent = "No series picked.";
+    else render().catch((err) => (pageError.textContent = err.message));
+  </script>
+</body>
+</html>

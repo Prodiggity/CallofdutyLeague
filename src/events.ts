@@ -10,6 +10,7 @@ import { dependents, doubleElimination, finalMatch, resolvePlayoffs, singleElimi
 import type { PMatch, PlanMatch } from "./playoffs";
 import { GAME_MODES } from "./rules";
 import { vetoSummary } from "./veto";
+import { seriesForNewEvent, seriesInfo } from "./series";
 
 // Leagues: teams are split into one or more groups; every team plays every other team in its group
 // once, ranked in a standings table per group. A league can end with playoffs (single or double
@@ -41,6 +42,9 @@ export interface EventRow {
   game: string;
   /** The season the event was created in (null for events from before seasons). */
   season_id: number | null;
+  /** The host's series this event is a season of (null for stand-alone events), and its season number. */
+  series_id: number | null;
+  series_season: number | null;
   description: string;
   max_teams: number;
   best_of: number;
@@ -356,7 +360,7 @@ events.get("/events", async (c) => {
   const rows = await c.env.DB.prepare(
     `SELECT e.id, e.kind, e.name, e.game, e.max_teams, e.best_of, e.starts_at, e.status, e.created_at,
             e.groups, e.weeks, e.playoff_format, e.team_size, e.game_mode, u.username AS organizer,
-            e.season_id, s.name AS season_name,
+            e.season_id, s.name AS season_name, e.series_id, e.series_season, sr.name AS series_name,
             (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
             COALESCE(cu.username, ct.name) AS champion_name, ct.tag AS champion_tag
        FROM events e
@@ -364,6 +368,7 @@ events.get("/events", async (c) => {
        LEFT JOIN teams ct ON ct.id = e.champion_id
        LEFT JOIN users cu ON cu.id = ct.solo_user_id
        LEFT JOIN seasons s ON s.id = e.season_id
+       LEFT JOIN series sr ON sr.id = e.series_id
       ORDER BY CASE e.status WHEN 'registration' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END,
                COALESCE(e.starts_at, e.created_at) DESC
       LIMIT 200`,
@@ -449,16 +454,21 @@ events.post("/events", requireUser, async (c) => {
   const checkinMinutes = kind === "tournament" ? Number(body.checkin_minutes ?? 0) : 0;
   if (!CHECKIN_WINDOWS.includes(checkinMinutes)) return fail(c, 400, "Pick a check-in window.");
   if (checkinMinutes && !startsAt) return fail(c, 400, "Check-in needs a start time: it opens before the tournament starts. Add a start time or turn check-in off.");
+  // Optionally a season of one of the host's series (or Season 1 of a new one). Checked last, since
+  // a new series is created here.
+  const inSeries = await seriesForNewEvent(c.env.DB, user, kind, body);
+  if (typeof inSeries === "string") return fail(c, 400, inSeries);
 
   const row = await c.env.DB.prepare(
     `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
-                         groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode, checkin_minutes, season_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM seasons WHERE ended_at IS NULL)) RETURNING id`,
+                         groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode, checkin_minutes, season_id, series_id, series_season)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM seasons WHERE ended_at IS NULL), ?, ?) RETURNING id`,
   )
     .bind(
       kind, name, game, description, maxTeams, bestOf, startsAt, user.id, Date.now(),
       league?.groups ?? 1, league?.weeks ?? null, league?.format ?? (tourneyFormat === "double" ? "double" : "none"), league?.wb ?? 0, league?.lb ?? 0,
       league?.reset ?? tourneyReset, finalBestOf, teamSize, gameMode, checkinMinutes,
+      inSeries?.id ?? null, inSeries?.season ?? null,
     )
     .first<{ id: number }>();
   return c.json({ event: { id: row!.id } }, 201);
@@ -550,6 +560,8 @@ events.get("/events/:id", async (c) => {
 
   return c.json({
     event: (({ discord_webhook: _hook, ...rest }) => ({ ...rest, organizer: organizer?.username ?? "unknown", season_name: season?.name ?? null }))(event),
+    // The host's series this event is a season of, with every season for the season switcher.
+    series: await seriesInfo(db, event),
     // Tournament check-in: when it opens and closes, and whether it's open now.
     checkin: checkinWindow(event) ? { ...checkinWindow(event)!, state: checkinState(event), minutes: event.checkin_minutes } : null,
     checkin_windows: CHECKIN_WINDOWS,

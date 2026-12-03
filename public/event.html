@@ -18,6 +18,7 @@
       <button type="button" class="secondary small" onclick="showRules()">CDL Rules</button>
     </div>
     <p class="muted" id="sub"></p>
+    <div class="row series-line" id="series-line" hidden></div>
     <p id="champion" class="champion" hidden></p>
     <p class="error" id="page-error" role="alert"></p>
     <p class="notice" id="page-notice"></p>
@@ -648,6 +649,19 @@
       const back = document.getElementById("back");
       back.href = event.kind === "tournament" ? "/tournaments" : "/leagues";
       back.textContent = event.kind === "tournament" ? "← All tournaments" : "← All leagues";
+      // A season of a host's series: link to the series and switch between its seasons.
+      const sr = data.series;
+      const line = document.getElementById("series-line");
+      line.hidden = !sr;
+      if (sr) {
+        back.href = `/series?id=${sr.id}`;
+        back.textContent = `← ${sr.name}`;
+        const pick = el("select", { "aria-label": "Season", style: "width:auto", onchange: (e) => (location.href = `/event?id=${e.target.value}`) },
+          ...sr.seasons.map((x) => el("option", { value: String(x.event_id), ...(x.event_id === event.id ? { selected: true } : {}) },
+            `Season ${x.season}${x.status === "registration" ? " (sign-ups open)" : x.status === "in_progress" ? " (in progress)" : ""}`)));
+        line.replaceChildren(el("span", {}, "Season ", el("strong", {}, String(sr.season)), " of ", el("a", { href: `/series?id=${sr.id}` }, sr.name)),
+          sr.seasons.length > 1 ? pick : null);
+      }
       const statusClass = { registration: "pill open", in_progress: "pill live", completed: "pill" }[event.status];
       document.getElementById("title").replaceChildren(event.name, el("span", { class: statusClass }, EVENT_STATUS[event.status]));
       const leagueBits = event.kind === "league" ? [
