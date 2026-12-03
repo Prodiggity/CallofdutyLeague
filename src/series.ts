@@ -146,7 +146,7 @@ series.get("/series/:id", async (c) => {
     db
       .prepare(
         `SELECT e.id, e.name, e.series_season AS season, e.status, e.starts_at, e.started_at, e.created_at, e.max_teams,
-                e.best_of, e.groups, e.weeks, e.playoff_format, e.team_size, e.game_mode, e.checkin_minutes,
+                e.best_of, e.groups, e.weeks, e.scoring, e.minor_bonus, e.playoff_format, e.team_size, e.game_mode, e.checkin_minutes,
                 (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
                 e.champion_id, COALESCE(cu.username, ct.name) AS champion_name, ct.tag AS champion_tag, ct.logo_at AS champion_logo_at,
                 ct.solo_user_id AS champion_solo_id, ss.name AS site_season
@@ -285,10 +285,10 @@ series.post("/series/:id/seasons", requireUser, async (c) => {
     .prepare(
       `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
                            groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of,
-                           team_size, game_mode, checkin_minutes, discord_webhook, season_id, series_id, series_season)
+                           team_size, game_mode, checkin_minutes, discord_webhook, season_id, series_id, series_season, scoring, minor_bonus)
        SELECT kind, ?, game, description, ?, best_of, ?, ?, ?,
               groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of,
-              team_size, game_mode, checkin_minutes, discord_webhook, (SELECT id FROM seasons WHERE ended_at IS NULL), series_id, ?
+              team_size, game_mode, checkin_minutes, discord_webhook, (SELECT id FROM seasons WHERE ended_at IS NULL), series_id, ?, scoring, minor_bonus
          FROM events WHERE id = ?
        RETURNING id`,
     )

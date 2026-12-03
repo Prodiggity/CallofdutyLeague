@@ -58,7 +58,12 @@
           <div class="field" id="minor-field" hidden>
             <label>Minor tournament of</label>
             <p id="minor-of" style="margin:6px 0"></p>
-            <label class="check"><input type="checkbox" name="league_teams_only" value="1" checked> Only teams in this league can sign up</label>
+            <div id="minor-kind" hidden>
+              <label class="check"><input type="radio" name="minor_kind" value="seeding" checked> Counts for playoff seeding: every league team is entered automatically (no sign-ups) and earns bonus points: 1st 15, 2nd 10, 3rd/4th 5</label>
+              <label class="check"><input type="radio" name="minor_kind" value="fun"> Just for fun: teams sign up, no points</label>
+            </div>
+            <p class="muted small" id="minor-kind-note"></p>
+            <label class="check" id="league-only-check"><input type="checkbox" name="league_teams_only" value="1" checked> Only teams in this league can sign up</label>
           </div>
           <div class="field" id="series-field">
             <label for="series_id">Series</label>
@@ -147,6 +152,19 @@
         <fieldset id="league-options" hidden>
           <legend>League setup</legend>
           <div class="grid-2">
+            <div class="field">
+              <label for="scoring">Standings</label>
+              <select id="scoring" name="scoring">
+                <option value="points" selected>Points (recommended)</option>
+                <option value="wins">Wins only</option>
+              </select>
+              <p class="muted small" id="scoring-help"></p>
+            </div>
+            <div class="field" id="minor-bonus-field">
+              <label>Minor tournaments</label>
+              <label class="check"><input type="checkbox" name="minor_bonus" value="1" checked> Minors can give bonus points (1st 15, 2nd 10, 3rd/4th 5)</label>
+              <p class="muted small">You choose for each minor whether it counts. Bonus points help decide playoff seeds.</p>
+            </div>
             <div class="field">
               <label for="groups">Number of groups</label>
               <input id="groups" name="groups" type="number" value="1" min="1" max="64">
@@ -333,6 +351,16 @@
             el("span", { class: "muted small" }, " · shows on the league's Minors tab and its winners are listed with the league's champions"));
           document.getElementById("create-title").textContent = "Add a minor tournament";
           if (!document.getElementById("name").value) document.getElementById("name").value = `${minorParent.name} Minor`.slice(0, 60);
+          // Seeding minors: only in points leagues with minor bonuses on, during league play.
+          const p = minorParent;
+          const canSeed = p.scoring === "points" && p.minor_bonus && p.status === "in_progress" && p.phase !== "playoffs";
+          document.getElementById("minor-kind").hidden = !canSeed;
+          if (!canSeed) document.querySelector('input[name=minor_kind][value=fun]').checked = true;
+          document.getElementById("minor-kind-note").textContent = canSeed ? ""
+            : p.scoring !== "points" || !p.minor_bonus ? "This league doesn't give bonus points for minors, so this one is just for fun."
+            : p.status === "registration" ? "Minors that count for seeding can be added once the league has started (when its teams are set). This one is just for fun."
+            : "League play is over, so this minor is just for fun.";
+          syncForm();
         }
       }
       draw();
@@ -432,6 +460,19 @@
       document.querySelectorAll("[data-playoffs]").forEach((x) => (x.hidden = format === "none"));
       document.querySelectorAll("[data-double]").forEach((x) => (x.hidden = format !== "double"));
       $("final-label").textContent = format === "single" ? "Final is" : "Grand final is";
+      // League standings: points or wins only.
+      const pointsLeague = $("scoring").value === "points";
+      $("minor-bonus-field").hidden = !pointsLeague;
+      $("scoring-help").textContent = pointsLeague
+        ? "Each match: clean win (3-0, 4-0 or a forfeit) 15, other win 10, losing by one map (2-3, 3-4) 5, other loss 0. Ties: head-to-head, then map difference, then maps won."
+        : "Ranked by wins, then map difference, then maps won.";
+      // Seeding minors: 4v4, league teams entered automatically.
+      const seedingMinor = !!minorParent && !$("minor-kind").hidden && document.querySelector('input[name=minor_kind]:checked').value === "seeding";
+      $("league-only-check").hidden = seedingMinor;
+      if (seedingMinor) {
+        $("team_size").value = "4";
+        $("format-field").hidden = true;
+      }
       // Series: a new series needs a name; picking one fills in the next season's name.
       const sid = $("series_id").value;
       $("new-series-field").hidden = sid !== "new";
@@ -466,7 +507,11 @@
         max_teams: Number(f.max_teams), best_of: Number(f.best_of),
         starts_at: f.starts_at ? new Date(f.starts_at).getTime() : null,
       };
-      if (minorParent) { body.minor_of = minorParent.id; body.league_teams_only = f.league_teams_only === "1"; }
+      if (minorParent) {
+        body.minor_of = minorParent.id;
+        body.minor_seeding = f.minor_kind === "seeding" && !document.getElementById("minor-kind").hidden;
+        body.league_teams_only = body.minor_seeding || f.league_teams_only === "1";
+      }
       else if (f.series_id === "new") body.new_series = f.new_series;
       else if (f.series_id) body.series_id = Number(f.series_id);
       if (!league) body.team_size = Number(f.team_size);
@@ -478,6 +523,7 @@
         if (f.t_format === "double") Object.assign(body, { final_best_of: Number(f.t_final_best_of), playoff_reset: f.t_reset === "1" });
       }
       if (league) Object.assign(body, {
+        scoring: f.scoring, minor_bonus: f.scoring === "points" && f.minor_bonus === "1",
         groups: Number(f.groups), weeks: f.weeks ? Number(f.weeks) : null,
         playoff_format: f.playoff_format,
         playoff_wb_per_group: Number(f.playoff_wb_per_group), playoff_lb_per_group: Number(f.playoff_lb_per_group),

@@ -532,3 +532,5 @@ ul.list li.season-head:first-child { padding-top: 0; }
 .series-line select { padding: 4px 8px; font-size: 0.9rem; }
 .minor-champ { margin: 2px 0 0 92px; }
 @media (max-width: 600px) { .minor-champ { margin-left: 0; } }
+.standings .pts { font-weight: 700; color: var(--accent); }
+.points-key { margin-top: 6px; }

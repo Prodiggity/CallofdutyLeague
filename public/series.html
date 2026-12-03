@@ -152,6 +152,7 @@
       return [
         data.series.kind === "tournament" ? `${s.team_size}v${s.team_size}` : null,
         `best of ${s.best_of}`,
+        data.series.kind === "league" ? (s.scoring === "points" ? "points table" : "wins-only table") : null,
         data.series.kind === "league" && s.groups > 1 ? `${s.groups} groups` : null,
         data.series.kind === "league" && s.weeks ? `${s.weeks} weeks` : null,
         s.playoff_format !== "none" ? `${s.playoff_format === "double" ? "double" : "single"} elimination${data.series.kind === "league" ? " playoffs" : ""}` : null,
@@ -269,7 +270,7 @@
           el("ul", { class: "list" }, ...minorsBy(x.id).map((m) => el("li", {},
             el("div", {}, el("a", { href: `/event?id=${m.id}` }, el("strong", {}, m.name)), statusPill(m.status),
               el("div", { class: "muted" }, [`${m.team_size}v${m.team_size}`, `best of ${m.best_of}`, `${m.team_count} ${m.team_size === 1 ? "players" : "teams"}`,
-                m.league_teams_only ? "league teams only" : "open to everyone"].join(" · ")),
+                m.minor_seeding ? "counts for seeding: bonus points" : m.league_teams_only ? "just for fun, league teams only" : "just for fun, open to everyone"].join(" · ")),
               m.champion_id ? el("div", {}, "🏆 Winner: ", champName(m)) : null),
             el("a", { class: "button small secondary", href: `/event?id=${m.id}` }, m.status === "registration" ? "View & sign up" : "View")))))));
       document.getElementById("minors-empty").hidden = data.minors.length > 0;
