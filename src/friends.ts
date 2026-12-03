@@ -8,7 +8,7 @@ import { fail, readJson } from "./util";
 // Friends list (/friends, reached from the dashboard).
 // A player sends a friend request (from someone's profile, or by username on the Friends page); the
 // other player accepts or declines it. Friends see each other's online status ("Online now" or
-// "Last seen ..."), current teams, and a Message button. Either friend can remove the other.
+// "Last seen ..."; players can hide this in Settings > Profile), current teams, and a Message button. Either friend can remove the other.
 // Rules: blocking a player (either way) stops friend requests and ends an existing friendship.
 // Banned players can't send friend requests (like messages), but can answer requests and remove friends.
 // Pending requests count toward the number next to the username in the menu, like team invites, and
@@ -61,13 +61,14 @@ interface PlayerRow {
   avatar_at: number | null;
   platform: string | null;
   last_seen_at: number | null;
+  show_online: number;
   banned_until: number | null;
   teams: string | null;
   at: number;
   request_id?: number;
 }
 
-/** A player as shown in the lists. Online status is only for friends. */
+/** A player as shown in the lists. Online status is only for friends, and only if the player hasn't hidden it in Settings. */
 function shape(p: PlayerRow, withOnline: boolean) {
   const now = Date.now();
   const teams = (JSON.parse(p.teams || "[]") as { id: number; tag: string; name: string }[]).filter((t) => t.id);
@@ -81,11 +82,15 @@ function shape(p: PlayerRow, withOnline: boolean) {
     teams,
     at: p.at,
     ...(p.request_id ? { request_id: p.request_id } : {}),
-    ...(withOnline ? { online: !!p.last_seen_at && now - p.last_seen_at < ONLINE_MS, last_seen_at: p.last_seen_at } : {}),
+    ...(withOnline
+      ? p.show_online
+        ? { online: !!p.last_seen_at && now - p.last_seen_at < ONLINE_MS, last_seen_at: p.last_seen_at }
+        : { online: false, last_seen_at: null, status_hidden: true }
+      : {}),
   };
 }
 
-const PLAYER_COLS = `u.id, u.username, u.ign, u.avatar_at, u.platform, u.last_seen_at, u.banned_until,
+const PLAYER_COLS = `u.id, u.username, u.ign, u.avatar_at, u.platform, u.last_seen_at, u.show_online, u.banned_until,
   (SELECT json_group_array(json_object('id', t.id, 'tag', t.tag, 'name', t.name)) FROM team_members m JOIN teams t ON t.id = m.team_id
     WHERE m.user_id = u.id AND t.solo_user_id IS NULL) AS teams`;
 
@@ -99,7 +104,7 @@ friends.get("/friends", async (c) => {
         `SELECT ${PLAYER_COLS}, f.created_at AS at FROM friendships f
            JOIN users u ON u.id = CASE WHEN f.user_a = ?1 THEN f.user_b ELSE f.user_a END
           WHERE f.user_a = ?1 OR f.user_b = ?1
-          ORDER BY COALESCE(u.last_seen_at, 0) DESC, u.username COLLATE NOCASE`,
+          ORDER BY CASE WHEN u.show_online = 1 THEN COALESCE(u.last_seen_at, 0) ELSE 0 END DESC, u.username COLLATE NOCASE`,
       )
       .bind(user.id),
     db
@@ -115,7 +120,7 @@ friends.get("/friends", async (c) => {
       )
       .bind(user.id),
   ]);
-  const friendsList = (list.results as unknown as PlayerRow[]).map((p) => shape(p, true));
+  const friendsList = (list.results as unknown as PlayerRow[]).map((p) => shape(p, true) as ReturnType<typeof shape> & { online: boolean; last_seen_at: number | null });
   // Online friends first, then most recently seen.
   friendsList.sort((x, y) => Number(y.online) - Number(x.online) || (y.last_seen_at ?? 0) - (x.last_seen_at ?? 0));
   return c.json({

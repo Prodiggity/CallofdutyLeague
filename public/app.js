@@ -118,6 +118,7 @@ function unreadTotal(me) {
 
 /** A friend's online status: "Online now", "Last seen 5 min ago", "Last seen Dec 1". */
 function lastSeenText(f) {
+  if (f.status_hidden) return "Online status hidden";
   if (f.online) return "Online now";
   if (!f.last_seen_at) return "Not seen yet";
   const mins = Math.round((Date.now() - f.last_seen_at) / 60000);
@@ -133,7 +134,7 @@ function lastSeenText(f) {
  */
 function friendItem(f, { line, actions = [] } = {}) {
   const pic = el("span", { class: "friend-pic" }, picture("user", f.id, f.avatar_at, f.username, 40),
-    f.online !== undefined ? el("span", { class: `presence${f.online ? " on" : ""}`, title: lastSeenText(f) }) : null);
+    f.online !== undefined && !f.status_hidden ? el("span", { class: `presence${f.online ? " on" : ""}`, title: lastSeenText(f) }) : null);
   return el("li", { class: "friend" },
     el("div", { class: "who" }, pic,
       el("div", { class: "friend-text" },
