@@ -85,7 +85,7 @@ function shape(p: PlayerRow, withOnline: boolean) {
     ...(withOnline
       ? p.show_online
         ? { online: !!p.last_seen_at && now - p.last_seen_at < ONLINE_MS, last_seen_at: p.last_seen_at }
-        : { online: false, last_seen_at: null, status_hidden: true }
+        : { online: false, last_seen_at: null } // hidden: shown as plain "Offline", same as anyone offline
       : {}),
   };
 }
