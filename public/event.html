@@ -723,6 +723,7 @@
       document.getElementById("title").replaceChildren(event.name, el("span", { class: statusClass }, EVENT_STATUS[event.status]));
       const leagueBits = event.kind === "league" ? [
         event.groups > 1 ? `${event.groups} groups` : null,
+        event.round_robins > 1 ? `teams play each other ${event.round_robins === 2 ? "twice" : `${event.round_robins} times`}` : null,
         event.weeks ? `${event.weeks} week${event.weeks === 1 ? "" : "s"} of league play` : null,
         event.playoff_format === "none" ? null : `${event.playoff_format === "double" ? "double" : "single"} elimination playoffs`,
         event.final_best_of && event.final_best_of !== event.best_of

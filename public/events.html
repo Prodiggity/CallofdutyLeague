@@ -168,7 +168,17 @@
             <div class="field">
               <label for="groups">Number of groups</label>
               <input id="groups" name="groups" type="number" value="1" min="1" max="64">
-              <p class="muted small">Teams are split evenly into groups when you start. Each team plays every team in its group once.</p>
+              <p class="muted small">Teams are split evenly into groups when you start. Each team plays every team in its group (once, or as often as you pick).</p>
+            </div>
+            <div class="field">
+              <label for="round_robins">Teams in a group play each other</label>
+              <select id="round_robins" name="round_robins">
+                <option value="1" selected>Once</option>
+                <option value="2">Twice</option>
+                <option value="3">3 times</option>
+                <option value="4">4 times</option>
+              </select>
+              <p class="muted small" id="rr-help"></p>
             </div>
             <div class="field">
               <label for="weeks">League play lasts (weeks, optional)</label>
@@ -240,7 +250,7 @@
     document.getElementById("page-title").textContent = pageKind === "league" ? "Leagues" : "Tournaments";
     document.title = `${pageKind === "league" ? "Leagues" : "Tournaments"} · CoD Amateur League`;
     document.getElementById("page-intro").textContent = pageKind === "league"
-      ? "Teams play everyone in their group once, ranked in a table, with optional playoffs at the end."
+      ? "Teams play everyone in their group (once or more, the host decides), ranked in a table, with optional playoffs at the end."
       : "Single elimination: lose once and you're out.";
     document.getElementById("create-title").textContent = `Host a ${word}`;
     document.getElementById("create-tab").textContent = pageKind === "league" ? "Create League" : "Create Tournament";
@@ -251,6 +261,7 @@
       const bits = [e.parent_name ? `minor of ${e.parent_name}` : null, e.series_name ? `${e.series_name} · Season ${e.series_season}` : null, e.season_name, e.kind === "tournament" ? `${e.team_size}v${e.team_size}` : null,
         e.max_teams ? `${e.team_count}/${e.max_teams} ${unit}` : `${e.team_count} ${unit}`,
         e.kind === "league" && e.groups > 1 ? `${e.groups} groups` : null,
+        e.kind === "league" && e.round_robins > 1 ? `play each team ${e.round_robins === 2 ? "twice" : `${e.round_robins} times`}` : null,
         e.kind === "league" && e.playoff_format !== "none" ? `${e.playoff_format === "double" ? "double" : "single"} elimination playoffs` : null, `best of ${e.best_of}`,
         e.kind === "tournament" ? modeText(e, true) : null,
         e.kind === "tournament" && e.playoff_format === "double" ? "double elimination" : null,
@@ -460,6 +471,18 @@
       document.querySelectorAll("[data-playoffs]").forEach((x) => (x.hidden = format === "none"));
       document.querySelectorAll("[data-double]").forEach((x) => (x.hidden = format !== "double"));
       $("final-label").textContent = format === "single" ? "Final is" : "Grand final is";
+      // How many times teams meet, and what that means for the schedule (estimated from the maximum team count).
+      {
+        const rr = Number($("round_robins").value) || 1;
+        const perGroup = Math.ceil((Number($("max_teams").value) || 0) / (Number($("groups").value) || 1));
+        const rounds = perGroup >= 2 ? (perGroup % 2 ? perGroup : perGroup - 1) * rr : 0;
+        const weeksN = Number($("weeks").value) || 0;
+        $("rr-help").textContent = !rounds ? "" :
+          `With ${perGroup} teams per group, each team plays ${(perGroup - 1) * rr} matches over ${rounds} rounds` +
+          (weeksN && weeksN < rounds ? `, about ${Math.ceil(rounds / weeksN)} a week over ${weeksN} weeks.`
+            : weeksN > rounds ? `, so league play needs only ${rounds} of the ${weeksN} weeks.` : ", one round a week.") +
+          (rr > 1 ? " Each time through, the teams swap which side is listed first." : "");
+      }
       // League standings: points or wins only.
       const pointsLeague = $("scoring").value === "points";
       $("minor-bonus-field").hidden = !pointsLeague;
@@ -524,7 +547,7 @@
       }
       if (league) Object.assign(body, {
         scoring: f.scoring, minor_bonus: f.scoring === "points" && f.minor_bonus === "1",
-        groups: Number(f.groups), weeks: f.weeks ? Number(f.weeks) : null,
+        groups: Number(f.groups), weeks: f.weeks ? Number(f.weeks) : null, round_robins: Number(f.round_robins),
         playoff_format: f.playoff_format,
         playoff_wb_per_group: Number(f.playoff_wb_per_group), playoff_lb_per_group: Number(f.playoff_lb_per_group),
         playoff_reset: f.playoff_reset === "1",

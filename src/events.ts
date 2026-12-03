@@ -24,6 +24,7 @@ const DEFAULT_BEST_OF = { league: 5, tournament: 3 } as const;
 const FINAL_BEST_OF = [5, 7];
 const MAX_GROUPS = 64;
 const MAX_WEEKS = 104;
+const MAX_ROUND_ROBINS = 4;
 const MAX_LEAGUE_MATCHES = 3000;
 const PLAYOFF_ROUND_BASE = 1000; // playoff matches are stored after every group round
 // No upper limit: the host sets whatever team count they want. (Older leagues may have
@@ -54,6 +55,8 @@ export interface EventRow {
   minor_bonus: number;
   /** Minors: counts for playoff seeding (league teams entered automatically, bonus points). */
   minor_seeding: number;
+  /** Leagues: how many times teams in a group play each other (1 to 4). */
+  round_robins: number;
   description: string;
   max_teams: number;
   best_of: number;
@@ -372,6 +375,8 @@ function checkLeagueOptions(body: Record<string, unknown>, maxTeams: number) {
     weeks = Number(body.weeks);
     if (!Number.isInteger(weeks) || weeks < 1 || weeks > MAX_WEEKS) return `Weeks must be a whole number from 1 to ${MAX_WEEKS}.`;
   }
+  const robins = Number(body.round_robins ?? 1);
+  if (!Number.isInteger(robins) || robins < 1 || robins > MAX_ROUND_ROBINS) return `Teams can play each other 1 to ${MAX_ROUND_ROBINS} times.`;
   const format = String(body.playoff_format ?? "none");
   if (format !== "none" && format !== "single" && format !== "double") return "Choose no playoffs, single elimination or double elimination.";
   let wb = 0;
@@ -388,7 +393,7 @@ function checkLeagueOptions(body: Record<string, unknown>, maxTeams: number) {
     if (groups * (wb + lb) > maxTeams) return `The playoffs take ${groups * (wb + lb)} teams but the league allows only ${maxTeams}.`;
   }
   const reset = body.playoff_reset === false || body.playoff_reset === 0 || body.playoff_reset === "0" ? 0 : 1;
-  return { groups, weeks, format, wb, lb, reset };
+  return { groups, weeks, format, wb, lb, reset, robins };
 }
 
 /** League-play matches only (not the playoffs). */
@@ -435,7 +440,7 @@ events.get("/events", async (c) => {
   const user = c.get("user");
   const rows = await c.env.DB.prepare(
     `SELECT e.id, e.kind, e.name, e.game, e.max_teams, e.best_of, e.starts_at, e.status, e.created_at,
-            e.groups, e.weeks, e.playoff_format, e.team_size, e.game_mode, u.username AS organizer,
+            e.groups, e.weeks, e.round_robins, e.playoff_format, e.team_size, e.game_mode, u.username AS organizer,
             e.season_id, s.name AS season_name, e.series_id, e.series_season, sr.name AS series_name,
             e.parent_event_id, pe.name AS parent_name,
             (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
@@ -567,8 +572,8 @@ events.post("/events", requireUser, async (c) => {
   const row = await c.env.DB.prepare(
     `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
                          groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode, checkin_minutes, season_id, series_id, series_season, parent_event_id, league_teams_only,
-                         scoring, minor_bonus, minor_seeding)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, (SELECT id FROM seasons WHERE ended_at IS NULL)), ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+                         scoring, minor_bonus, minor_seeding, round_robins)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, (SELECT id FROM seasons WHERE ended_at IS NULL)), ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
     .bind(
       kind, name, game, description, maxTeams, bestOf, startsAt, user.id, Date.now(),
@@ -578,7 +583,7 @@ events.post("/events", requireUser, async (c) => {
       parent?.season_id ?? null,
       inSeries?.id ?? null, inSeries?.season ?? null,
       parent?.id ?? null, parent && (minorSeeding || (body.league_teams_only !== false && body.league_teams_only !== 0)) ? 1 : 0,
-      scoring, minorBonus, minorSeeding ? 1 : 0,
+      scoring, minorBonus, minorSeeding ? 1 : 0, league?.robins ?? 1,
     )
     .first<{ id: number }>();
   if (minorSeeding && parent) {
@@ -917,7 +922,7 @@ function insertMatches(db: D1Database, eventId: number, now: number, rows: Match
  * Deals the (already shuffled) teams into the league's groups and builds each group's schedule.
  * Group round r is stored as the match's round; week spreads the rounds over the planned weeks.
  */
-export function splitIntoGroups(event: Pick<EventRow, "groups" | "weeks" | "playoff_format" | "playoff_wb_per_group" | "playoff_lb_per_group">, seeded: number[]) {
+export function splitIntoGroups(event: Pick<EventRow, "groups" | "weeks" | "playoff_format" | "playoff_wb_per_group" | "playoff_lb_per_group" | "round_robins">, seeded: number[]) {
   const g = Math.max(1, event.groups || 1);
   const playoffTeams = event.playoff_format === "none" ? 0 : event.playoff_wb_per_group + event.playoff_lb_per_group;
   const need = Math.max(2, playoffTeams);
@@ -928,8 +933,14 @@ export function splitIntoGroups(event: Pick<EventRow, "groups" | "weeks" | "play
   const slotInRound = new Map<number, number>();
   for (let grp = 1; grp <= g; grp++) {
     const members = seeded.filter((_, i) => groupOf[i] === grp);
-    const games = leagueSchedule(members);
-    const rounds = members.length % 2 ? members.length : members.length - 1;
+    // Play everyone once per round robin; later round robins swap who is listed first.
+    const legs = Math.max(1, Math.min(MAX_ROUND_ROBINS, event.round_robins || 1));
+    const base = leagueSchedule(members);
+    const perLeg = members.length % 2 ? members.length : members.length - 1;
+    const rounds = perLeg * legs;
+    const games = Array.from({ length: legs }, (_, leg) =>
+      base.map((m) => ({ ...m, round: m.round + leg * perLeg, ...(leg % 2 ? { team1: m.team2, team2: m.team1 } : {}) })),
+    ).flat();
     for (const m of games) {
       const slot = slotInRound.get(m.round) ?? 0;
       slotInRound.set(m.round, slot + 1);

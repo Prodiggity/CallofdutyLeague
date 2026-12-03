@@ -154,6 +154,7 @@
         `best of ${s.best_of}`,
         data.series.kind === "league" ? (s.scoring === "points" ? "points table" : "wins-only table") : null,
         data.series.kind === "league" && s.groups > 1 ? `${s.groups} groups` : null,
+        data.series.kind === "league" && s.round_robins > 1 ? `play each team ${s.round_robins === 2 ? "twice" : `${s.round_robins} times`}` : null,
         data.series.kind === "league" && s.weeks ? `${s.weeks} weeks` : null,
         s.playoff_format !== "none" ? `${s.playoff_format === "double" ? "double" : "single"} elimination${data.series.kind === "league" ? " playoffs" : ""}` : null,
       ].filter(Boolean).join(" · ");
