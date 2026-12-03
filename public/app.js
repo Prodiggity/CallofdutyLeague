@@ -119,7 +119,8 @@ function unreadTotal(me) {
 /** A friend's online status: "Online now", "Last seen 5 min ago", "Last seen Dec 1". */
 function lastSeenText(f) {
   if (f.online) return "Online now";
-  if (!f.last_seen_at) return "Not seen yet";
+  // No time: never seen, or they hide their status in Settings. Both just show "Offline".
+  if (!f.last_seen_at) return "Offline";
   const mins = Math.round((Date.now() - f.last_seen_at) / 60000);
   if (mins < 60) return `Last seen ${mins} min ago`;
   if (mins < 24 * 60) return `Last seen ${Math.round(mins / 60)} h ago`;

@@ -84,6 +84,7 @@
           </div>
         </div>
         <label class="check"><input type="checkbox" id="looking_for_team" name="looking_for_team"> Looking for a team (lists you on the <a href="/free-agents">Free Agents</a> page and shows a badge on your profile)</label>
+        <label class="check"><input type="checkbox" id="show_online" name="show_online"> Show friends when I'm online (switch off and your <a href="/friends">friends</a> always see you as "Offline")</label>
         <button type="submit" style="margin-top:12px">Save profile</button>
         <p class="error" role="alert"></p>
         <p class="notice" id="profile-notice"></p>
@@ -260,12 +261,14 @@
       }
       for (const id of ["bio", "twitch", "youtube", "x_handle"]) document.getElementById(id).value = profile[id] || "";
       document.getElementById("looking_for_team").checked = profile.looking_for_team;
+      document.getElementById("show_online").checked = profile.show_online;
     }
     handleForm(profileForm, async (f) => {
       document.getElementById("profile-notice").textContent = "";
       await api("/me/profile", { method: "PUT", body: {
         bio: f.bio, platform: f.platform, play_role: f.play_role, twitch: f.twitch, youtube: f.youtube, x_handle: f.x_handle,
         looking_for_team: document.getElementById("looking_for_team").checked,
+        show_online: document.getElementById("show_online").checked,
       } });
       document.getElementById("profile-notice").textContent = "Profile saved.";
     });

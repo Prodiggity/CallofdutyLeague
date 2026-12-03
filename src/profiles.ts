@@ -362,10 +362,10 @@ profiles.get("/players/:username", async (c) => {
 // ---- Your own profile details, for the Settings page ----
 profiles.get("/me/profile", requireUser, async (c) => {
   const user = c.get("user")!;
-  const row = await c.env.DB.prepare("SELECT bio, platform, play_role, twitch, youtube, x_handle, looking_for_team FROM users WHERE id = ?")
+  const row = await c.env.DB.prepare("SELECT bio, platform, play_role, twitch, youtube, x_handle, looking_for_team, show_online FROM users WHERE id = ?")
     .bind(user.id)
     .first<Record<string, unknown>>();
-  return c.json({ profile: { ...row, looking_for_team: !!row?.looking_for_team }, platforms: PLATFORMS, play_roles: PLAY_ROLES });
+  return c.json({ profile: { ...row, looking_for_team: !!row?.looking_for_team, show_online: !!row?.show_online }, platforms: PLATFORMS, play_roles: PLAY_ROLES });
 });
 
 profiles.put("/me/profile", requireUser, async (c) => {
@@ -390,9 +390,11 @@ profiles.put("/me/profile", requireUser, async (c) => {
     handles[key] = v || null;
   }
   await c.env.DB.prepare(
-    `UPDATE users SET bio = ?, platform = ?, play_role = ?, twitch = ?, youtube = ?, x_handle = ?, looking_for_team = ? WHERE id = ?`,
+    `UPDATE users SET bio = ?, platform = ?, play_role = ?, twitch = ?, youtube = ?, x_handle = ?, looking_for_team = ?,
+       show_online = COALESCE(?, show_online) WHERE id = ?`,
   )
-    .bind(bio, platform, playRole, handles.twitch, handles.youtube, handles.x_handle, body.looking_for_team === true ? 1 : 0, user.id)
+    .bind(bio, platform, playRole, handles.twitch, handles.youtube, handles.x_handle, body.looking_for_team === true ? 1 : 0,
+      typeof body.show_online === "boolean" ? Number(body.show_online) : null, user.id)
     .run();
   return c.json({ ok: true });
 });
