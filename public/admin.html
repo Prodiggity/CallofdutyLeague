@@ -134,6 +134,22 @@
               } }, "Make admin")));
       }
 
+      // Partnered host: can host both kinds, gets a Partner badge, and their events are listed first.
+      parts.push(el("div", { class: "row" },
+        el("strong", {}, "Partner:"),
+        u.is_partner
+          ? el("button", { class: "small secondary", type: "button", onclick: () => {
+              if (confirm(`Remove ${u.username} as a partnered host? Their Partner badge goes, and their events are no longer listed first. Their "Can host" boxes stay as they are.`))
+                act(() => api(`/admin/users/${u.id}/partner`, { method: "POST", body: { is_partner: false } }), `${u.username} is no longer a partnered host.`);
+            } }, "Remove partner")
+          : el("button", { class: "small", type: "button", onclick: () => {
+              if (confirm(`Make ${u.username} a partnered host? They can host leagues and tournaments, get a Partner badge on their profile, and their events and series are listed first.`))
+                act(() => api(`/admin/users/${u.id}/partner`, { method: "POST", body: { is_partner: true } }), `${u.username} is now a partnered host.`);
+            } }, "Make partnered host"),
+        el("span", { class: "muted small" }, u.is_partner
+          ? "Can host leagues and tournaments while a partner."
+          : "Hosts leagues and tournaments, with a Partner badge and events listed first.")));
+
       // Hosting rights, separately for leagues and tournaments (admins can always host both).
       if (!u.is_admin) {
         parts.push(el("div", { class: "row" },
@@ -152,7 +168,8 @@
                   pageError.textContent = err.message;
                 } finally { e.target.disabled = false; }
               } }),
-              label))));
+              label)),
+          u.is_partner ? el("span", { class: "muted small" }, "(used if partner status is removed)") : null));
       }
 
       if (protectedAdmin) {
@@ -218,13 +235,14 @@
         const row = el("tr", {},
           el("td", {}, el("strong", {}, playerLink(u.username)),
             u.is_owner ? el("span", { class: "badge" }, "Owner") : u.is_admin ? el("span", { class: "badge" }, "Admin") : null,
+            u.is_partner ? partnerBadge() : null,
             u.banned_until ? el("span", { class: "pill banned" }, "Banned") : null,
             u.activision_id ? el("div", { class: "muted small" }, u.activision_id) : null),
           el("td", {}, u.email, data.email_enabled && !u.email_verified ? el("span", { class: "pill" }, "Unconfirmed") : null),
           el("td", {}, formatDate(u.created_at)),
           el("td", { class: "num" }, String(u.team_count)),
           el("td", { class: "num" }, String(u.event_count)),
-          el("td", {}, u.is_admin ? el("span", { class: "muted" }, "Always")
+          el("td", {}, u.is_admin ? el("span", { class: "muted" }, "Always") : u.is_partner ? "Leagues, Tournaments"
             : [u.can_host_leagues && "Leagues", u.can_host_tournaments && "Tournaments"].filter(Boolean).join(", ") || el("span", { class: "muted" }, "No")),
           el("td", {}, el("button", { class: "small secondary", type: "button", onclick: () => { open = open === u.id ? null : u.id; draw(); } },
             open === u.id ? "Close" : "Manage")),

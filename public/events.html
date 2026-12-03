@@ -274,7 +274,7 @@
         e.starts_at ? `starts ${formatDateTime(e.starts_at)}` : null, `hosted by ${e.organizer}`].filter(Boolean);
       return el("li", {},
         el("div", {},
-          el("a", { href: `/event?id=${e.id}` }, el("strong", {}, e.name)),
+          el("a", { href: `/event?id=${e.id}` }, el("strong", {}, e.name)), e.partner ? partnerBadge() : null,
           el("div", { class: "muted" }, bits.join(" · ")),
           e.champion_name ? el("div", {}, "Champion: ", el("span", { class: "tag" }, e.champion_tag), e.champion_name) : null),
         el("a", { class: "button small secondary", href: `/event?id=${e.id}` }, e.status === "registration" ? "View & sign up" : "View"),
@@ -288,7 +288,7 @@
           (s.latest_status === "registration" ? ` (${s.latest_max_teams ? `${s.latest_team_count}/${s.latest_max_teams}` : s.latest_team_count} signed up)` : "");
       return el("li", {},
         el("div", {},
-          el("a", { href: `/series?id=${s.id}` }, el("strong", {}, s.name)),
+          el("a", { href: `/series?id=${s.id}` }, el("strong", {}, s.name)), s.partner ? partnerBadge() : null,
           el("div", { class: "muted" }, [status, `${s.season_count} season${s.season_count === 1 ? "" : "s"}`, `hosted by ${s.host}`].join(" · "))),
         el("a", { class: "button small secondary", href: `/series?id=${s.id}` }, s.latest_status === "registration" ? "View & sign up" : "View"));
     }

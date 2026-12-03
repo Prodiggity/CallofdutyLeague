@@ -75,12 +75,12 @@ export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (token) {
     const id = await sha256Hex(token);
     const row = await c.env.DB.prepare(
-      `SELECT u.id, u.username, u.email, u.is_admin, u.is_owner, u.can_host_leagues, u.can_host_tournaments, u.banned_until, u.ban_reason, u.ign, u.email_verified_at, u.activision_id, u.last_seen_at, s.expires_at
+      `SELECT u.id, u.username, u.email, u.is_admin, u.is_owner, u.can_host_leagues, u.can_host_tournaments, u.is_partner, u.banned_until, u.ban_reason, u.ign, u.email_verified_at, u.activision_id, u.last_seen_at, s.expires_at
          FROM sessions s JOIN users u ON u.id = s.user_id
         WHERE s.id = ?`,
     )
       .bind(id)
-      .first<{ id: number; username: string; email: string; is_admin: number; is_owner: number; can_host_leagues: number; can_host_tournaments: number; banned_until: number | null; ban_reason: string | null; ign: string | null; email_verified_at: number | null; activision_id: string | null; last_seen_at: number | null; expires_at: number }>();
+      .first<{ id: number; username: string; email: string; is_admin: number; is_owner: number; can_host_leagues: number; can_host_tournaments: number; is_partner: number; banned_until: number | null; ban_reason: string | null; ign: string | null; email_verified_at: number | null; activision_id: string | null; last_seen_at: number | null; expires_at: number }>();
     // Banned players stay logged in; they just can't take part in events (see events.ts).
     if (row && row.expires_at > Date.now()) {
       c.set("user", {
@@ -89,8 +89,10 @@ export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
         email: row.email,
         is_admin: !!row.is_admin,
         is_owner: !!row.is_owner,
-        can_host_leagues: !!row.can_host_leagues,
-        can_host_tournaments: !!row.can_host_tournaments,
+        // Partnered hosts can host both, whatever their separate checkboxes say.
+        can_host_leagues: !!row.can_host_leagues || !!row.is_partner,
+        can_host_tournaments: !!row.can_host_tournaments || !!row.is_partner,
+        is_partner: !!row.is_partner,
         banned_until: isBanned(row.banned_until) ? row.banned_until : null,
         ban_reason: isBanned(row.banned_until) ? row.ban_reason : null,
         ign: row.ign,

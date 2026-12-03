@@ -185,6 +185,11 @@ function formatDateTime(ms) {
   return new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
+/** "Partner" badge for partnered hosts, their events and series (set on the Admin page). */
+function partnerBadge() {
+  return el("span", { class: "badge partner", title: "Partnered host" }, "★ Partner");
+}
+
 const EVENT_STATUS = { registration: "Sign-ups open", in_progress: "In progress", completed: "Finished" };
 const EVENT_KIND = { league: "League", tournament: "Tournament" };
 

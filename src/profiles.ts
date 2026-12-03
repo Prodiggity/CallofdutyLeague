@@ -121,7 +121,7 @@ profiles.get("/players/:username", async (c) => {
   const viewer = c.get("user");
   const p = await db
     .prepare(
-      `SELECT id, username, ign, avatar_at, created_at, bio, platform, play_role, twitch, youtube, x_handle, looking_for_team, banned_until,
+      `SELECT id, username, ign, avatar_at, created_at, bio, platform, play_role, twitch, youtube, x_handle, looking_for_team, banned_until, is_partner,
               activision_id, psn_id, xbox_gamertag, battlenet_id, steam_id
          FROM users WHERE username = ?`,
     )
@@ -129,7 +129,7 @@ profiles.get("/players/:username", async (c) => {
     .first<{
       id: number; username: string; ign: string | null; avatar_at: number | null; created_at: number; bio: string | null;
       platform: string | null; play_role: string | null; twitch: string | null; youtube: string | null; x_handle: string | null;
-      looking_for_team: number; banned_until: number | null;
+      looking_for_team: number; banned_until: number | null; is_partner: number;
     } & Record<GameIdKey, string | null>>();
   if (!p) return fail(c, 404, "Player not found.");
 
@@ -336,6 +336,7 @@ profiles.get("/players/:username", async (c) => {
       // Only the IDs they've filled in, in the order of GAME_IDS, with their labels.
       game_ids: GAME_ID_KEYS.filter((k) => p[k]).map((k) => ({ key: k, label: GAME_IDS[k].label, value: p[k] })),
       looking_for_team: !!p.looking_for_team,
+      partner: !!p.is_partner, // partnered host
       banned: isBanned(p.banned_until), // the reason stays private
     },
     teams,
