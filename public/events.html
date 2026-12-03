@@ -55,7 +55,12 @@
               <option value="league">League (table)</option>
             </select>
           </div>
-          <div class="field">
+          <div class="field" id="minor-field" hidden>
+            <label>Minor tournament of</label>
+            <p id="minor-of" style="margin:6px 0"></p>
+            <label class="check"><input type="checkbox" name="league_teams_only" value="1" checked> Only teams in this league can sign up</label>
+          </div>
+          <div class="field" id="series-field">
             <label for="series_id">Series</label>
             <select id="series_id" name="series_id">
               <option value="">Not part of a series (one-off)</option>
@@ -207,7 +212,10 @@
     let canCreateHere = false;
     // Season filter: "" = all, "none" = from before seasons, otherwise a season id.
     let season = new URLSearchParams(location.search).get("season") || "";
-    const askedTab = new URLSearchParams(location.search).get("tab");
+    // ?minor_of=<league id>: the Create Tournament form adds a minor tournament inside that league.
+    const minorOf = pageKind === "tournament" ? new URLSearchParams(location.search).get("minor_of") : null;
+    let minorParent = null;
+    const askedTab = minorOf ? "create" : new URLSearchParams(location.search).get("tab");
     let tab = TABS[askedTab] || askedTab === "create" || askedTab === "series" ? askedTab : "open";
 
     const word = pageKind === "league" ? "league" : "tournament";
@@ -222,7 +230,7 @@
 
     function eventItem(e) {
       const unit = e.kind === "tournament" && e.team_size === 1 ? "players" : "teams";
-      const bits = [e.series_name ? `${e.series_name} · Season ${e.series_season}` : null, e.season_name, e.kind === "tournament" ? `${e.team_size}v${e.team_size}` : null,
+      const bits = [e.parent_name ? `minor of ${e.parent_name}` : null, e.series_name ? `${e.series_name} · Season ${e.series_season}` : null, e.season_name, e.kind === "tournament" ? `${e.team_size}v${e.team_size}` : null,
         e.max_teams ? `${e.team_count}/${e.max_teams} ${unit}` : `${e.team_count} ${unit}`,
         e.kind === "league" && e.groups > 1 ? `${e.groups} groups` : null,
         e.kind === "league" && e.playoff_format !== "none" ? `${e.playoff_format === "double" ? "double" : "single"} elimination playoffs` : null, `best of ${e.best_of}`,
@@ -311,6 +319,22 @@
       document.getElementById("season-row").hidden = seasons.size === 0;
       syncForm();
       canCreateHere = !!(data.can_create && data.can_create[pageKind]);
+      if (minorOf) {
+        // The league's host can add a minor even without tournament hosting rights.
+        try {
+          const p = await api(`/events/${encodeURIComponent(minorOf)}`);
+          if (p.event.kind === "league" && p.viewer.is_owner) minorParent = p.event;
+        } catch { /* league gone: plain create form */ }
+        if (minorParent) {
+          canCreateHere = true;
+          document.getElementById("minor-field").hidden = false;
+          document.getElementById("series-field").hidden = true;
+          document.getElementById("minor-of").replaceChildren(el("a", { href: `/event?id=${minorParent.id}` }, minorParent.name),
+            el("span", { class: "muted small" }, " · shows on the league's Minors tab and its winners are listed with the league's champions"));
+          document.getElementById("create-title").textContent = "Add a minor tournament";
+          if (!document.getElementById("name").value) document.getElementById("name").value = `${minorParent.name} Minor`.slice(0, 60);
+        }
+      }
       draw();
     }
 
@@ -442,7 +466,8 @@
         max_teams: Number(f.max_teams), best_of: Number(f.best_of),
         starts_at: f.starts_at ? new Date(f.starts_at).getTime() : null,
       };
-      if (f.series_id === "new") body.new_series = f.new_series;
+      if (minorParent) { body.minor_of = minorParent.id; body.league_teams_only = f.league_teams_only === "1"; }
+      else if (f.series_id === "new") body.new_series = f.new_series;
       else if (f.series_id) body.series_id = Number(f.series_id);
       if (!league) body.team_size = Number(f.team_size);
       if (!league) body.checkin_minutes = Number(f.checkin_minutes);

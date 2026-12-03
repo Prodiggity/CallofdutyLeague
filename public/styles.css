@@ -530,3 +530,5 @@ ul.list li.season-head:first-child { padding-top: 0; }
 /* Event page: "Season 2 of <series>" with a season switcher. */
 .series-line { align-items: center; gap: 10px; margin: -4px 0 8px; }
 .series-line select { padding: 4px 8px; font-size: 0.9rem; }
+.minor-champ { margin: 2px 0 0 92px; }
+@media (max-width: 600px) { .minor-champ { margin-left: 0; } }

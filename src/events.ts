@@ -45,6 +45,9 @@ export interface EventRow {
   /** The host's series this event is a season of (null for stand-alone events), and its season number. */
   series_id: number | null;
   series_season: number | null;
+  /** Minor tournaments: the league (season) this tournament is part of, and whether only its teams may enter. */
+  parent_event_id: number | null;
+  league_teams_only: number;
   description: string;
   max_teams: number;
   best_of: number;
@@ -361,6 +364,7 @@ events.get("/events", async (c) => {
     `SELECT e.id, e.kind, e.name, e.game, e.max_teams, e.best_of, e.starts_at, e.status, e.created_at,
             e.groups, e.weeks, e.playoff_format, e.team_size, e.game_mode, u.username AS organizer,
             e.season_id, s.name AS season_name, e.series_id, e.series_season, sr.name AS series_name,
+            e.parent_event_id, pe.name AS parent_name,
             (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
             COALESCE(cu.username, ct.name) AS champion_name, ct.tag AS champion_tag
        FROM events e
@@ -369,6 +373,7 @@ events.get("/events", async (c) => {
        LEFT JOIN users cu ON cu.id = ct.solo_user_id
        LEFT JOIN seasons s ON s.id = e.season_id
        LEFT JOIN series sr ON sr.id = e.series_id
+       LEFT JOIN events pe ON pe.id = e.parent_event_id
       ORDER BY CASE e.status WHEN 'registration' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END,
                COALESCE(e.starts_at, e.created_at) DESC
       LIMIT 200`,
@@ -383,7 +388,17 @@ events.post("/events", requireUser, async (c) => {
   const body = await readJson(c);
   const kind = String(body.kind ?? "");
   if (kind !== "league" && kind !== "tournament") return fail(c, 400, "Choose league or tournament.");
-  if (!canCreate(user, kind))
+  // Minor tournament: a tournament inside one of the host's leagues. The league's host can add one
+  // even without tournament hosting rights.
+  let parent: EventRow | null = null;
+  if (body.minor_of !== undefined && body.minor_of !== null && body.minor_of !== "") {
+    parent = await getEvent(c, Number(body.minor_of));
+    if (!parent || parent.kind !== "league") return fail(c, 404, "That league doesn't exist any more.");
+    if (kind !== "tournament") return fail(c, 400, "Only tournaments can be added to a league as a minor.");
+    if (!isOwner(user, parent)) return fail(c, 403, "Only the league's host can add a minor tournament to it.");
+    if (parent.status === "completed") return fail(c, 409, `${parent.name} is finished, so it can't get a new minor tournament.`);
+  }
+  if (!canCreate(user, kind) && !(parent && (user.can_host_leagues || user.is_admin)))
     return fail(c, 403, `Only admins and players approved to host ${kind}s can create one.`);
   if (isBanned(user.banned_until)) return fail(c, 403, bannedMessage(user));
   const unverified = verificationProblem(c.env, user);
@@ -456,19 +471,22 @@ events.post("/events", requireUser, async (c) => {
   if (checkinMinutes && !startsAt) return fail(c, 400, "Check-in needs a start time: it opens before the tournament starts. Add a start time or turn check-in off.");
   // Optionally a season of one of the host's series (or Season 1 of a new one). Checked last, since
   // a new series is created here.
-  const inSeries = await seriesForNewEvent(c.env.DB, user, kind, body);
+  const inSeries = parent ? null : await seriesForNewEvent(c.env.DB, user, kind, body);
   if (typeof inSeries === "string") return fail(c, 400, inSeries);
 
   const row = await c.env.DB.prepare(
     `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
-                         groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode, checkin_minutes, season_id, series_id, series_season)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM seasons WHERE ended_at IS NULL), ?, ?) RETURNING id`,
+                         groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode, checkin_minutes, season_id, series_id, series_season, parent_event_id, league_teams_only)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, (SELECT id FROM seasons WHERE ended_at IS NULL)), ?, ?, ?, ?) RETURNING id`,
   )
     .bind(
       kind, name, game, description, maxTeams, bestOf, startsAt, user.id, Date.now(),
       league?.groups ?? 1, league?.weeks ?? null, league?.format ?? (tourneyFormat === "double" ? "double" : "none"), league?.wb ?? 0, league?.lb ?? 0,
       league?.reset ?? tourneyReset, finalBestOf, teamSize, gameMode, checkinMinutes,
+      // A minor sits in its league's site season.
+      parent?.season_id ?? null,
       inSeries?.id ?? null, inSeries?.season ?? null,
+      parent?.id ?? null, parent && body.league_teams_only !== false && body.league_teams_only !== 0 ? 1 : 0,
     )
     .first<{ id: number }>();
   return c.json({ event: { id: row!.id } }, 201);
@@ -561,7 +579,12 @@ events.get("/events/:id", async (c) => {
   return c.json({
     event: (({ discord_webhook: _hook, ...rest }) => ({ ...rest, organizer: organizer?.username ?? "unknown", season_name: season?.name ?? null }))(event),
     // The host's series this event is a season of, with every season for the season switcher.
-    series: await seriesInfo(db, event),
+    series: event.parent_event_id ? null : await seriesInfo(db, event),
+    // Minor tournaments: the league this one belongs to, or (for a league) the minors inside it.
+    parent: event.parent_event_id
+      ? await db.prepare("SELECT id, name, status FROM events WHERE id = ?").bind(event.parent_event_id).first()
+      : null,
+    minors: event.kind === "league" ? await minorsOf(db, [event.id]) : [],
     // Tournament check-in: when it opens and closes, and whether it's open now.
     checkin: checkinWindow(event) ? { ...checkinWindow(event)!, state: checkinState(event), minutes: event.checkin_minutes } : null,
     checkin_windows: CHECKIN_WINDOWS,
@@ -628,8 +651,16 @@ events.post("/events/:id/teams", requireUser, async (c) => {
     return event.max_teams > 0 && (count?.n ?? 0) >= event.max_teams;
   };
 
+  // Minor tournaments limited to the league's teams.
+  const leagueOnly = event.league_teams_only && event.parent_event_id ? event.parent_event_id : null;
+  const leagueName = leagueOnly ? (await db.prepare("SELECT name FROM events WHERE id = ?").bind(leagueOnly).first<{ name: string }>())?.name : null;
+
   // 1v1: players enter on their own, no team needed.
   if (event.kind === "tournament" && event.team_size === 1) {
+    if (leagueOnly && !(await db
+        .prepare("SELECT 1 AS x FROM event_teams et JOIN team_members m ON m.team_id = et.team_id WHERE et.event_id = ? AND m.user_id = ?")
+        .bind(leagueOnly, user.id).first()))
+      return fail(c, 403, `Only players on teams in ${leagueName} can enter this minor tournament.`);
     if (REQUIRE_ACTIVISION_ID && !user.activision_id) return fail(c, 403, "Add your Activision ID in Settings (Game IDs) before signing up.");
     if (await full()) return fail(c, 409, "This tournament is full.");
     const teamId = await soloTeam(db, user);
@@ -652,6 +683,8 @@ events.post("/events/:id/teams", requireUser, async (c) => {
   if (!team) return fail(c, 404, "Team not found.");
   if (team.owner_id !== user.id && team.captain_id !== user.id)
     return fail(c, 403, "Only the team owner or captain can sign the team up.");
+  if (leagueOnly && !(await db.prepare("SELECT 1 AS x FROM event_teams WHERE event_id = ? AND team_id = ?").bind(leagueOnly, team.id).first()))
+    return fail(c, 403, `Only teams playing in ${leagueName} can enter this minor tournament.`);
 
   // Tournaments: pick exactly team_size starters to play (no subs). Only they are checked and credited.
   // Leagues: the whole active roster (starters and subs) plays, as before.
@@ -1473,10 +1506,30 @@ events.delete("/events/:id", requireUser, async (c) => {
     db.prepare("DELETE FROM notifications WHERE event_id = ?").bind(event.id),
     db.prepare("DELETE FROM event_teams WHERE event_id = ?").bind(event.id),
     db.prepare("DELETE FROM event_players WHERE event_id = ?").bind(event.id),
+    // Its minor tournaments stay, as stand-alone tournaments.
+    db.prepare("UPDATE events SET parent_event_id = NULL, league_teams_only = 0 WHERE parent_event_id = ?").bind(event.id),
     db.prepare("DELETE FROM events WHERE id = ?").bind(event.id),
   ]);
   return c.json({ ok: true });
 });
+
+/** Minor tournaments inside the given leagues, with their winners. */
+export async function minorsOf(db: D1Database, leagueIds: number[]) {
+  if (!leagueIds.length) return [];
+  return (
+    await db
+      .prepare(
+        `SELECT e.id, e.name, e.status, e.parent_event_id, e.team_size, e.best_of, e.game_mode, e.starts_at, e.max_teams, e.league_teams_only,
+                (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
+                e.champion_id, COALESCE(cu.username, ct.name) AS champion_name, ct.tag AS champion_tag, ct.solo_user_id AS champion_solo_id
+           FROM events e LEFT JOIN teams ct ON ct.id = e.champion_id LEFT JOIN users cu ON cu.id = ct.solo_user_id
+          WHERE e.parent_event_id IN (SELECT value FROM json_each(?))
+          ORDER BY COALESCE(e.starts_at, e.created_at)`,
+      )
+      .bind(JSON.stringify(leagueIds))
+      .all()
+  ).results;
+}
 
 /** Events a team is currently playing in; used to stop a team disbanding mid-event. */
 export async function activeEventsForTeam(db: D1Database, teamId: number) {

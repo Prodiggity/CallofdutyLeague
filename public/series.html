@@ -25,6 +25,7 @@
     <div class="tabs" id="tabs" role="tablist" aria-label="Series sections">
       <button class="small secondary" data-tab="current" role="tab" type="button">Current season</button>
       <button class="small secondary" data-tab="past" role="tab" type="button">Past seasons <span class="count"></span></button>
+      <button class="small secondary" data-tab="minors" role="tab" type="button" id="minors-tab" hidden>Tournaments <span class="count"></span></button>
       <button class="small secondary" data-tab="champions" role="tab" type="button">Champions <span class="count"></span></button>
       <button class="small secondary" data-tab="manage" role="tab" type="button" id="manage-tab" hidden>Manage</button>
     </div>
@@ -44,6 +45,16 @@
         <p class="muted small">Every season keeps its own teams, seeds, standings, brackets and results. Open one to see how it played out.</p>
         <ul class="list" id="past"></ul>
         <p class="muted" id="past-empty" hidden>No past seasons yet.</p>
+      </div>
+    </section>
+
+    <section data-panel="minors" hidden>
+      <div class="card">
+        <h2>Minor tournaments</h2>
+        <p class="muted small">Tournaments the host runs inside a league season. Their winners are listed with that season's champions.</p>
+        <div id="minors"></div>
+        <p class="muted" id="minors-empty" hidden>No minor tournaments yet.</p>
+        <a class="button" id="add-minor" hidden></a>
       </div>
     </section>
 
@@ -84,6 +95,12 @@
         </form>
       </div>
 
+      <div class="card" id="minor-manage" hidden>
+        <h2>Minor tournaments</h2>
+        <p class="muted">Run a tournament inside the current league season. You choose whether only that season's teams can sign up. It shows on the Tournaments tab and its winner is listed with the season's champions.</p>
+        <a class="button" id="add-minor-2"></a>
+      </div>
+
       <div class="card">
         <h2>Series name</h2>
         <form id="rename-form" class="row" novalidate>
@@ -100,7 +117,7 @@
   <script>
     const seriesId = new URLSearchParams(location.search).get("id");
     const askedTab = (location.hash || "").slice(1);
-    let tab = ["current", "past", "champions", "manage"].includes(askedTab) ? askedTab : "current";
+    let tab = ["current", "past", "minors", "champions", "manage"].includes(askedTab) ? askedTab : "current";
     let data = null;
     const notice = document.getElementById("page-notice");
     const pageError = document.getElementById("page-error");
@@ -232,12 +249,37 @@
       document.getElementById("past").replaceChildren(...past.map(seasonItem));
       document.getElementById("past-empty").hidden = past.length > 0;
       document.querySelector('[data-tab="past"] .count').textContent = past.length ? `(${past.length})` : "";
-      const champs = data.seasons.filter((x) => x.champion_id);
+      const minorsBy = (id) => data.minors.filter((m) => m.parent_event_id === id);
+      const champName = (m) => m.champion_solo_id ? playerLink(m.champion_name) : [el("span", { class: "tag" }, m.champion_tag), el("a", { href: `/team?id=${m.champion_id}` }, m.champion_name)];
+      const champs = data.seasons.filter((x) => x.champion_id || minorsBy(x.id).some((m) => m.champion_id));
       document.getElementById("champions").replaceChildren(...champs.map((x) =>
-        el("li", {}, el("div", { class: "who" }, el("strong", { style: "min-width:84px;display:inline-block" }, `Season ${x.season}`), "🏆 ", champion(x)),
+        el("li", {}, el("div", {},
+          el("div", { class: "who" }, el("strong", { style: "min-width:84px;display:inline-block" }, `Season ${x.season}`),
+            x.champion_id ? ["🏆 ", champion(x)] : el("span", { class: "muted" }, x.status === "completed" ? "No champion" : "League still being played")),
+          ...minorsBy(x.id).filter((m) => m.champion_id).map((m) => el("div", { class: "muted small minor-champ" }, `🥇 ${m.name}: `, champName(m)))),
           el("a", { class: "button small secondary", href: `/event?id=${x.id}` }, "View"))));
       document.getElementById("champions-empty").hidden = champs.length > 0;
       document.querySelector('[data-tab="champions"] .count').textContent = champs.length ? `(${champs.length})` : "";
+      // Minor tournaments, grouped by league season (league series only).
+      const league = s.kind === "league";
+      document.getElementById("minors-tab").hidden = !league;
+      document.querySelector('[data-tab="minors"] .count').textContent = data.minors.length ? `(${data.minors.length})` : "";
+      document.getElementById("minors").replaceChildren(...data.seasons.filter((x) => minorsBy(x.id).length).map((x) =>
+        el("div", {}, el("h3", {}, `Season ${x.season}`),
+          el("ul", { class: "list" }, ...minorsBy(x.id).map((m) => el("li", {},
+            el("div", {}, el("a", { href: `/event?id=${m.id}` }, el("strong", {}, m.name)), statusPill(m.status),
+              el("div", { class: "muted" }, [`${m.team_size}v${m.team_size}`, `best of ${m.best_of}`, `${m.team_count} ${m.team_size === 1 ? "players" : "teams"}`,
+                m.league_teams_only ? "league teams only" : "open to everyone"].join(" · ")),
+              m.champion_id ? el("div", {}, "🏆 Winner: ", champName(m)) : null),
+            el("a", { class: "button small secondary", href: `/event?id=${m.id}` }, m.status === "registration" ? "View & sign up" : "View")))))));
+      document.getElementById("minors-empty").hidden = data.minors.length > 0;
+      const cur = data.seasons[0];
+      const add = document.getElementById("add-minor");
+      add.hidden = !(league && data.viewer.can_manage && cur && cur.status !== "completed");
+      if (cur) { add.href = `/tournaments?minor_of=${cur.id}`; add.textContent = `Add a minor tournament to Season ${cur.season}`; }
+      document.getElementById("minor-manage").hidden = add.hidden;
+      const add2 = document.getElementById("add-minor-2");
+      add2.href = add.href; add2.textContent = add.textContent;
       renderManage();
       showTab(tab);
     }

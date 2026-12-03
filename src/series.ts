@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { bannedMessage, isBanned, requireUser, verificationProblem } from "./auth";
 import { teamAlert } from "./discord";
+import { minorsOf } from "./events";
 import type { AppEnv, User } from "./types";
 import { fail, readJson } from "./util";
 
@@ -174,10 +175,13 @@ series.get("/series/:id", async (c) => {
     return { ...e, returning_teams: returning };
   });
   const manage = canManageSeries(user, s);
+  // Minor tournaments inside each league season.
+  const minors = s.kind === "league" ? await minorsOf(db, list.map((e) => e.id)) : [];
   const open = list.find((e) => e.status === "registration");
   return c.json({
     series: { ...s, host: host?.username ?? "unknown" },
     seasons: list,
+    minors,
     next_season: (list[0]?.season ?? 0) + 1,
     viewer: {
       can_manage: manage,

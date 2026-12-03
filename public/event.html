@@ -114,6 +114,16 @@
       </div>
     </section>
 
+    <section data-panel="minors" hidden>
+      <div class="card">
+        <h2>Minor tournaments</h2>
+        <p class="muted small" id="minors-help"></p>
+        <ul class="list" id="minors"></ul>
+        <p class="muted" id="minors-empty" hidden>No minor tournaments in this league yet.</p>
+        <a class="button" id="add-minor" hidden>Add a minor tournament</a>
+      </div>
+    </section>
+
     <section data-panel="teams" hidden>
       <div class="card">
         <h2 id="teams-title">Teams</h2>
@@ -155,7 +165,7 @@
     const pageError = document.getElementById("page-error");
     let data;
     // What's picked on the page. Kept across refreshes after an action. The tab is also kept in the address (#standings).
-    const TABS = ["overview", "teams", "standings", "schedule", "playoffs"];
+    const TABS = ["overview", "teams", "standings", "schedule", "playoffs", "minors"];
     let tab = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : null;
     let groupPick = null, weekPick = null, bracketPick = null, teamsPick = null;
 
@@ -451,6 +461,9 @@
         ...(league && data.group_standings ? [{ value: "standings", label: "Standings" }] : []),
         ...(group.length ? [{ value: "schedule", label: league ? "Schedule" : "Bracket" }] : []),
         ...(po.length ? [{ value: "playoffs", label: league ? "Playoffs" : "Bracket" }] : []),
+        // Leagues: minor tournaments inside them (the host sees the tab to add the first one).
+        ...(league && (data.minors.length || (data.viewer.is_owner && event.status !== "completed"))
+          ? [{ value: "minors", label: `Minors${data.minors.length ? ` (${data.minors.length})` : ""}` }] : []),
       ];
     }
 
@@ -634,6 +647,24 @@
 
     }
 
+    function renderMinors() {
+      const { event, minors, viewer } = data;
+      if (event.kind !== "league") return;
+      document.getElementById("minors-help").textContent = "Tournaments the host runs inside this league. Their winners are listed with the league's champions.";
+      document.getElementById("minors").replaceChildren(...minors.map((m) => el("li", {},
+        el("div", {},
+          el("a", { href: `/event?id=${m.id}` }, el("strong", {}, m.name)),
+          el("span", { class: { registration: "pill open", in_progress: "pill live", completed: "pill" }[m.status] }, EVENT_STATUS[m.status]),
+          el("div", { class: "muted" }, [`${m.team_size}v${m.team_size}`, `best of ${m.best_of}`, `${m.team_count} ${m.team_size === 1 ? "players" : "teams"}`,
+            m.league_teams_only ? "league teams only" : "open to everyone", m.starts_at ? `starts ${formatDateTime(m.starts_at)}` : null].filter(Boolean).join(" · ")),
+          m.champion_id ? el("div", {}, "🏆 ", m.champion_solo_id ? playerLink(m.champion_name) : [el("span", { class: "tag" }, m.champion_tag), el("a", { href: `/team?id=${m.champion_id}` }, m.champion_name)]) : null),
+        el("a", { class: "button small secondary", href: `/event?id=${m.id}` }, m.status === "registration" ? "View & sign up" : "View"))));
+      document.getElementById("minors-empty").hidden = minors.length > 0;
+      const add = document.getElementById("add-minor");
+      add.hidden = !viewer.is_owner || event.status === "completed";
+      add.href = `/tournaments?minor_of=${event.id}`;
+    }
+
     async function render() {
       const me = await getMe();
       renderNav(me);
@@ -650,9 +681,16 @@
       back.href = event.kind === "tournament" ? "/tournaments" : "/leagues";
       back.textContent = event.kind === "tournament" ? "← All tournaments" : "← All leagues";
       // A season of a host's series: link to the series and switch between its seasons.
+      // A minor tournament: link back to its league.
+      if (data.parent) {
+        back.href = `/event?id=${data.parent.id}#minors`;
+        back.textContent = `← ${data.parent.name}`;
+      }
       const sr = data.series;
       const line = document.getElementById("series-line");
-      line.hidden = !sr;
+      line.hidden = !sr && !data.parent;
+      if (data.parent) line.replaceChildren(el("span", {}, "Minor tournament of ", el("a", { href: `/event?id=${data.parent.id}` }, data.parent.name),
+        event.league_teams_only ? el("span", { class: "muted" }, " · only teams in this league can sign up") : null));
       if (sr) {
         back.href = `/series?id=${sr.id}`;
         back.textContent = `← ${sr.name}`;
@@ -690,6 +728,7 @@
       renderMatches();
       renderOverview();
       renderTeams();
+      renderMinors();
       showTab(tab);
 
       document.getElementById("manage-card").hidden = !viewer.can_manage;
