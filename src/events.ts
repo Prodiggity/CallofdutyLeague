@@ -10,6 +10,8 @@ import { dependents, doubleElimination, finalMatch, resolvePlayoffs, singleElimi
 import type { PMatch, PlanMatch } from "./playoffs";
 import { GAME_MODES } from "./rules";
 import { vetoSummary } from "./veto";
+import { seriesForNewEvent, seriesInfo } from "./series";
+import { placements } from "./profiles";
 
 // Leagues: teams are split into one or more groups; every team plays every other team in its group
 // once, ranked in a standings table per group. A league can end with playoffs (single or double
@@ -22,6 +24,7 @@ const DEFAULT_BEST_OF = { league: 5, tournament: 3 } as const;
 const FINAL_BEST_OF = [5, 7];
 const MAX_GROUPS = 64;
 const MAX_WEEKS = 104;
+const MAX_ROUND_ROBINS = 4;
 const MAX_LEAGUE_MATCHES = 3000;
 const PLAYOFF_ROUND_BASE = 1000; // playoff matches are stored after every group round
 // No upper limit: the host sets whatever team count they want. (Older leagues may have
@@ -41,6 +44,19 @@ export interface EventRow {
   game: string;
   /** The season the event was created in (null for events from before seasons). */
   season_id: number | null;
+  /** The host's series this event is a season of (null for stand-alone events), and its season number. */
+  series_id: number | null;
+  series_season: number | null;
+  /** Minor tournaments: the league (season) this tournament is part of, and whether only its teams may enter. */
+  parent_event_id: number | null;
+  league_teams_only: number;
+  /** Leagues: 'points' (15/10/5/0 per match) or 'wins' (the original table), and whether seeding minors give bonus points. */
+  scoring: "wins" | "points";
+  minor_bonus: number;
+  /** Minors: counts for playoff seeding (league teams entered automatically, bonus points). */
+  minor_seeding: number;
+  /** Leagues: how many times teams in a group play each other (1 to 4). */
+  round_robins: number;
   description: string;
   max_teams: number;
   best_of: number;
@@ -248,39 +264,106 @@ interface Standing {
   losses: number;
   maps_won: number;
   maps_lost: number;
+  /** Points leagues only: match points plus bonus points from seeding minors. */
+  points?: number;
+  bonus?: number;
 }
 
-/** League table: most wins first, then best map difference, then most maps won. */
-export function computeStandings(teamIds: number[], matches: MatchRow[]): Standing[] {
+export interface TableRules {
+  /** 'points': rank by points (15 clean win, 10 win, 5 close loss, 0 loss), then head-to-head. */
+  scoring?: "wins" | "points";
+  /** Bonus points per team from minor tournaments that count for seeding. */
+  bonus?: Map<number, number>;
+}
+
+/** Points one side gets for a finished league match (Richard's option B). */
+export function matchPoints(won: boolean, mine: number, theirs: number) {
+  if (won) return theirs === 0 ? 15 : 10; // a forfeit win is recorded as a clean sweep
+  return theirs - mine === 1 ? 5 : 0;
+}
+
+/**
+ * League table. Wins-only leagues: most wins, then map difference, then maps won.
+ * Points leagues: most points, then head-to-head between the tied teams, then map difference, then maps won.
+ */
+export function computeStandings(teamIds: number[], matches: MatchRow[], rules: TableRules = {}): Standing[] {
+  const usePoints = rules.scoring === "points";
   const table = new Map<number, Standing>(
-    teamIds.map((id) => [id, { team_id: id, played: 0, wins: 0, losses: 0, maps_won: 0, maps_lost: 0 }]),
+    teamIds.map((id) => [id, { team_id: id, played: 0, wins: 0, losses: 0, maps_won: 0, maps_lost: 0,
+      ...(usePoints ? { points: rules.bonus?.get(id) ?? 0, bonus: rules.bonus?.get(id) ?? 0 } : {}) }]),
   );
-  for (const m of matches) {
-    if (m.status !== "completed" || m.is_bye || m.team1_id === null || m.team2_id === null) continue;
-    const a = table.get(m.team1_id);
-    const b = table.get(m.team2_id);
+  const done = matches.filter((m) => m.status === "completed" && !m.is_bye && m.team1_id !== null && m.team2_id !== null);
+  for (const m of done) {
+    const a = table.get(m.team1_id!);
+    const b = table.get(m.team2_id!);
     if (!a || !b) continue;
+    const s1 = m.score1 ?? 0;
+    const s2 = m.score2 ?? 0;
     a.played++;
     b.played++;
-    a.maps_won += m.score1 ?? 0;
-    a.maps_lost += m.score2 ?? 0;
-    b.maps_won += m.score2 ?? 0;
-    b.maps_lost += m.score1 ?? 0;
-    if (m.winner_id === m.team1_id) {
+    a.maps_won += s1;
+    a.maps_lost += s2;
+    b.maps_won += s2;
+    b.maps_lost += s1;
+    const aWon = m.winner_id === m.team1_id;
+    if (aWon) {
       a.wins++;
       b.losses++;
     } else {
       b.wins++;
       a.losses++;
     }
+    if (usePoints) {
+      a.points! += matchPoints(aWon, s1, s2);
+      b.points! += matchPoints(!aWon, s2, s1);
+    }
   }
-  return [...table.values()].sort(
-    (x, y) =>
-      y.wins - x.wins ||
-      y.maps_won - y.maps_lost - (x.maps_won - x.maps_lost) ||
-      y.maps_won - x.maps_won ||
-      x.losses - y.losses,
+  const rows = [...table.values()];
+  const diff = (x: Standing) => x.maps_won - x.maps_lost;
+  if (!usePoints) {
+    return rows.sort((x, y) => y.wins - x.wins || diff(y) - diff(x) || y.maps_won - x.maps_won || x.losses - y.losses);
+  }
+  // Head-to-head: points from the matches between the teams tied on points.
+  const h2h = new Map<number, number>();
+  const byPoints = new Map<number, number[]>();
+  for (const r of rows) byPoints.set(r.points!, [...(byPoints.get(r.points!) ?? []), r.team_id]);
+  for (const tied of byPoints.values()) {
+    if (tied.length < 2) continue;
+    const set = new Set(tied);
+    for (const m of done) {
+      if (!set.has(m.team1_id!) || !set.has(m.team2_id!)) continue;
+      const aWon = m.winner_id === m.team1_id;
+      h2h.set(m.team1_id!, (h2h.get(m.team1_id!) ?? 0) + matchPoints(aWon, m.score1 ?? 0, m.score2 ?? 0));
+      h2h.set(m.team2_id!, (h2h.get(m.team2_id!) ?? 0) + matchPoints(!aWon, m.score2 ?? 0, m.score1 ?? 0));
+    }
+  }
+  return rows.sort(
+    (x, y) => y.points! - x.points! || (h2h.get(y.team_id) ?? 0) - (h2h.get(x.team_id) ?? 0) || diff(y) - diff(x) || y.maps_won - x.maps_won,
   );
+}
+
+/**
+ * Bonus points from this league's finished minors that count for seeding: 1st 15, 2nd 10, 3rd/4th 5.
+ * Only points leagues with minor bonuses switched on get them.
+ */
+export async function leagueRules(db: D1Database, event: EventRow): Promise<TableRules> {
+  if (event.scoring !== "points") return { scoring: "wins" };
+  const bonus = new Map<number, number>();
+  if (event.minor_bonus) {
+    const minors = await db
+      .prepare("SELECT id, champion_id FROM events WHERE parent_event_id = ? AND minor_seeding = 1 AND status = 'completed'")
+      .bind(event.id)
+      .all<{ id: number; champion_id: number | null }>();
+    for (const mi of minors.results) {
+      const ms = await db.prepare("SELECT * FROM matches WHERE event_id = ?").bind(mi.id).all<MatchRow>();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      for (const [team, place] of placements("tournament", mi.champion_id, ms.results as any)) {
+        const pts = place === 1 ? 15 : place === 2 ? 10 : place <= 4 ? 5 : 0;
+        if (pts) bonus.set(team, (bonus.get(team) ?? 0) + pts);
+      }
+    }
+  }
+  return { scoring: "points", bonus };
 }
 
 /** League settings from the create form, or an error message. */
@@ -292,6 +375,8 @@ function checkLeagueOptions(body: Record<string, unknown>, maxTeams: number) {
     weeks = Number(body.weeks);
     if (!Number.isInteger(weeks) || weeks < 1 || weeks > MAX_WEEKS) return `Weeks must be a whole number from 1 to ${MAX_WEEKS}.`;
   }
+  const robins = Number(body.round_robins ?? 1);
+  if (!Number.isInteger(robins) || robins < 1 || robins > MAX_ROUND_ROBINS) return `Teams can play each other 1 to ${MAX_ROUND_ROBINS} times.`;
   const format = String(body.playoff_format ?? "none");
   if (format !== "none" && format !== "single" && format !== "double") return "Choose no playoffs, single elimination or double elimination.";
   let wb = 0;
@@ -308,7 +393,7 @@ function checkLeagueOptions(body: Record<string, unknown>, maxTeams: number) {
     if (groups * (wb + lb) > maxTeams) return `The playoffs take ${groups * (wb + lb)} teams but the league allows only ${maxTeams}.`;
   }
   const reset = body.playoff_reset === false || body.playoff_reset === 0 || body.playoff_reset === "0" ? 0 : 1;
-  return { groups, weeks, format, wb, lb, reset };
+  return { groups, weeks, format, wb, lb, reset, robins };
 }
 
 /** League-play matches only (not the playoffs). */
@@ -317,12 +402,12 @@ function groupStage(matches: MatchRow[]) {
 }
 
 /** Standings for each group, in group order. Teams from before groups existed are in group 1. */
-function groupStandings(event: EventRow, teams: { team_id: number; group_no: number | null }[], matches: MatchRow[]) {
+function groupStandings(event: EventRow, teams: { team_id: number; group_no: number | null }[], matches: MatchRow[], rules: TableRules = {}) {
   const league = groupStage(matches);
   const out: { group: number; standings: Standing[] }[] = [];
   for (let g = 1; g <= Math.max(1, event.groups || 1); g++) {
     const ids = teams.filter((t) => (t.group_no ?? 1) === g).map((t) => t.team_id);
-    out.push({ group: g, standings: computeStandings(ids, league.filter((m) => (m.group_no ?? 1) === g)) });
+    out.push({ group: g, standings: computeStandings(ids, league.filter((m) => (m.group_no ?? 1) === g), rules) });
   }
   return out;
 }
@@ -355,8 +440,9 @@ events.get("/events", async (c) => {
   const user = c.get("user");
   const rows = await c.env.DB.prepare(
     `SELECT e.id, e.kind, e.name, e.game, e.max_teams, e.best_of, e.starts_at, e.status, e.created_at,
-            e.groups, e.weeks, e.playoff_format, e.team_size, e.game_mode, u.username AS organizer,
-            e.season_id, s.name AS season_name,
+            e.groups, e.weeks, e.round_robins, e.playoff_format, e.team_size, e.game_mode, u.username AS organizer,
+            e.season_id, s.name AS season_name, e.series_id, e.series_season, sr.name AS series_name,
+            e.parent_event_id, pe.name AS parent_name,
             (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
             COALESCE(cu.username, ct.name) AS champion_name, ct.tag AS champion_tag
        FROM events e
@@ -364,6 +450,8 @@ events.get("/events", async (c) => {
        LEFT JOIN teams ct ON ct.id = e.champion_id
        LEFT JOIN users cu ON cu.id = ct.solo_user_id
        LEFT JOIN seasons s ON s.id = e.season_id
+       LEFT JOIN series sr ON sr.id = e.series_id
+       LEFT JOIN events pe ON pe.id = e.parent_event_id
       ORDER BY CASE e.status WHEN 'registration' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END,
                COALESCE(e.starts_at, e.created_at) DESC
       LIMIT 200`,
@@ -378,7 +466,17 @@ events.post("/events", requireUser, async (c) => {
   const body = await readJson(c);
   const kind = String(body.kind ?? "");
   if (kind !== "league" && kind !== "tournament") return fail(c, 400, "Choose league or tournament.");
-  if (!canCreate(user, kind))
+  // Minor tournament: a tournament inside one of the host's leagues. The league's host can add one
+  // even without tournament hosting rights.
+  let parent: EventRow | null = null;
+  if (body.minor_of !== undefined && body.minor_of !== null && body.minor_of !== "") {
+    parent = await getEvent(c, Number(body.minor_of));
+    if (!parent || parent.kind !== "league") return fail(c, 404, "That league doesn't exist any more.");
+    if (kind !== "tournament") return fail(c, 400, "Only tournaments can be added to a league as a minor.");
+    if (!isOwner(user, parent)) return fail(c, 403, "Only the league's host can add a minor tournament to it.");
+    if (parent.status === "completed") return fail(c, 409, `${parent.name} is finished, so it can't get a new minor tournament.`);
+  }
+  if (!canCreate(user, kind) && !(parent && (user.can_host_leagues || user.is_admin)))
     return fail(c, 403, `Only admins and players approved to host ${kind}s can create one.`);
   if (isBanned(user.banned_until)) return fail(c, 403, bannedMessage(user));
   const unverified = verificationProblem(c.env, user);
@@ -449,18 +547,67 @@ events.post("/events", requireUser, async (c) => {
   const checkinMinutes = kind === "tournament" ? Number(body.checkin_minutes ?? 0) : 0;
   if (!CHECKIN_WINDOWS.includes(checkinMinutes)) return fail(c, 400, "Pick a check-in window.");
   if (checkinMinutes && !startsAt) return fail(c, 400, "Check-in needs a start time: it opens before the tournament starts. Add a start time or turn check-in off.");
+  // Leagues: points table (default for new leagues) or wins only, and whether seeding minors give bonus points.
+  let scoring: "wins" | "points" = "wins";
+  let minorBonus = 0;
+  if (kind === "league") {
+    scoring = String(body.scoring ?? "points") === "wins" ? "wins" : "points";
+    minorBonus = scoring === "points" && body.minor_bonus !== false && body.minor_bonus !== 0 && body.minor_bonus !== "0" ? 1 : 0;
+  }
+  // A minor that counts for seeding: every league team is entered automatically and earns bonus points.
+  // It needs a points league with minor bonuses on, during league play (so the teams are set), and is 4v4.
+  const minorSeeding = !!parent && (body.minor_seeding === true || body.minor_seeding === 1 || body.minor_seeding === "1");
+  if (minorSeeding && parent) {
+    if (parent.scoring !== "points" || !parent.minor_bonus)
+      return fail(c, 400, `${parent.name} doesn't give bonus points for minors, so this minor can only be "just for fun".`);
+    if (parent.status !== "in_progress" || parent.phase === "playoffs")
+      return fail(c, 409, "A minor that counts for seeding can only be added during league play, once the league has started and before the playoffs.");
+    if (teamSize !== 4) return fail(c, 400, "A minor that counts for seeding is 4v4, like the league.");
+  }
+  // Optionally a season of one of the host's series (or Season 1 of a new one). Checked last, since
+  // a new series is created here.
+  const inSeries = parent ? null : await seriesForNewEvent(c.env.DB, user, kind, body);
+  if (typeof inSeries === "string") return fail(c, 400, inSeries);
 
   const row = await c.env.DB.prepare(
     `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
-                         groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode, checkin_minutes, season_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM seasons WHERE ended_at IS NULL)) RETURNING id`,
+                         groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode, checkin_minutes, season_id, series_id, series_season, parent_event_id, league_teams_only,
+                         scoring, minor_bonus, minor_seeding, round_robins)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, (SELECT id FROM seasons WHERE ended_at IS NULL)), ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
     .bind(
       kind, name, game, description, maxTeams, bestOf, startsAt, user.id, Date.now(),
       league?.groups ?? 1, league?.weeks ?? null, league?.format ?? (tourneyFormat === "double" ? "double" : "none"), league?.wb ?? 0, league?.lb ?? 0,
       league?.reset ?? tourneyReset, finalBestOf, teamSize, gameMode, checkinMinutes,
+      // A minor sits in its league's site season.
+      parent?.season_id ?? null,
+      inSeries?.id ?? null, inSeries?.season ?? null,
+      parent?.id ?? null, parent && (minorSeeding || (body.league_teams_only !== false && body.league_teams_only !== 0)) ? 1 : 0,
+      scoring, minorBonus, minorSeeding ? 1 : 0, league?.robins ?? 1,
     )
     .first<{ id: number }>();
+  if (minorSeeding && parent) {
+    // Every team in the league is entered (it plays with its active roster, like in the league).
+    await c.env.DB.prepare(
+      `INSERT INTO event_teams (event_id, team_id, registered_by, registered_at)
+       SELECT ?, team_id, ?, ? FROM event_teams WHERE event_id = ?`,
+    )
+      .bind(row!.id, user.id, Date.now(), parent.id)
+      .run();
+    const link = `/event?id=${row!.id}`;
+    const message = `Your team is entered in ${name}, a minor tournament in ${parent.name} that gives bonus league points (1st 15, 2nd 10, 3rd/4th 5).`;
+    const teamIds = await c.env.DB.prepare("SELECT team_id FROM event_teams WHERE event_id = ?").bind(parent.id).all<{ team_id: number }>();
+    await c.env.DB.batch([
+      c.env.DB.prepare(
+        `INSERT INTO notifications (user_id, event_id, message, link, created_at)
+         SELECT u, ?1, ?2, ?3, ?4 FROM (
+           SELECT t.owner_id AS u FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?5
+           UNION SELECT t.captain_id FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?5
+         ) WHERE u IS NOT NULL`,
+      ).bind(row!.id, message, link, Date.now(), parent.id),
+      ...teamIds.results.map((t) => teamAlert(c.env.DB, t.team_id, row!.id, message, link)),
+    ]);
+  }
   return c.json({ event: { id: row!.id } }, 201);
 });
 
@@ -544,12 +691,20 @@ events.get("/events/:id", async (c) => {
       });
   }
   const soloId = user ? (await db.prepare("SELECT id FROM teams WHERE solo_user_id = ?").bind(user.id).first<{ id: number }>())?.id : undefined;
+  const rules: TableRules = event.kind === "league" ? await leagueRules(db, event) : {};
   const season = event.season_id
     ? await db.prepare("SELECT id, name FROM seasons WHERE id = ?").bind(event.season_id).first<{ id: number; name: string }>()
     : null;
 
   return c.json({
     event: (({ discord_webhook: _hook, ...rest }) => ({ ...rest, organizer: organizer?.username ?? "unknown", season_name: season?.name ?? null }))(event),
+    // The host's series this event is a season of, with every season for the season switcher.
+    series: event.parent_event_id ? null : await seriesInfo(db, event),
+    // Minor tournaments: the league this one belongs to, or (for a league) the minors inside it.
+    parent: event.parent_event_id
+      ? await db.prepare("SELECT id, name, status FROM events WHERE id = ?").bind(event.parent_event_id).first()
+      : null,
+    minors: event.kind === "league" ? await minorsOf(db, [event.id]) : [],
     // Tournament check-in: when it opens and closes, and whether it's open now.
     checkin: checkinWindow(event) ? { ...checkinWindow(event)!, state: checkinState(event), minutes: event.checkin_minutes } : null,
     checkin_windows: CHECKIN_WINDOWS,
@@ -563,10 +718,10 @@ events.get("/events/:id", async (c) => {
       veto: vetoSummary(veto),
     })),
     rosters,
-    standings: event.kind === "league" && event.status !== "registration" ? computeStandings([...registered], groupStage(matches)) : null,
+    standings: event.kind === "league" && event.status !== "registration" ? computeStandings([...registered], groupStage(matches), rules) : null,
     group_standings:
       event.kind === "league" && event.status !== "registration"
-        ? groupStandings(event, teams.map((t) => ({ team_id: t.id, group_no: t.group_no })), matches)
+        ? groupStandings(event, teams.map((t) => ({ team_id: t.id, group_no: t.group_no })), matches, rules)
         : null,
     viewer: {
       logged_in: !!user,
@@ -616,8 +771,17 @@ events.post("/events/:id/teams", requireUser, async (c) => {
     return event.max_teams > 0 && (count?.n ?? 0) >= event.max_teams;
   };
 
+  if (event.minor_seeding) return fail(c, 409, "Every team in the league is entered in this minor automatically, so there's nothing to sign up for.");
+  // Minor tournaments limited to the league's teams.
+  const leagueOnly = event.league_teams_only && event.parent_event_id ? event.parent_event_id : null;
+  const leagueName = leagueOnly ? (await db.prepare("SELECT name FROM events WHERE id = ?").bind(leagueOnly).first<{ name: string }>())?.name : null;
+
   // 1v1: players enter on their own, no team needed.
   if (event.kind === "tournament" && event.team_size === 1) {
+    if (leagueOnly && !(await db
+        .prepare("SELECT 1 AS x FROM event_teams et JOIN team_members m ON m.team_id = et.team_id WHERE et.event_id = ? AND m.user_id = ?")
+        .bind(leagueOnly, user.id).first()))
+      return fail(c, 403, `Only players on teams in ${leagueName} can enter this minor tournament.`);
     if (REQUIRE_ACTIVISION_ID && !user.activision_id) return fail(c, 403, "Add your Activision ID in Settings (Game IDs) before signing up.");
     if (await full()) return fail(c, 409, "This tournament is full.");
     const teamId = await soloTeam(db, user);
@@ -640,6 +804,8 @@ events.post("/events/:id/teams", requireUser, async (c) => {
   if (!team) return fail(c, 404, "Team not found.");
   if (team.owner_id !== user.id && team.captain_id !== user.id)
     return fail(c, 403, "Only the team owner or captain can sign the team up.");
+  if (leagueOnly && !(await db.prepare("SELECT 1 AS x FROM event_teams WHERE event_id = ? AND team_id = ?").bind(leagueOnly, team.id).first()))
+    return fail(c, 403, `Only teams playing in ${leagueName} can enter this minor tournament.`);
 
   // Tournaments: pick exactly team_size starters to play (no subs). Only they are checked and credited.
   // Leagues: the whole active roster (starters and subs) plays, as before.
@@ -756,7 +922,7 @@ function insertMatches(db: D1Database, eventId: number, now: number, rows: Match
  * Deals the (already shuffled) teams into the league's groups and builds each group's schedule.
  * Group round r is stored as the match's round; week spreads the rounds over the planned weeks.
  */
-export function splitIntoGroups(event: Pick<EventRow, "groups" | "weeks" | "playoff_format" | "playoff_wb_per_group" | "playoff_lb_per_group">, seeded: number[]) {
+export function splitIntoGroups(event: Pick<EventRow, "groups" | "weeks" | "playoff_format" | "playoff_wb_per_group" | "playoff_lb_per_group" | "round_robins">, seeded: number[]) {
   const g = Math.max(1, event.groups || 1);
   const playoffTeams = event.playoff_format === "none" ? 0 : event.playoff_wb_per_group + event.playoff_lb_per_group;
   const need = Math.max(2, playoffTeams);
@@ -767,8 +933,14 @@ export function splitIntoGroups(event: Pick<EventRow, "groups" | "weeks" | "play
   const slotInRound = new Map<number, number>();
   for (let grp = 1; grp <= g; grp++) {
     const members = seeded.filter((_, i) => groupOf[i] === grp);
-    const games = leagueSchedule(members);
-    const rounds = members.length % 2 ? members.length : members.length - 1;
+    // Play everyone once per round robin; later round robins swap who is listed first.
+    const legs = Math.max(1, Math.min(MAX_ROUND_ROBINS, event.round_robins || 1));
+    const base = leagueSchedule(members);
+    const perLeg = members.length % 2 ? members.length : members.length - 1;
+    const rounds = perLeg * legs;
+    const games = Array.from({ length: legs }, (_, leg) =>
+      base.map((m) => ({ ...m, round: m.round + leg * perLeg, ...(leg % 2 ? { team1: m.team2, team2: m.team1 } : {}) })),
+    ).flat();
     for (const m of games) {
       const slot = slotInRound.get(m.round) ?? 0;
       slotInRound.set(m.round, slot + 1);
@@ -1323,12 +1495,13 @@ async function refreshLeagueStatus(c: Context<AppEnv>, eventId: number) {
     db.prepare("SELECT team_id, group_no FROM event_teams WHERE event_id = ?").bind(event.id).all<{ team_id: number; group_no: number | null }>(),
   ]);
   const league = groupStage(matches.results);
+  const rules = await leagueRules(db, event);
   if (!league.every((m) => m.status === "completed")) {
     await db.prepare("UPDATE events SET status = 'in_progress', champion_id = NULL WHERE id = ?").bind(event.id).run();
     return;
   }
   if (event.playoff_format === "none") {
-    const table = computeStandings(teams.results.map((t) => t.team_id), league);
+    const table = computeStandings(teams.results.map((t) => t.team_id), league, rules);
     await db.prepare("UPDATE events SET status = 'completed', champion_id = ? WHERE id = ?").bind(table[0]?.team_id ?? null, event.id).run();
     return;
   }
@@ -1339,7 +1512,7 @@ async function refreshLeagueStatus(c: Context<AppEnv>, eventId: number) {
     .bind(event.id)
     .run();
   if (!claim.meta.changes) return;
-  const tables = groupStandings(event, teams.results, league);
+  const tables = groupStandings(event, teams.results, league, rules);
   const plan = drawPlayoffs(event, tables);
   await db.batch([
     insertPlayoffPlan(db, event.id, plan),
@@ -1461,10 +1634,30 @@ events.delete("/events/:id", requireUser, async (c) => {
     db.prepare("DELETE FROM notifications WHERE event_id = ?").bind(event.id),
     db.prepare("DELETE FROM event_teams WHERE event_id = ?").bind(event.id),
     db.prepare("DELETE FROM event_players WHERE event_id = ?").bind(event.id),
+    // Its minor tournaments stay, as stand-alone tournaments.
+    db.prepare("UPDATE events SET parent_event_id = NULL, league_teams_only = 0 WHERE parent_event_id = ?").bind(event.id),
     db.prepare("DELETE FROM events WHERE id = ?").bind(event.id),
   ]);
   return c.json({ ok: true });
 });
+
+/** Minor tournaments inside the given leagues, with their winners. */
+export async function minorsOf(db: D1Database, leagueIds: number[]) {
+  if (!leagueIds.length) return [];
+  return (
+    await db
+      .prepare(
+        `SELECT e.id, e.name, e.status, e.parent_event_id, e.team_size, e.best_of, e.game_mode, e.starts_at, e.max_teams, e.league_teams_only, e.minor_seeding,
+                (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
+                e.champion_id, COALESCE(cu.username, ct.name) AS champion_name, ct.tag AS champion_tag, ct.solo_user_id AS champion_solo_id
+           FROM events e LEFT JOIN teams ct ON ct.id = e.champion_id LEFT JOIN users cu ON cu.id = ct.solo_user_id
+          WHERE e.parent_event_id IN (SELECT value FROM json_each(?))
+          ORDER BY COALESCE(e.starts_at, e.created_at)`,
+      )
+      .bind(JSON.stringify(leagueIds))
+      .all()
+  ).results;
+}
 
 /** Events a team is currently playing in; used to stop a team disbanding mid-event. */
 export async function activeEventsForTeam(db: D1Database, teamId: number) {

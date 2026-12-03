@@ -18,6 +18,7 @@
       <button type="button" class="secondary small" onclick="showRules()">CDL Rules</button>
     </div>
     <p class="muted" id="sub"></p>
+    <div class="row series-line" id="series-line" hidden></div>
     <p id="champion" class="champion" hidden></p>
     <p class="error" id="page-error" role="alert"></p>
     <p class="notice" id="page-notice"></p>
@@ -113,6 +114,16 @@
       </div>
     </section>
 
+    <section data-panel="minors" hidden>
+      <div class="card">
+        <h2>Minor tournaments</h2>
+        <p class="muted small" id="minors-help"></p>
+        <ul class="list" id="minors"></ul>
+        <p class="muted" id="minors-empty" hidden>No minor tournaments in this league yet.</p>
+        <a class="button" id="add-minor" hidden>Add a minor tournament</a>
+      </div>
+    </section>
+
     <section data-panel="teams" hidden>
       <div class="card">
         <h2 id="teams-title">Teams</h2>
@@ -154,7 +165,7 @@
     const pageError = document.getElementById("page-error");
     let data;
     // What's picked on the page. Kept across refreshes after an action. The tab is also kept in the address (#standings).
-    const TABS = ["overview", "teams", "standings", "schedule", "playoffs"];
+    const TABS = ["overview", "teams", "standings", "schedule", "playoffs", "minors"];
     let tab = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : null;
     let groupPick = null, weekPick = null, bracketPick = null, teamsPick = null;
 
@@ -360,10 +371,15 @@
         groupPick, (g) => { groupPick = g; renderStandings(); renderMatches(); });
       const wb = event.playoff_format === "none" ? 0 : event.playoff_wb_per_group;
       const lb = event.playoff_format === "double" ? event.playoff_lb_per_group : 0;
+      const pts = event.scoring === "points";
+      const anyBonus = pts && groups.some((g) => g.standings.some((s) => s.bonus));
       document.getElementById("standings-key").replaceChildren(...(wb ? [
         el("span", { class: "key wb" }), event.playoff_format === "double" ? ` Top ${wb} per group start in the winners bracket` : ` Top ${wb} per group make the playoffs`,
         ...(lb ? [" · ", el("span", { class: "key lb" }), ` next ${lb} start in the losers bracket`] : []),
-      ] : []));
+      ] : []), pts ? el("div", { class: "muted small points-key" },
+        "Points: clean win (3-0, 4-0 or forfeit) 15 · other win 10 · lose by one map 5 · other loss 0." +
+        (event.minor_bonus ? " Bonus from minors that count for seeding: 1st 15, 2nd 10, 3rd/4th 5." : "") +
+        " Ties: head-to-head, then map difference, then maps won.") : null);
       const shown = many && groupPick !== "all" ? groups.filter((g) => String(g.group) === String(groupPick)) : groups;
       document.getElementById("standings").classList.toggle("one", shown.length === 1);
       document.getElementById("standings").replaceChildren(...shown.map((g) =>
@@ -372,7 +388,9 @@
           el("table", { class: "standings" },
             el("thead", {}, el("tr", {}, el("th", {}, "#"), el("th", {}, "Team"), el("th", { class: "num", title: "Played" }, "P"),
               el("th", { class: "num", title: "Wins" }, "W"), el("th", { class: "num", title: "Losses" }, "L"),
-              el("th", { class: "num", title: "Maps won-lost" }, "Maps"), el("th", { class: "num", title: "Map difference" }, "+/-"))),
+              el("th", { class: "num", title: "Maps won-lost" }, "Maps"), el("th", { class: "num", title: "Map difference" }, "+/-"),
+              anyBonus ? el("th", { class: "num", title: "Bonus points from minor tournaments" }, "Bonus") : null,
+              pts ? el("th", { class: "num pts", title: "Points" }, "Pts") : null)),
             el("tbody", {}, ...g.standings.map((s, i) => {
               const diff = s.maps_won - s.maps_lost;
               const cls = i < wb ? "q-wb" : i < wb + lb ? "q-lb" : "";
@@ -380,7 +398,9 @@
                 el("td", {}, String(i + 1)), el("td", { class: "team-cell" }, el("span", { class: "who-line" }, teamLabel(s.team_id))),
                 el("td", { class: "num" }, String(s.played)), el("td", { class: "num" }, String(s.wins)),
                 el("td", { class: "num" }, String(s.losses)), el("td", { class: "num" }, `${s.maps_won}-${s.maps_lost}`),
-                el("td", { class: "num" }, diff > 0 ? `+${diff}` : String(diff)));
+                el("td", { class: "num" }, diff > 0 ? `+${diff}` : String(diff)),
+                anyBonus ? el("td", { class: "num" }, s.bonus ? `+${s.bonus}` : "0") : null,
+                pts ? el("td", { class: "num pts" }, String(s.points)) : null);
             }))))));
     }
 
@@ -450,6 +470,9 @@
         ...(league && data.group_standings ? [{ value: "standings", label: "Standings" }] : []),
         ...(group.length ? [{ value: "schedule", label: league ? "Schedule" : "Bracket" }] : []),
         ...(po.length ? [{ value: "playoffs", label: league ? "Playoffs" : "Bracket" }] : []),
+        // Leagues: minor tournaments inside them (the host sees the tab to add the first one).
+        ...(league && (data.minors.length || (data.viewer.is_owner && event.status !== "completed"))
+          ? [{ value: "minors", label: `Minors${data.minors.length ? ` (${data.minors.length})` : ""}` }] : []),
       ];
     }
 
@@ -466,6 +489,14 @@
       const body = document.getElementById("signup-body");
       card.hidden = event.status !== "registration";
       if (card.hidden) return;
+      if (event.minor_seeding) {
+        // Seeding minors: every league team is already in.
+        document.querySelector("#signup-card h2").textContent = "Who plays";
+        body.replaceChildren(el("p", {}, "Every team in ", data.parent ? el("a", { href: `/event?id=${data.parent.id}` }, data.parent.name) : "the league",
+          " is entered automatically, so there's nothing to sign up for. Finishing 1st gives 15 bonus league points, 2nd 10, and 3rd or 4th 5. These points help decide playoff seeds.",
+          data.checkin ? " Check in before the start or your team is dropped." : ""));
+        return;
+      }
       const solo = isSolo();
       const size = event.kind === "tournament" ? event.team_size : null;
       const full = event.max_teams > 0 && teams.length >= event.max_teams;
@@ -633,6 +664,25 @@
 
     }
 
+    function renderMinors() {
+      const { event, minors, viewer } = data;
+      if (event.kind !== "league") return;
+      document.getElementById("minors-help").textContent = "Tournaments the host runs inside this league. Their winners are listed with the league's champions." +
+        (event.scoring === "points" && event.minor_bonus ? " Minors that count for seeding give bonus league points: 1st 15, 2nd 10, 3rd/4th 5." : "");
+      document.getElementById("minors").replaceChildren(...minors.map((m) => el("li", {},
+        el("div", {},
+          el("a", { href: `/event?id=${m.id}` }, el("strong", {}, m.name)),
+          el("span", { class: { registration: "pill open", in_progress: "pill live", completed: "pill" }[m.status] }, EVENT_STATUS[m.status]),
+          el("div", { class: "muted" }, [`${m.team_size}v${m.team_size}`, `best of ${m.best_of}`, `${m.team_count} ${m.team_size === 1 ? "players" : "teams"}`,
+            m.minor_seeding ? "counts for seeding: bonus points" : m.league_teams_only ? "just for fun, league teams only" : "just for fun, open to everyone", m.starts_at ? `starts ${formatDateTime(m.starts_at)}` : null].filter(Boolean).join(" · ")),
+          m.champion_id ? el("div", {}, "🏆 ", m.champion_solo_id ? playerLink(m.champion_name) : [el("span", { class: "tag" }, m.champion_tag), el("a", { href: `/team?id=${m.champion_id}` }, m.champion_name)]) : null),
+        el("a", { class: "button small secondary", href: `/event?id=${m.id}` }, m.status === "registration" ? "View & sign up" : "View"))));
+      document.getElementById("minors-empty").hidden = minors.length > 0;
+      const add = document.getElementById("add-minor");
+      add.hidden = !viewer.is_owner || event.status === "completed";
+      add.href = `/tournaments?minor_of=${event.id}`;
+    }
+
     async function render() {
       const me = await getMe();
       renderNav(me);
@@ -648,10 +698,32 @@
       const back = document.getElementById("back");
       back.href = event.kind === "tournament" ? "/tournaments" : "/leagues";
       back.textContent = event.kind === "tournament" ? "← All tournaments" : "← All leagues";
+      // A season of a host's series: link to the series and switch between its seasons.
+      // A minor tournament: link back to its league.
+      if (data.parent) {
+        back.href = `/event?id=${data.parent.id}#minors`;
+        back.textContent = `← ${data.parent.name}`;
+      }
+      const sr = data.series;
+      const line = document.getElementById("series-line");
+      line.hidden = !sr && !data.parent;
+      if (data.parent) line.replaceChildren(el("span", {}, "Minor tournament of ", el("a", { href: `/event?id=${data.parent.id}` }, data.parent.name),
+        event.minor_seeding ? el("span", { class: "muted" }, " · counts for playoff seeding (bonus points)")
+          : event.league_teams_only ? el("span", { class: "muted" }, " · only teams in this league can sign up") : null));
+      if (sr) {
+        back.href = `/series?id=${sr.id}`;
+        back.textContent = `← ${sr.name}`;
+        const pick = el("select", { "aria-label": "Season", style: "width:auto", onchange: (e) => (location.href = `/event?id=${e.target.value}`) },
+          ...sr.seasons.map((x) => el("option", { value: String(x.event_id), ...(x.event_id === event.id ? { selected: true } : {}) },
+            `Season ${x.season}${x.status === "registration" ? " (sign-ups open)" : x.status === "in_progress" ? " (in progress)" : ""}`)));
+        line.replaceChildren(el("span", {}, "Season ", el("strong", {}, String(sr.season)), " of ", el("a", { href: `/series?id=${sr.id}` }, sr.name)),
+          sr.seasons.length > 1 ? pick : null);
+      }
       const statusClass = { registration: "pill open", in_progress: "pill live", completed: "pill" }[event.status];
       document.getElementById("title").replaceChildren(event.name, el("span", { class: statusClass }, EVENT_STATUS[event.status]));
       const leagueBits = event.kind === "league" ? [
         event.groups > 1 ? `${event.groups} groups` : null,
+        event.round_robins > 1 ? `teams play each other ${event.round_robins === 2 ? "twice" : `${event.round_robins} times`}` : null,
         event.weeks ? `${event.weeks} week${event.weeks === 1 ? "" : "s"} of league play` : null,
         event.playoff_format === "none" ? null : `${event.playoff_format === "double" ? "double" : "single"} elimination playoffs`,
         event.final_best_of && event.final_best_of !== event.best_of
@@ -676,6 +748,7 @@
       renderMatches();
       renderOverview();
       renderTeams();
+      renderMinors();
       showTab(tab);
 
       document.getElementById("manage-card").hidden = !viewer.can_manage;

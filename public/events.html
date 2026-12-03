@@ -23,6 +23,7 @@
       <button class="small secondary" data-tab="open" role="tab" type="button">Open for sign-ups <span class="count"></span></button>
       <button class="small secondary" data-tab="live" role="tab" type="button">In progress <span class="count"></span></button>
       <button class="small secondary" data-tab="done" role="tab" type="button">Finished <span class="count"></span></button>
+      <button class="small secondary" data-tab="series" role="tab" type="button" id="series-tab">Series <span class="count"></span></button>
       <button class="small secondary" data-tab="create" role="tab" type="button" id="create-tab" hidden>Create League</button>
     </div>
 
@@ -37,6 +38,12 @@
       <p class="muted" id="list-empty" hidden></p>
     </div>
 
+    <div class="card" id="series-card" hidden>
+      <p class="muted" id="series-intro"></p>
+      <ul class="list" id="series-list"></ul>
+      <p class="muted" id="series-empty" hidden></p>
+    </div>
+
     <div class="card" id="create-card" hidden>
       <h2 id="create-title">Host a league</h2>
       <form id="create-event" novalidate>
@@ -47,6 +54,28 @@
               <option value="tournament">Tournament (bracket)</option>
               <option value="league">League (table)</option>
             </select>
+          </div>
+          <div class="field" id="minor-field" hidden>
+            <label>Minor tournament of</label>
+            <p id="minor-of" style="margin:6px 0"></p>
+            <div id="minor-kind" hidden>
+              <label class="check"><input type="radio" name="minor_kind" value="seeding" checked> Counts for playoff seeding: every league team is entered automatically (no sign-ups) and earns bonus points: 1st 15, 2nd 10, 3rd/4th 5</label>
+              <label class="check"><input type="radio" name="minor_kind" value="fun"> Just for fun: teams sign up, no points</label>
+            </div>
+            <p class="muted small" id="minor-kind-note"></p>
+            <label class="check" id="league-only-check"><input type="checkbox" name="league_teams_only" value="1" checked> Only teams in this league can sign up</label>
+          </div>
+          <div class="field" id="series-field">
+            <label for="series_id">Series</label>
+            <select id="series_id" name="series_id">
+              <option value="">Not part of a series (one-off)</option>
+              <option value="new">Start a new series (this is Season 1)</option>
+            </select>
+            <p class="muted small" id="series-help"></p>
+          </div>
+          <div class="field" id="new-series-field" hidden>
+            <label for="new_series">Series name</label>
+            <input id="new_series" name="new_series" maxlength="40" placeholder="Prodiggity League">
           </div>
           <div class="field">
             <label for="name">Name</label>
@@ -124,9 +153,32 @@
           <legend>League setup</legend>
           <div class="grid-2">
             <div class="field">
+              <label for="scoring">Standings</label>
+              <select id="scoring" name="scoring">
+                <option value="points" selected>Points (recommended)</option>
+                <option value="wins">Wins only</option>
+              </select>
+              <p class="muted small" id="scoring-help"></p>
+            </div>
+            <div class="field" id="minor-bonus-field">
+              <label>Minor tournaments</label>
+              <label class="check"><input type="checkbox" name="minor_bonus" value="1" checked> Minors can give bonus points (1st 15, 2nd 10, 3rd/4th 5)</label>
+              <p class="muted small">You choose for each minor whether it counts. Bonus points help decide playoff seeds.</p>
+            </div>
+            <div class="field">
               <label for="groups">Number of groups</label>
               <input id="groups" name="groups" type="number" value="1" min="1" max="64">
-              <p class="muted small">Teams are split evenly into groups when you start. Each team plays every team in its group once.</p>
+              <p class="muted small">Teams are split evenly into groups when you start. Each team plays every team in its group (once, or as often as you pick).</p>
+            </div>
+            <div class="field">
+              <label for="round_robins">Teams in a group play each other</label>
+              <select id="round_robins" name="round_robins">
+                <option value="1" selected>Once</option>
+                <option value="2">Twice</option>
+                <option value="3">3 times</option>
+                <option value="4">4 times</option>
+              </select>
+              <p class="muted small" id="rr-help"></p>
             </div>
             <div class="field">
               <label for="weeks">League play lasts (weeks, optional)</label>
@@ -183,17 +235,22 @@
       done: { status: "completed", empty: "Nothing finished yet." },
     };
     let all = [];
+    let seriesList = [];
+    let mySeries = [];
     let canCreateHere = false;
     // Season filter: "" = all, "none" = from before seasons, otherwise a season id.
     let season = new URLSearchParams(location.search).get("season") || "";
-    const askedTab = new URLSearchParams(location.search).get("tab");
-    let tab = TABS[askedTab] || askedTab === "create" ? askedTab : "open";
+    // ?minor_of=<league id>: the Create Tournament form adds a minor tournament inside that league.
+    const minorOf = pageKind === "tournament" ? new URLSearchParams(location.search).get("minor_of") : null;
+    let minorParent = null;
+    const askedTab = minorOf ? "create" : new URLSearchParams(location.search).get("tab");
+    let tab = TABS[askedTab] || askedTab === "create" || askedTab === "series" ? askedTab : "open";
 
     const word = pageKind === "league" ? "league" : "tournament";
     document.getElementById("page-title").textContent = pageKind === "league" ? "Leagues" : "Tournaments";
     document.title = `${pageKind === "league" ? "Leagues" : "Tournaments"} · CoD Amateur League`;
     document.getElementById("page-intro").textContent = pageKind === "league"
-      ? "Teams play everyone in their group once, ranked in a table, with optional playoffs at the end."
+      ? "Teams play everyone in their group (once or more, the host decides), ranked in a table, with optional playoffs at the end."
       : "Single elimination: lose once and you're out.";
     document.getElementById("create-title").textContent = `Host a ${word}`;
     document.getElementById("create-tab").textContent = pageKind === "league" ? "Create League" : "Create Tournament";
@@ -201,9 +258,10 @@
 
     function eventItem(e) {
       const unit = e.kind === "tournament" && e.team_size === 1 ? "players" : "teams";
-      const bits = [e.season_name, e.kind === "tournament" ? `${e.team_size}v${e.team_size}` : null,
+      const bits = [e.parent_name ? `minor of ${e.parent_name}` : null, e.series_name ? `${e.series_name} · Season ${e.series_season}` : null, e.season_name, e.kind === "tournament" ? `${e.team_size}v${e.team_size}` : null,
         e.max_teams ? `${e.team_count}/${e.max_teams} ${unit}` : `${e.team_count} ${unit}`,
         e.kind === "league" && e.groups > 1 ? `${e.groups} groups` : null,
+        e.kind === "league" && e.round_robins > 1 ? `play each team ${e.round_robins === 2 ? "twice" : `${e.round_robins} times`}` : null,
         e.kind === "league" && e.playoff_format !== "none" ? `${e.playoff_format === "double" ? "double" : "single"} elimination playoffs` : null, `best of ${e.best_of}`,
         e.kind === "tournament" ? modeText(e, true) : null,
         e.kind === "tournament" && e.playoff_format === "double" ? "double elimination" : null,
@@ -217,6 +275,18 @@
       );
     }
 
+    /** One host series: its name, host, and where its latest season is up to. */
+    function seriesItem(s) {
+      const status = !s.latest_event_id ? "No seasons yet"
+        : `Season ${s.latest_season}: ${EVENT_STATUS[s.latest_status].toLowerCase()}` +
+          (s.latest_status === "registration" ? ` (${s.latest_max_teams ? `${s.latest_team_count}/${s.latest_max_teams}` : s.latest_team_count} signed up)` : "");
+      return el("li", {},
+        el("div", {},
+          el("a", { href: `/series?id=${s.id}` }, el("strong", {}, s.name)),
+          el("div", { class: "muted" }, [status, `${s.season_count} season${s.season_count === 1 ? "" : "s"}`, `hosted by ${s.host}`].join(" · "))),
+        el("a", { class: "button small secondary", href: `/series?id=${s.id}` }, s.latest_status === "registration" ? "View & sign up" : "View"));
+    }
+
     function draw() {
       const mine = all.filter((e) => e.kind === pageKind && (season === "" || (season === "none" ? !e.season_id : String(e.season_id) === season)));
       if (tab === "create" && !canCreateHere) tab = "open";
@@ -225,14 +295,26 @@
         const on = b.dataset.tab === tab;
         b.classList.toggle("active", on);
         b.setAttribute("aria-selected", String(on));
+        if (b.dataset.tab === "series") b.querySelector(".count").textContent = seriesList.length ? `(${seriesList.length})` : "";
         if (!TABS[b.dataset.tab]) return;
         const n = mine.filter((e) => e.status === TABS[b.dataset.tab].status).length;
         b.querySelector(".count").textContent = n ? `(${n})` : "";
       });
       // "Create League" / "Create Tournament" shows the host form instead of a list.
       document.getElementById("create-card").hidden = tab !== "create";
-      document.getElementById("list-card").hidden = tab === "create";
+      document.getElementById("series-card").hidden = tab !== "series";
+      document.getElementById("list-card").hidden = tab === "create" || tab === "series";
       if (tab === "create") return;
+      if (tab === "series") {
+        // Hosts' recurring leagues/tournaments. Each season is its own event: teams sign up again
+        // and seeds, groups and standings start fresh.
+        document.getElementById("series-intro").textContent = `Hosts' recurring ${word}s. Each season has its own sign-ups, so teams sign up again every season, and seeding and standings start fresh. Past seasons stay on each series page.`;
+        document.getElementById("series-list").replaceChildren(...seriesList.map(seriesItem));
+        const none = document.getElementById("series-empty");
+        none.hidden = seriesList.length > 0;
+        none.textContent = `No ${word} series yet.`;
+        return;
+      }
       const list = mine.filter((e) => e.status === TABS[tab].status);
       document.getElementById("list").replaceChildren(...list.map(eventItem));
       const empty = document.getElementById("list-empty");
@@ -241,9 +323,18 @@
     }
 
     async function load() {
-      const [me, data] = await Promise.all([getMe(), api("/events")]);
+      const [me, data, sdata] = await Promise.all([getMe(), api("/events"), api(`/series?kind=${pageKind}`)]);
       renderNav(me);
       all = data.events;
+      seriesList = sdata.series;
+      mySeries = sdata.my_series;
+      // The Create form's series picker: the host's own series of this kind (admins see all).
+      const pick = document.getElementById("series_id");
+      const keep = pick.value;
+      pick.querySelectorAll("option[data-series]").forEach((o) => o.remove());
+      for (const s of mySeries) pick.append(el("option", { value: String(s.id), "data-series": "1" },
+        `${s.name}: Season ${(s.latest_season || 0) + 1}${me && s.host !== me.user.username ? ` (hosted by ${s.host})` : ""}`));
+      if ([...pick.options].some((o) => o.value === keep)) pick.value = keep;
       // The season picker lists the seasons that have events here (newest first).
       const seasons = new Map();
       for (const e of all) if (e.kind === pageKind && e.season_id) seasons.set(e.season_id, e.season_name);
@@ -257,6 +348,32 @@
       document.getElementById("season-row").hidden = seasons.size === 0;
       syncForm();
       canCreateHere = !!(data.can_create && data.can_create[pageKind]);
+      if (minorOf) {
+        // The league's host can add a minor even without tournament hosting rights.
+        try {
+          const p = await api(`/events/${encodeURIComponent(minorOf)}`);
+          if (p.event.kind === "league" && p.viewer.is_owner) minorParent = p.event;
+        } catch { /* league gone: plain create form */ }
+        if (minorParent) {
+          canCreateHere = true;
+          document.getElementById("minor-field").hidden = false;
+          document.getElementById("series-field").hidden = true;
+          document.getElementById("minor-of").replaceChildren(el("a", { href: `/event?id=${minorParent.id}` }, minorParent.name),
+            el("span", { class: "muted small" }, " · shows on the league's Minors tab and its winners are listed with the league's champions"));
+          document.getElementById("create-title").textContent = "Add a minor tournament";
+          if (!document.getElementById("name").value) document.getElementById("name").value = `${minorParent.name} Minor`.slice(0, 60);
+          // Seeding minors: only in points leagues with minor bonuses on, during league play.
+          const p = minorParent;
+          const canSeed = p.scoring === "points" && p.minor_bonus && p.status === "in_progress" && p.phase !== "playoffs";
+          document.getElementById("minor-kind").hidden = !canSeed;
+          if (!canSeed) document.querySelector('input[name=minor_kind][value=fun]').checked = true;
+          document.getElementById("minor-kind-note").textContent = canSeed ? ""
+            : p.scoring !== "points" || !p.minor_bonus ? "This league doesn't give bonus points for minors, so this one is just for fun."
+            : p.status === "registration" ? "Minors that count for seeding can be added once the league has started (when its teams are set). This one is just for fun."
+            : "League play is over, so this minor is just for fun.";
+          syncForm();
+        }
+      }
       draw();
     }
 
@@ -283,6 +400,9 @@
     const maxTeams = document.getElementById("max_teams");
     const $ = (id) => document.getElementById(id);
     let lastKind = null;
+    // True while the Name box holds a name we filled in from the series (typing in it stops that).
+    let seriesNameAuto = false;
+    document.getElementById("name").addEventListener("input", () => { seriesNameAuto = false; });
 
     function syncForm() {
       const league = kind.value === "league";
@@ -351,6 +471,47 @@
       document.querySelectorAll("[data-playoffs]").forEach((x) => (x.hidden = format === "none"));
       document.querySelectorAll("[data-double]").forEach((x) => (x.hidden = format !== "double"));
       $("final-label").textContent = format === "single" ? "Final is" : "Grand final is";
+      // How many times teams meet, and what that means for the schedule (estimated from the maximum team count).
+      {
+        const rr = Number($("round_robins").value) || 1;
+        const perGroup = Math.ceil((Number($("max_teams").value) || 0) / (Number($("groups").value) || 1));
+        const rounds = perGroup >= 2 ? (perGroup % 2 ? perGroup : perGroup - 1) * rr : 0;
+        const weeksN = Number($("weeks").value) || 0;
+        $("rr-help").textContent = !rounds ? "" :
+          `With ${perGroup} teams per group, each team plays ${(perGroup - 1) * rr} matches over ${rounds} rounds` +
+          (weeksN && weeksN < rounds ? `, about ${Math.ceil(rounds / weeksN)} a week over ${weeksN} weeks.`
+            : weeksN > rounds ? `, so league play needs only ${rounds} of the ${weeksN} weeks.` : ", one round a week.") +
+          (rr > 1 ? " Each time through, the teams swap which side is listed first." : "");
+      }
+      // League standings: points or wins only.
+      const pointsLeague = $("scoring").value === "points";
+      $("minor-bonus-field").hidden = !pointsLeague;
+      $("scoring-help").textContent = pointsLeague
+        ? "Each match: clean win (3-0, 4-0 or a forfeit) 15, other win 10, losing by one map (2-3, 3-4) 5, other loss 0. Ties: head-to-head, then map difference, then maps won."
+        : "Ranked by wins, then map difference, then maps won.";
+      // Seeding minors: 4v4, league teams entered automatically.
+      const seedingMinor = !!minorParent && !$("minor-kind").hidden && document.querySelector('input[name=minor_kind]:checked').value === "seeding";
+      $("league-only-check").hidden = seedingMinor;
+      if (seedingMinor) {
+        $("team_size").value = "4";
+        $("format-field").hidden = true;
+      }
+      // Series: a new series needs a name; picking one fills in the next season's name.
+      const sid = $("series_id").value;
+      $("new-series-field").hidden = sid !== "new";
+      $("new_series").required = sid === "new";
+      const chosen = mySeries.find((s) => String(s.id) === sid);
+      $("series-help").textContent = sid === "new"
+        ? `Seasons of a series share one page. When this season is done, start the next one from the series page: teams sign up again, and seeding and standings start fresh.`
+        : chosen ? (chosen.latest_status === "registration"
+          ? `Season ${chosen.latest_season} of ${chosen.name} is still open for sign-ups. Start or delete it first.`
+          : `This will be Season ${(chosen.latest_season || 0) + 1}. Teams sign up again; seeding and standings start fresh.`)
+        : "";
+      if (seriesNameAuto || !$("name").value) {
+        const auto = sid === "new" && $("new_series").value.trim() ? `${$("new_series").value.trim()} Season 1`
+          : chosen ? `${chosen.name} Season ${(chosen.latest_season || 0) + 1}` : "";
+        if (auto || seriesNameAuto) { $("name").value = auto; seriesNameAuto = !!auto; }
+      }
       $("wb-label").textContent = format === "double" ? "Teams per group that start in the winners bracket" : "Teams per group that make the playoffs";
       const g = Number($("groups").value) || 1;
       const wb = Number($("playoff_wb_per_group").value) || 0;
@@ -369,6 +530,13 @@
         max_teams: Number(f.max_teams), best_of: Number(f.best_of),
         starts_at: f.starts_at ? new Date(f.starts_at).getTime() : null,
       };
+      if (minorParent) {
+        body.minor_of = minorParent.id;
+        body.minor_seeding = f.minor_kind === "seeding" && !document.getElementById("minor-kind").hidden;
+        body.league_teams_only = body.minor_seeding || f.league_teams_only === "1";
+      }
+      else if (f.series_id === "new") body.new_series = f.new_series;
+      else if (f.series_id) body.series_id = Number(f.series_id);
       if (!league) body.team_size = Number(f.team_size);
       if (!league) body.checkin_minutes = Number(f.checkin_minutes);
       if (!league) {
@@ -378,7 +546,8 @@
         if (f.t_format === "double") Object.assign(body, { final_best_of: Number(f.t_final_best_of), playoff_reset: f.t_reset === "1" });
       }
       if (league) Object.assign(body, {
-        groups: Number(f.groups), weeks: f.weeks ? Number(f.weeks) : null,
+        scoring: f.scoring, minor_bonus: f.scoring === "points" && f.minor_bonus === "1",
+        groups: Number(f.groups), weeks: f.weeks ? Number(f.weeks) : null, round_robins: Number(f.round_robins),
         playoff_format: f.playoff_format,
         playoff_wb_per_group: Number(f.playoff_wb_per_group), playoff_lb_per_group: Number(f.playoff_lb_per_group),
         playoff_reset: f.playoff_reset === "1",

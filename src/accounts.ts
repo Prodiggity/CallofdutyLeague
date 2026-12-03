@@ -38,6 +38,7 @@ export async function deleteAccount(db: D1Database, t: { id: number; username: s
   statements.push(
     // Events they host, and teams they signed up, are handed to handoverId.
     db.prepare("UPDATE events SET organizer_id = ? WHERE organizer_id = ?").bind(handoverId, t.id),
+    db.prepare("UPDATE series SET host_id = ? WHERE host_id = ?").bind(handoverId, t.id),
     db.prepare("UPDATE event_teams SET registered_by = ? WHERE registered_by = ?").bind(handoverId, t.id),
     db.prepare("DELETE FROM team_invites WHERE user_id = ? OR invited_by = ?").bind(t.id, t.id),
     db.prepare("UPDATE event_admins SET added_by = ? WHERE added_by = ?").bind(handoverId, t.id),
