@@ -58,6 +58,8 @@
         <h2>Host tools</h2>
         <p class="muted" id="manage-help"></p>
         <p class="error" id="disputes"></p>
+        <label class="check" id="approval-toggle" hidden><input type="checkbox" id="approval-check"> Sign-ups need host approval</label>
+        <p class="pending-note" id="pending-alert" hidden></p>
         <div class="row">
           <button id="start" type="button" hidden>Close sign-ups and start</button>
           <button id="delete" class="danger" type="button">Delete event</button>
@@ -127,6 +129,8 @@
     <section data-panel="teams" hidden>
       <div class="card">
         <h2 id="teams-title">Teams</h2>
+        <div class="tabs sub" id="teams-state-picker" hidden></div>
+        <p class="muted small" id="pending-help" hidden></p>
         <div class="tabs sub" id="teams-picker" hidden></div>
         <ul class="list team-grid" id="teams"></ul>
         <p class="muted" id="no-teams" hidden>No teams have signed up yet.</p>
@@ -167,7 +171,7 @@
     // What's picked on the page. Kept across refreshes after an action. The tab is also kept in the address (#standings).
     const TABS = ["overview", "teams", "standings", "schedule", "playoffs", "minors"];
     let tab = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : null;
-    let groupPick = null, weekPick = null, bracketPick = null, teamsPick = null;
+    let groupPick = null, weekPick = null, bracketPick = null, teamsPick = null, teamsState = null;
 
     /** A row of small buttons where one is picked (tabs, groups, weeks). */
     function picker(id, options, current, onPick) {
@@ -427,11 +431,13 @@
 
       const items = [];
       const row = (label, value, go) => items.push(el("li", {}, el("span", { class: "muted" }, label),
-        el("span", {}, value, go ? el("button", { type: "button", class: "small secondary", style: "margin-left:10px", onclick: () => showTab(go[0]) }, go[1]) : null)));
+        el("span", {}, value, go ? el("button", { type: "button", class: "small secondary", style: "margin-left:10px", onclick: () => { if (go[2]) go[2](); showTab(go[0]); } }, go[1]) : null)));
       row(isSolo() ? "Players" : "Teams", event.max_teams ? `${data.teams.length} of ${event.max_teams}` : String(data.teams.length), ["teams", isSolo() ? "See players" : "See teams"]);
       if (event.game_mode) row("Games", `Best of ${event.best_of} · ${modeText(event)}`, null);
       if (event.status === "registration") {
-        row("Status", "Sign-ups open", null);
+        row("Status", event.signup_approval ? "Sign-ups open · host approves each team" : "Sign-ups open", null);
+        if ((data.pending_teams || []).length)
+          row("Pending sign-ups", `${data.pending_teams.length} waiting for approval`, ["teams", viewer.can_manage ? "Review" : "See pending", () => { teamsState = "pending"; renderTeams(); }]);
         if (event.starts_at) row("Starts", formatDateTime(event.starts_at), null);
         if (data.checkin) row("Check-in", `${checkinText()} · ${checkedInCount()} of ${data.teams.length} checked in`, ["teams", isSolo() ? "See players" : "See teams"]);
       } else if (event.kind === "league") {
@@ -466,7 +472,7 @@
       const po = matches.filter((m) => m.stage === "playoff");
       return [
         { value: "overview", label: "Overview" },
-        { value: "teams", label: `${isSolo() ? "Players" : "Teams"} (${data.teams.length})` },
+        { value: "teams", label: `${isSolo() ? "Players" : "Teams"} (${data.teams.length})${data.event.status === "registration" && (data.pending_teams || []).length ? ` · ${data.pending_teams.length} pending` : ""}` },
         ...(league && data.group_standings ? [{ value: "standings", label: "Standings" }] : []),
         ...(group.length ? [{ value: "schedule", label: league ? "Schedule" : "Bracket" }] : []),
         ...(po.length ? [{ value: "playoffs", label: league ? "Playoffs" : "Bracket" }] : []),
@@ -521,11 +527,14 @@
         }
         return;
       }
-      const available = viewer.captain_teams.filter((t) => !t.registered);
+      const available = viewer.captain_teams.filter((t) => !t.registered && !t.pending);
       const mine = viewer.captain_teams.filter((t) => t.registered);
+      const waiting = viewer.captain_teams.filter((t) => t.pending);
       const parts = [];
+      if (event.signup_approval) parts.push(el("p", { class: "muted" }, "The host approves each sign-up. Your team isn't officially in until it's approved, and you'll get a notification either way."));
       if (size) parts.push(el("p", { class: "muted" }, `This is a ${size}v${size} tournament. Pick the ${size} players from your starting lineup who will play. Subs aren't allowed, and only the players you pick get this tournament's results and trophies on their profiles.`));
       if (mine.length) parts.push(el("p", { class: "notice" }, `Signed up: ${mine.map((t) => t.name).join(", ")}`));
+      if (waiting.length) parts.push(el("p", { class: "pending-note" }, `Waiting for the host's approval: ${waiting.map((t) => t.name).join(", ")}`));
       if (!viewer.captain_teams.length) {
         parts.push(el("p", { class: "muted" }, "Only a team's owner or captain can sign it up. ", el("a", { href: "/dashboard" }, "Create a team"), " first, or ask your captain."));
       } else if (full) {
@@ -534,7 +543,7 @@
         const select = el("select", { "aria-label": "Team to sign up" }, ...available.map((t) => el("option", { value: t.id }, `[${t.tag}] ${t.name}`)));
         const picks = el("div", { class: "pick-players" });
         const count = el("p", { class: "muted small" });
-        const button = el("button", { type: "button" }, "Sign up");
+        const button = el("button", { type: "button" }, event.signup_approval ? "Ask to sign up" : "Sign up");
         const chosen = () => [...picks.querySelectorAll("input:checked")].map((x) => Number(x.value));
         const sync = () => {
           if (!size) return;
@@ -639,6 +648,41 @@
       picker("teams-picker", grouped ? [{ value: "all", label: "All groups" },
         ...Array.from({ length: event.groups }, (_, i) => ({ value: i + 1, label: `Group ${i + 1}` }))] : [],
         teamsPick, (g) => { teamsPick = g; renderTeams(); });
+      // Leagues with "Sign-ups need host approval": Signed up and Pending tabs while sign-ups are open.
+      const pending = data.pending_teams || [];
+      const showStates = event.status === "registration" && (event.signup_approval || pending.length > 0);
+      if (!showStates) teamsState = "in";
+      else if (teamsState === null || (teamsState === "pending" && !pending.length && !viewer.can_manage))
+        teamsState = viewer.can_manage && pending.length ? "pending" : "in";
+      picker("teams-state-picker", showStates ? [{ value: "in", label: `Signed up (${teams.length})` }, { value: "pending", label: `Pending (${pending.length})` }] : [],
+        teamsState, (v) => { teamsState = v; renderTeams(); });
+      const help = document.getElementById("pending-help");
+      help.hidden = teamsState !== "pending";
+      help.textContent = viewer.can_manage
+        ? "These teams asked to sign up. They aren't in the league until you approve them, and don't count toward the team limit. Each team's owner and captain are told when you approve or decline."
+        : "These teams asked to sign up and are waiting for the host's approval. They aren't in the league yet.";
+      if (teamsState === "pending") {
+        document.getElementById("no-teams").textContent = "No sign-ups are waiting for approval.";
+        document.getElementById("no-teams").hidden = pending.length > 0;
+        const full = event.max_teams > 0 && teams.length >= event.max_teams;
+        document.getElementById("teams").replaceChildren(...pending.map((t) =>
+          el("li", { class: "pending-team" },
+            el("div", { class: "who" }, picture("team", t.id, t.logo_at, t.tag, 32), el("span", { class: "tag" }, t.tag), el("a", { href: `/team?id=${t.id}` }, t.name),
+              el("span", { class: "pill pending" }, "Pending")),
+            el("div", { class: "muted small pending-meta" }, `${t.member_count} player${t.member_count === 1 ? "" : "s"}${t.requested_by ? ` · asked by ${t.requested_by}` : ""} · ${formatDateTime(t.requested_at)}`),
+            el("div", { class: "row" },
+              viewer.can_manage ? el("button", { class: "small", type: "button", disabled: full, title: full ? "The league is full" : "",
+                onclick: () => act(() => api(`/events/${event.id}/requests/${t.id}/approve`, { method: "POST", body: {} })) }, "Approve") : null,
+              viewer.can_manage ? el("button", { class: "small secondary", type: "button", onclick: () => {
+                if (confirm(`Decline ${t.name}'s sign-up? They'll be told, and can ask again later.`))
+                  act(() => api(`/events/${event.id}/requests/${t.id}/decline`, { method: "POST", body: {} }));
+              } }, "Decline") : null,
+              !viewer.can_manage && captainOf.has(t.id) ? el("button", { class: "small secondary", type: "button", onclick: () => {
+                if (confirm(`Cancel ${t.name}'s sign-up request?`))
+                  act(() => api(`/events/${event.id}/teams/${t.id}`, { method: "DELETE" }));
+              } }, "Cancel request") : null))));
+        return;
+      }
       const shownTeams = teamsPick === "all" ? teams : teams.filter((t) => String(t.group_no) === String(teamsPick));
       document.getElementById("teams").replaceChildren(...shownTeams.map((t) =>
         el("li", {},
@@ -725,6 +769,7 @@
         event.groups > 1 ? `${event.groups} groups` : null,
         event.round_robins > 1 ? `teams play each other ${event.round_robins === 2 ? "twice" : `${event.round_robins} times`}` : null,
         event.weeks ? `${event.weeks} week${event.weeks === 1 ? "" : "s"} of league play` : null,
+        event.signup_approval && event.status === "registration" ? "host approves sign-ups" : null,
         event.playoff_format === "none" ? null : `${event.playoff_format === "double" ? "double" : "single"} elimination playoffs`,
         event.final_best_of && event.final_best_of !== event.best_of
           ? `${event.playoff_format === "double" ? "grand final" : "final"} best of ${event.final_best_of}` : null,
@@ -770,6 +815,15 @@
       document.getElementById("disputes").textContent = disputes
         ? `${disputes} match${disputes === 1 ? " needs" : "es need"} you to settle a disputed score.` : "";
       document.getElementById("start").hidden = event.status !== "registration";
+      const approvalOk = event.kind === "league" && event.status === "registration";
+      document.getElementById("approval-toggle").hidden = !approvalOk;
+      document.getElementById("approval-check").checked = !!event.signup_approval;
+      const pendingN = (data.pending_teams || []).length;
+      const pendingAlert = document.getElementById("pending-alert");
+      pendingAlert.hidden = !approvalOk || !pendingN;
+      pendingAlert.replaceChildren(`${pendingN} sign-up${pendingN === 1 ? " is" : "s are"} waiting for your approval. `,
+        el("button", { type: "button", class: "small secondary", onclick: () => { teamsState = "pending"; renderTeams(); showTab("teams"); } }, "Review"),
+        pendingN ? " Teams still pending when you start won't play." : "");
       renderHostCheckin();
       renderDiscord();
       // While check-in is coming up or open, keep the page fresh (other teams checking in, the countdown).
@@ -802,12 +856,14 @@
       } catch (err) { box.textContent = err.message; }
     });
 
+    document.getElementById("approval-check").addEventListener("change", (e) =>
+      act(() => api(`/events/${encodeURIComponent(eventId)}/signup-approval`, { method: "POST", body: { on: e.target.checked } })));
     document.getElementById("start").addEventListener("click", () => {
       const missing = data.checkin ? data.teams.filter((t) => !t.checked_in_at).length : 0;
       const word = isSolo() ? (missing === 1 ? "player hasn't" : "players haven't") : (missing === 1 ? "team hasn't" : "teams haven't");
       if (confirm(missing
         ? `${missing} ${word} checked in and will be removed. Start with the ${data.teams.length - missing} that did? Nobody can join or leave after this.`
-        : "Close sign-ups and start? Teams can't join or leave after this."))
+        : `Close sign-ups and start? Teams can't join or leave after this.${(data.pending_teams || []).length ? ` ${data.pending_teams.length} pending sign-up${data.pending_teams.length === 1 ? " hasn't" : "s haven't"} been approved and won't play.` : ""}`))
         act(() => api(`/events/${encodeURIComponent(eventId)}/start`, { method: "POST", body: {} }));
     });
     document.getElementById("delete").addEventListener("click", async () => {

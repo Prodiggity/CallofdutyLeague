@@ -57,6 +57,8 @@ export interface EventRow {
   minor_seeding: number;
   /** Leagues: how many times teams in a group play each other (1 to 4). */
   round_robins: number;
+  /** Leagues: sign-ups wait as "Pending" until the host or an event admin approves them (event_signup_requests). */
+  signup_approval: number;
   description: string;
   max_teams: number;
   best_of: number;
@@ -440,7 +442,7 @@ events.get("/events", async (c) => {
   const user = c.get("user");
   const rows = await c.env.DB.prepare(
     `SELECT e.id, e.kind, e.name, e.game, e.max_teams, e.best_of, e.starts_at, e.status, e.created_at,
-            e.groups, e.weeks, e.round_robins, e.playoff_format, e.team_size, e.game_mode, u.username AS organizer,
+            e.groups, e.weeks, e.round_robins, e.signup_approval, e.playoff_format, e.team_size, e.game_mode, u.username AS organizer,
             e.season_id, s.name AS season_name, e.series_id, e.series_season, sr.name AS series_name,
             e.parent_event_id, pe.name AS parent_name,
             (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
@@ -550,6 +552,8 @@ events.post("/events", requireUser, async (c) => {
   // Leagues: points table (default for new leagues) or wins only, and whether seeding minors give bonus points.
   let scoring: "wins" | "points" = "wins";
   let minorBonus = 0;
+  // Leagues: "Sign-ups need host approval" (off unless the host turns it on).
+  const signupApproval = kind === "league" && (body.signup_approval === true || body.signup_approval === 1 || body.signup_approval === "1") ? 1 : 0;
   if (kind === "league") {
     scoring = String(body.scoring ?? "points") === "wins" ? "wins" : "points";
     minorBonus = scoring === "points" && body.minor_bonus !== false && body.minor_bonus !== 0 && body.minor_bonus !== "0" ? 1 : 0;
@@ -572,8 +576,8 @@ events.post("/events", requireUser, async (c) => {
   const row = await c.env.DB.prepare(
     `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
                          groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode, checkin_minutes, season_id, series_id, series_season, parent_event_id, league_teams_only,
-                         scoring, minor_bonus, minor_seeding, round_robins)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, (SELECT id FROM seasons WHERE ended_at IS NULL)), ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+                         scoring, minor_bonus, minor_seeding, round_robins, signup_approval)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, (SELECT id FROM seasons WHERE ended_at IS NULL)), ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
     .bind(
       kind, name, game, description, maxTeams, bestOf, startsAt, user.id, Date.now(),
@@ -583,7 +587,7 @@ events.post("/events", requireUser, async (c) => {
       parent?.season_id ?? null,
       inSeries?.id ?? null, inSeries?.season ?? null,
       parent?.id ?? null, parent && (minorSeeding || (body.league_teams_only !== false && body.league_teams_only !== 0)) ? 1 : 0,
-      scoring, minorBonus, minorSeeding ? 1 : 0, league?.robins ?? 1,
+      scoring, minorBonus, minorSeeding ? 1 : 0, league?.robins ?? 1, signupApproval,
     )
     .first<{ id: number }>();
   if (minorSeeding && parent) {
@@ -674,6 +678,17 @@ events.get("/events/:id", async (c) => {
 
   const teams = teamRows.results;
   const registered = new Set(teams.map((t) => t.id));
+  // Sign-ups waiting for the host's approval (leagues with "Sign-ups need host approval").
+  const pendingRows = await db
+    .prepare(
+      `SELECT t.id, t.name, t.tag, t.logo_at, r.requested_at, ru.username AS requested_by,
+              (SELECT COUNT(*) FROM team_members m WHERE m.team_id = t.id) AS member_count
+         FROM event_signup_requests r JOIN teams t ON t.id = r.team_id LEFT JOIN users ru ON ru.id = r.requested_by
+        WHERE r.event_id = ? ORDER BY r.requested_at`,
+    )
+    .bind(event.id)
+    .all<{ id: number; name: string; tag: string; logo_at: number | null; requested_at: number; requested_by: string | null; member_count: number }>();
+  const pendingIds = new Set(pendingRows.results.map((t) => t.id));
   const matches = matchRows.results;
   // Starters of the viewer's teams, so the sign-up box can ask which of them will play (team tournaments).
   const starters: Record<number, { id: number; username: string; ign: string | null; banned: boolean; no_activision: boolean }[]> = {};
@@ -711,6 +726,7 @@ events.get("/events/:id", async (c) => {
     server_now: Date.now(),
     event_admins: admins.results,
     teams,
+    pending_teams: pendingRows.results,
     matches: matches.map(({ veto, report_maps, counter_maps, map_scores, ...m }) => ({
       ...m,
       is_bye: !!m.is_bye,
@@ -740,7 +756,7 @@ events.get("/events/:id", async (c) => {
               .all<{ id: number }>()
           ).results.map((t) => t.id)
         : [],
-      captain_teams: myTeams.results.map((t) => ({ ...t, registered: registered.has(t.id), starters: starters[t.id] ?? [] })),
+      captain_teams: myTeams.results.map((t) => ({ ...t, registered: registered.has(t.id), pending: pendingIds.has(t.id), starters: starters[t.id] ?? [] })),
       // 1v1: whether the viewer has entered on their own, and their entry's id.
       solo_entry_id: soloId !== undefined && registered.has(soloId) ? soloId : null,
       has_ign: !!user?.ign,
@@ -753,6 +769,46 @@ events.get("/events/:id", async (c) => {
 // Banned players can't sign teams up. With this on, a team also can't sign up while a banned
 // player is one of its starters or subs.
 const BLOCK_TEAMS_WITH_BANNED_PLAYERS = true;
+
+/**
+ * League sign-up checks on a team's active roster (starters and subs): in-game names, Activision IDs
+ * and bans. Returns what's wrong, or null. Run again when the host approves a pending sign-up.
+ */
+async function leagueRosterProblem(db: D1Database, team: { id: number; name: string }): Promise<string | null> {
+  // Everyone on the active roster needs an in-game name so opponents can check the lobby.
+  const noIgn = await db
+    .prepare(
+      `SELECT GROUP_CONCAT(u.username, ', ') AS names FROM team_members m JOIN users u ON u.id = m.user_id
+        WHERE m.team_id = ? AND m.roster_role IS NOT NULL AND (u.ign IS NULL OR u.ign = '')`,
+    )
+    .bind(team.id)
+    .first<{ names: string | null }>();
+  if (noIgn?.names)
+    return `Everyone on ${team.name}'s active roster needs an in-game name on their profile first. Missing: ${noIgn.names}.`;
+  if (REQUIRE_ACTIVISION_ID) {
+    const noAct = await db
+      .prepare(
+        `SELECT GROUP_CONCAT(u.username, ', ') AS names FROM team_members m JOIN users u ON u.id = m.user_id
+          WHERE m.team_id = ? AND m.roster_role IS NOT NULL AND u.activision_id IS NULL`,
+      )
+      .bind(team.id)
+      .first<{ names: string | null }>();
+    if (noAct?.names)
+      return `Everyone on ${team.name}'s active roster needs an Activision ID on their profile first (Settings > Game IDs). Missing: ${noAct.names}.`;
+  }
+  if (BLOCK_TEAMS_WITH_BANNED_PLAYERS) {
+    const banned = await db
+      .prepare(
+        `SELECT GROUP_CONCAT(u.username, ', ') AS names FROM team_members m JOIN users u ON u.id = m.user_id
+          WHERE m.team_id = ? AND m.roster_role IS NOT NULL AND u.banned_until > ?`,
+      )
+      .bind(team.id, Date.now())
+      .first<{ names: string | null }>();
+    if (banned?.names)
+      return `${team.name} can't sign up while a banned player is on its active roster (${banned.names}). Take them off the starters and subs, or wait for the ban to end.`;
+  }
+  return null;
+}
 
 // ---- Sign up: a team (owner or captain picks who plays in a tournament), or yourself for a 1v1 ----
 events.post("/events/:id/teams", requireUser, async (c) => {
@@ -837,41 +893,33 @@ events.post("/events/:id/teams", requireUser, async (c) => {
       .first<{ names: string | null }>();
     if (taken?.names) return fail(c, 409, `Already playing in this tournament for another entry: ${taken.names}.`);
   } else {
-    // Everyone on the active roster needs an in-game name so opponents can check the lobby.
-    const noIgn = await db
-      .prepare(
-        `SELECT GROUP_CONCAT(u.username, ', ') AS names FROM team_members m JOIN users u ON u.id = m.user_id
-          WHERE m.team_id = ? AND m.roster_role IS NOT NULL AND (u.ign IS NULL OR u.ign = '')`,
-      )
-      .bind(team.id)
-      .first<{ names: string | null }>();
-    if (noIgn?.names)
-      return fail(c, 403, `Everyone on ${team.name}'s active roster needs an in-game name on their profile first. Missing: ${noIgn.names}.`);
-    if (REQUIRE_ACTIVISION_ID) {
-      const noAct = await db
-        .prepare(
-          `SELECT GROUP_CONCAT(u.username, ', ') AS names FROM team_members m JOIN users u ON u.id = m.user_id
-            WHERE m.team_id = ? AND m.roster_role IS NOT NULL AND u.activision_id IS NULL`,
-        )
-        .bind(team.id)
-        .first<{ names: string | null }>();
-      if (noAct?.names)
-        return fail(c, 403, `Everyone on ${team.name}'s active roster needs an Activision ID on their profile first (Settings > Game IDs). Missing: ${noAct.names}.`);
-    }
-    if (BLOCK_TEAMS_WITH_BANNED_PLAYERS) {
-      const banned = await db
-        .prepare(
-          `SELECT GROUP_CONCAT(u.username, ', ') AS names FROM team_members m JOIN users u ON u.id = m.user_id
-            WHERE m.team_id = ? AND m.roster_role IS NOT NULL AND u.banned_until > ?`,
-        )
-        .bind(team.id, Date.now())
-        .first<{ names: string | null }>();
-      if (banned?.names)
-        return fail(c, 403, `${team.name} can't sign up while a banned player is on its active roster (${banned.names}). Take them off the starters and subs, or wait for the ban to end.`);
-    }
+    const problem = await leagueRosterProblem(db, team);
+    if (problem) return fail(c, 403, problem);
   }
 
   if (await full()) return fail(c, 409, "This event is full.");
+  if (event.kind === "league" && event.signup_approval) {
+    // The sign-up waits as "Pending" until the host or an event admin approves it.
+    if (await db.prepare("SELECT 1 AS x FROM event_teams WHERE event_id = ? AND team_id = ?").bind(event.id, team.id).first())
+      return fail(c, 409, `${team.name} is already signed up.`);
+    const p = await db
+      .prepare("INSERT OR IGNORE INTO event_signup_requests (event_id, team_id, requested_by, requested_at) VALUES (?, ?, ?, ?)")
+      .bind(event.id, team.id, user.id, Date.now())
+      .run();
+    if (!p.meta.changes) return fail(c, 409, `${team.name}'s sign-up is already waiting for the host's approval.`);
+    const link = `/event?id=${event.id}#teams`;
+    const message = `${team.name} wants to sign up for ${event.name}. Approve or decline it on the Teams tab.`;
+    await db.batch([
+      db
+        .prepare(
+          `INSERT INTO notifications (user_id, event_id, message, link, created_at)
+           SELECT u, ?1, ?2, ?3, ?4 FROM (SELECT organizer_id AS u FROM events WHERE id = ?1 UNION SELECT user_id FROM event_admins WHERE event_id = ?1)`,
+        )
+        .bind(event.id, message, link, Date.now()),
+      eventAlert(db, event.id, `**${team.name}** wants to sign up for **${event.name}** and is waiting for approval.`, link),
+    ]);
+    return c.json({ ok: true, pending: true }, 201);
+  }
   const r = await db
     .prepare("INSERT OR IGNORE INTO event_teams (event_id, team_id, registered_by, registered_at) VALUES (?, ?, ?, ?)")
     .bind(event.id, team.id, user.id, Date.now())
@@ -898,10 +946,113 @@ events.delete("/events/:id/teams/:teamId", requireUser, async (c) => {
   const leads = team && (team.owner_id === user.id || team.captain_id === user.id);
   if (!(await canManage(c, user, event)) && !leads)
     return fail(c, 403, "Only the team owner or captain, or the event host, can do that.");
-  const r = await c.env.DB.prepare("DELETE FROM event_teams WHERE event_id = ? AND team_id = ?").bind(event.id, teamId).run();
-  if (!r.meta.changes) return fail(c, 404, "That team isn't signed up.");
+  const [r, p] = await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM event_teams WHERE event_id = ? AND team_id = ?").bind(event.id, teamId),
+    c.env.DB.prepare("DELETE FROM event_signup_requests WHERE event_id = ? AND team_id = ?").bind(event.id, teamId),
+  ]);
+  if (!r.meta.changes && !p.meta.changes) return fail(c, 404, "That team isn't signed up.");
   await c.env.DB.prepare("DELETE FROM event_players WHERE event_id = ? AND team_id = ?").bind(event.id, teamId).run();
   return c.json({ ok: true });
+});
+
+// ---- Sign-up approval (leagues with "Sign-ups need host approval") ----
+
+/** Tells a team's owner and captain (on the site and in the team's Discord channel). */
+function notifyTeamLeads(db: D1Database, teamId: number, eventId: number, message: string, link: string) {
+  return [
+    db
+      .prepare(
+        `INSERT INTO notifications (user_id, event_id, message, link, created_at)
+         SELECT u, ?1, ?2, ?3, ?4 FROM (SELECT owner_id AS u FROM teams WHERE id = ?5 UNION SELECT captain_id FROM teams WHERE id = ?5) WHERE u IS NOT NULL`,
+      )
+      .bind(eventId, message, link, Date.now(), teamId),
+    teamAlert(db, teamId, eventId, message, link),
+  ];
+}
+
+/** When the league starts, sign-ups nobody approved are closed and their teams told. */
+async function closePendingSignups(db: D1Database, event: EventRow) {
+  const rows = await db.prepare("SELECT team_id FROM event_signup_requests WHERE event_id = ?").bind(event.id).all<{ team_id: number }>();
+  if (!rows.results.length) return;
+  const link = `/event?id=${event.id}`;
+  const message = `${event.name} has started, and your team's sign-up wasn't approved in time, so it isn't playing.`;
+  await db.batch([
+    ...rows.results.flatMap((r) => notifyTeamLeads(db, r.team_id, event.id, message, link)),
+    db.prepare("DELETE FROM event_signup_requests WHERE event_id = ?").bind(event.id),
+  ]);
+}
+
+// Host or event admin approves a pending sign-up: the team becomes official (counts toward the limit
+// and is placed in a group when the league starts). The usual sign-up checks are run again, since the
+// roster may have changed while it waited.
+events.post("/events/:id/requests/:teamId/approve", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  const teamId = idParam(c, "teamId");
+  if (!event || !teamId) return fail(c, 404, "Event not found.");
+  if (!(await canManage(c, user, event))) return fail(c, 403, "Only the host or an event admin can approve sign-ups.");
+  if (event.status !== "registration") return fail(c, 409, "Sign-ups for this event are closed.");
+  const db = c.env.DB;
+  const team = await db
+    .prepare("SELECT t.id, t.name FROM event_signup_requests r JOIN teams t ON t.id = r.team_id WHERE r.event_id = ? AND r.team_id = ?")
+    .bind(event.id, teamId)
+    .first<{ id: number; name: string }>();
+  if (!team) return fail(c, 404, "That team has no sign-up waiting for approval.");
+  const problem = await leagueRosterProblem(db, team);
+  if (problem) return fail(c, 409, `${problem} Decline it, or wait until the team fixes it.`);
+  const count = await db.prepare("SELECT COUNT(*) AS n FROM event_teams WHERE event_id = ?").bind(event.id).first<{ n: number }>();
+  if (event.max_teams > 0 && (count?.n ?? 0) >= event.max_teams)
+    return fail(c, 409, `${event.name} already has ${event.max_teams} teams, so it's full. Decline this one or remove a team first.`);
+  const req = await db
+    .prepare("SELECT requested_by FROM event_signup_requests WHERE event_id = ? AND team_id = ?")
+    .bind(event.id, team.id)
+    .first<{ requested_by: number }>();
+  const link = `/event?id=${event.id}`;
+  const [moved] = await db.batch([
+    db
+      // Counted as signed up by whoever asked (or the approver, if that account is gone).
+      .prepare("INSERT OR IGNORE INTO event_teams (event_id, team_id, registered_by, registered_at) VALUES (?, ?, COALESCE((SELECT id FROM users WHERE id = ?), ?), ?)")
+      .bind(event.id, team.id, req!.requested_by, user.id, Date.now()),
+    db.prepare("DELETE FROM event_signup_requests WHERE event_id = ? AND team_id = ?").bind(event.id, team.id),
+    ...notifyTeamLeads(db, team.id, event.id, `${team.name}'s sign-up for ${event.name} was approved. You're in!`, link),
+  ]);
+  if (!moved.meta.changes) return fail(c, 409, `${team.name} is already signed up.`);
+  return c.json({ ok: true });
+});
+
+// Host or event admin declines a pending sign-up. The team can sign up again later if they want.
+events.post("/events/:id/requests/:teamId/decline", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  const teamId = idParam(c, "teamId");
+  if (!event || !teamId) return fail(c, 404, "Event not found.");
+  if (!(await canManage(c, user, event))) return fail(c, 403, "Only the host or an event admin can decline sign-ups.");
+  const db = c.env.DB;
+  const team = await db
+    .prepare("SELECT t.id, t.name FROM event_signup_requests r JOIN teams t ON t.id = r.team_id WHERE r.event_id = ? AND r.team_id = ?")
+    .bind(event.id, teamId)
+    .first<{ id: number; name: string }>();
+  if (!team) return fail(c, 404, "That team has no sign-up waiting for approval.");
+  await db.batch([
+    db.prepare("DELETE FROM event_signup_requests WHERE event_id = ? AND team_id = ?").bind(event.id, team.id),
+    ...notifyTeamLeads(db, team.id, event.id, `${team.name}'s sign-up for ${event.name} was declined by the host.`, `/event?id=${event.id}`),
+  ]);
+  return c.json({ ok: true });
+});
+
+// The host turns "Sign-ups need host approval" on or off while sign-ups are open. Turning it off
+// doesn't approve anyone: teams already waiting stay pending until approved or declined.
+events.post("/events/:id/signup-approval", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!(await canManage(c, user, event))) return fail(c, 403, "Only the host or an event admin can change this.");
+  if (event.kind !== "league") return fail(c, 400, "Only leagues have sign-up approval.");
+  if (event.status !== "registration") return fail(c, 409, "Sign-ups for this event are closed.");
+  const body = await readJson(c);
+  const on = body.on === true || body.on === 1 || body.on === "1" ? 1 : 0;
+  await c.env.DB.prepare("UPDATE events SET signup_approval = ? WHERE id = ?").bind(on, event.id).run();
+  return c.json({ ok: true, signup_approval: !!on });
 });
 
 type MatchInsert = Partial<Omit<MatchRow, "id" | "event_id">> & Pick<MatchRow, "round" | "slot">;
@@ -993,6 +1144,7 @@ events.post("/events/:id/start", requireUser, async (c) => {
     .run();
   if (!claim.meta.changes) return fail(c, 409, "This event has already started.");
   if (checked) await dropUnchecked(db, event, checked.drop);
+  await closePendingSignups(db, event);
 
   // Everything goes in as two statements (seeds, then matches) however big the league is.
   const seeds = seeded.map((team, i) => ({ team, seed: i + 1, group: groupOf[i] ?? null }));
@@ -1633,6 +1785,7 @@ events.delete("/events/:id", requireUser, async (c) => {
     db.prepare("DELETE FROM event_admins WHERE event_id = ?").bind(event.id),
     db.prepare("DELETE FROM notifications WHERE event_id = ?").bind(event.id),
     db.prepare("DELETE FROM event_teams WHERE event_id = ?").bind(event.id),
+    db.prepare("DELETE FROM event_signup_requests WHERE event_id = ?").bind(event.id),
     db.prepare("DELETE FROM event_players WHERE event_id = ?").bind(event.id),
     // Its minor tournaments stay, as stand-alone tournaments.
     db.prepare("UPDATE events SET parent_event_id = NULL, league_teams_only = 0 WHERE parent_event_id = ?").bind(event.id),
