@@ -13,27 +13,38 @@
     <nav></nav>
   </header>
   <main class="wide">
-    <h1>Sponsors</h1>
+    <div class="card-head" style="align-items:center">
+      <h1>Sponsors</h1>
+      <button type="button" id="apply-open">Become a sponsor</button>
+    </div>
     <p class="muted">The partners who help keep CoD Amateur League running. Click a logo to visit their website.</p>
     <p class="error" id="page-error" role="alert"></p>
     <p class="notice" id="page-notice"></p>
 
     <div class="tabs" id="tabs" role="tablist" hidden>
       <button class="small secondary active" data-tab="view" role="tab" type="button">Sponsors</button>
-      <button class="small secondary" data-tab="manage" role="tab" type="button">Manage sponsors</button>
+      <button class="small secondary" data-tab="manage" role="tab" type="button">Manage sponsors <span class="count" id="app-count"></span></button>
     </div>
 
     <section id="tab-view">
       <div class="sponsor-grid" id="grid"></div>
       <div class="card" id="empty" hidden>
-        <p class="muted" style="margin:0">No sponsors yet. Interested in sponsoring the league? Get in touch with the site admins.</p>
+        <p class="muted" style="margin:0">No sponsors yet. Interested in sponsoring the league? Use "Become a sponsor" above.</p>
       </div>
     </section>
 
     <section id="tab-manage" hidden>
+      <div class="card" id="apps-card">
+        <h2>Applications</h2>
+        <p class="muted small">Sent with "Become a sponsor". Approve adds them to the sponsors list with their logo (you can edit them afterwards).
+          Decline deletes the application. Reply to them by email or Discord yourself.</p>
+        <ul class="list sponsor-admin" id="app-list"></ul>
+        <p class="muted" id="app-empty" hidden>No applications waiting.</p>
+      </div>
+
       <div class="card">
         <h2>Add a sponsor</h2>
-        <p class="muted small">New sponsors go at the end of the list and appear on this page and in the scrolling sponsor bar at the bottom of every page straight away.
+        <p class="muted small">New sponsors go at the end of the list and appear on this page and in the scrolling sponsor bar under the top menu straight away.
           Logos keep their shape: a wide logo with a transparent background (PNG or WebP) looks best.</p>
         <form id="add-form" novalidate>
           <div class="grid-2">
@@ -70,6 +81,54 @@
       </div>
     </section>
   </main>
+
+  <dialog class="modal" id="apply-dialog" aria-labelledby="apply-title">
+    <div class="modal-head">
+      <h2 id="apply-title">Become a sponsor</h2>
+      <button type="button" class="small secondary" aria-label="Close" id="apply-close">✕</button>
+    </div>
+    <div id="apply-body">
+      <p class="muted small">Tell us about you and what you'd like to offer. The site admins will look it over and get back to you.</p>
+      <form id="apply-form" novalidate>
+        <div class="field">
+          <label for="ap-name">Name</label>
+          <input id="ap-name" name="name" maxlength="60" required placeholder="You or your company">
+        </div>
+        <div class="field">
+          <label for="ap-url">Website</label>
+          <input id="ap-url" name="url" type="url" inputmode="url" maxlength="500" required placeholder="https://example.com">
+        </div>
+        <div class="field">
+          <label>Logo</label>
+          <div class="row">
+            <div class="logo-preview" id="ap-preview">No logo chosen</div>
+            <button type="button" class="secondary small" id="ap-pick">Choose logo…</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="ap-offer">What would you like to offer?</label>
+          <textarea id="ap-offer" name="offer" maxlength="2000" rows="5" required
+            placeholder="For example: prize money, gear or products for winners, discount codes for players, paid promotion…"></textarea>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="ap-email">Contact email</label>
+            <input id="ap-email" name="email" type="email" maxlength="254" required>
+          </div>
+          <div class="field">
+            <label for="ap-discord">Discord (optional)</label>
+            <input id="ap-discord" name="discord" maxlength="40">
+          </div>
+        </div>
+        <button type="submit">Send application</button>
+        <p class="error" role="alert"></p>
+      </form>
+    </div>
+    <div id="apply-done" hidden>
+      <p class="notice">Thanks! Your application was sent. The site admins will be in touch.</p>
+      <button type="button" class="secondary" id="apply-done-close">Close</button>
+    </div>
+  </dialog>
   <script src="/app.js"></script>
   <script>
     const $ = (id) => document.getElementById(id);
@@ -197,6 +256,77 @@
       }));
     }
 
+    // ---- Become a sponsor ----
+    let applyLogo = null;
+    const blobToDataUrl = (blob) => new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result);
+      r.onerror = () => reject(new Error("That logo couldn't be read."));
+      r.readAsDataURL(blob);
+    });
+    $("apply-open").addEventListener("click", () => {
+      $("apply-body").hidden = false;
+      $("apply-done").hidden = true;
+      $("apply-dialog").showModal();
+    });
+    for (const id of ["apply-close", "apply-done-close"]) $(id).addEventListener("click", () => $("apply-dialog").close());
+    $("apply-dialog").addEventListener("click", (e) => { if (e.target === $("apply-dialog")) $("apply-dialog").close(); });
+    $("ap-pick").addEventListener("click", async () => {
+      const err = document.querySelector("#apply-form .error");
+      err.textContent = "";
+      try {
+        const blob = await chooseLogo();
+        if (!blob) return;
+        applyLogo = blob;
+        $("ap-preview").replaceChildren(el("img", { src: URL.createObjectURL(blob), alt: "Logo preview" }));
+        $("ap-pick").textContent = "Change logo…";
+      } catch (e) { err.textContent = e.message; }
+    });
+    handleForm($("apply-form"), async (data) => {
+      // The server checks every field in order (logo last), so the first thing missing is the one shown.
+      await api("/sponsor-applications", { method: "POST", body: { ...data, logo: applyLogo ? await blobToDataUrl(applyLogo) : "" } });
+      $("apply-form").reset();
+      applyLogo = null;
+      $("ap-preview").replaceChildren("No logo chosen");
+      $("ap-pick").textContent = "Choose logo…";
+      $("apply-body").hidden = true;
+      $("apply-done").hidden = false;
+    });
+
+    // ---- Applications (admins) ----
+    async function loadApps() {
+      const { applications } = await api("/admin/sponsor-applications");
+      $("app-count").textContent = applications.length ? String(applications.length) : "";
+      $("app-empty").hidden = applications.length > 0;
+      $("app-list").replaceChildren(...applications.map((a) => el("li", {},
+        el("div", { class: "thumb" }, a.has_logo ? el("img", { src: `/api/admin/sponsor-applications/${a.id}/logo`, alt: "" }) : "No logo"),
+        el("div", { class: "info" },
+          el("strong", {}, a.name),
+          el("div", { class: "small" }, el("a", { href: a.url, target: "_blank", rel: "noopener noreferrer" }, a.url)),
+          el("div", { class: "small muted" },
+            el("a", { href: `mailto:${a.contact_email}` }, a.contact_email),
+            a.discord ? ` · Discord: ${a.discord}` : "",
+            a.username ? [" · Player: ", playerLink(a.username)] : "",
+            ` · ${formatDateTime(a.created_at)}`),
+          el("p", { class: "app-offer" }, a.offer)),
+        el("div", { class: "row" },
+          el("button", { type: "button", class: "small", onclick: async () => {
+            try {
+              await api(`/admin/sponsor-applications/${a.id}/approve`, { method: "POST", body: {} });
+              await Promise.all([load(), loadApps()]);
+              say(`${a.name} approved and added to the sponsors.`);
+            } catch (err) { oops(err); }
+          } }, "Approve"),
+          el("button", { type: "button", class: "small danger", onclick: async () => {
+            if (!confirm(`Decline ${a.name}'s application? It will be deleted. They aren't told automatically.`)) return;
+            try {
+              await api(`/admin/sponsor-applications/${a.id}`, { method: "DELETE" });
+              await loadApps();
+              say(`${a.name}'s application declined.`);
+            } catch (err) { oops(err); }
+          } }, "Decline")))));
+    }
+
     async function load() {
       list = (await api("/sponsors")).sponsors;
       drawGrid();
@@ -218,7 +348,7 @@
         $("tabs").addEventListener("click", (e) => { const b = e.target.closest("button[data-tab]"); if (b) showTab(b.dataset.tab); });
         if (new URLSearchParams(location.search).get("tab") === "manage") showTab("manage");
       }
-      try { await load(); } catch (err) { oops(err); }
+      try { await Promise.all([load(), me && me.user.is_admin ? loadApps() : null]); } catch (err) { oops(err); }
     })();
   </script>
 </body>

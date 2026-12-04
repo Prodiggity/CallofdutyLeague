@@ -69,6 +69,7 @@ api.on("POST", "/events", rateLimit("create-event", 20, HOUR));
 api.on("POST", "/events/:id/announcements", rateLimit("announcements", 30, HOUR));
 api.on("POST", ["/series", "/series/:id/seasons"], rateLimit("create-series", 20, HOUR));
 api.on("PUT", ["/me/avatar", "/teams/:id/logo", "/events/:id/logo", "/series/:id/logo", "/sponsors/:id/logo"], rateLimit("uploads", 30, HOUR));
+api.on("POST", "/sponsor-applications", rateLimit("sponsor-applications", 10, HOUR, "ip"));
 api.on(["PUT", "POST"], ["/me/game-ids", "/auth/ign", "/auth/username"], rateLimit("ids", 20, HOUR));
 
 api.route("/auth", auth);
