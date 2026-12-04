@@ -120,7 +120,7 @@ function renderNav(me) {
 }
 
 /**
- * The scrolling sponsor bar at the bottom of every page (except the Sponsors page itself, which lists
+ * The scrolling sponsor bar: at the top of the home page and the bottom of every other page (except the Sponsors page itself, which lists
  * them all). It draws from the same list admins edit on the Sponsors page, so a new sponsor shows up
  * here on its own. Hidden when there are no sponsors. Pauses on hover or keyboard focus; people who
  * turn off animations get a still row they can swipe or scroll instead.
@@ -147,8 +147,10 @@ async function sponsorBar() {
   const bar = el("aside", { class: "sponsor-bar", "aria-label": "Our sponsors" },
     el("a", { class: "sponsor-bar-title", href: "/sponsors" }, "Sponsors"),
     el("div", { class: "sponsor-viewport" }, track));
+  // Home page: right under the top menu. Every other page: at the bottom.
   const main = document.querySelector("main");
-  if (main) main.after(bar); else document.body.append(bar);
+  if (location.pathname === "/" && main) { bar.classList.add("top"); main.before(bar); }
+  else if (main) main.after(bar); else document.body.append(bar);
 }
 
 /** The site's own league tab ({ label, href } or null). The last answer is kept for this browser tab so the
