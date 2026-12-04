@@ -1,10 +1,10 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { requireUser } from "./auth";
+import { bannedMessage, isBanned, requireUser } from "./auth";
 import type { AppEnv } from "./types";
 import { fail } from "./util";
 
-// Profile pictures and team logos. The browser shrinks pictures to 256x256 before uploading,
+// Profile pictures, team logos and league/tournament/series logos. The browser shrinks pictures to 256x256 before uploading,
 // so they're small enough to keep in the database (no extra storage service to set up).
 export const images = new Hono<AppEnv>();
 
@@ -34,7 +34,17 @@ async function readImage(c: Context<AppEnv>) {
   return { type, data: toBase64(buf) };
 }
 
-async function saveImage(c: Context<AppEnv>, kind: "user" | "team", refId: number) {
+type Kind = "user" | "team" | "event" | "series";
+
+/** The table and column that record when each kind of picture last changed. */
+const STAMP: Record<Kind, string> = {
+  user: "UPDATE users SET avatar_at = ?1 WHERE id = ?2",
+  team: "UPDATE teams SET logo_at = ?1 WHERE id = ?2",
+  event: "UPDATE events SET logo_at = ?1 WHERE id = ?2",
+  series: "UPDATE series SET logo_at = ?1 WHERE id = ?2",
+};
+
+async function saveImage(c: Context<AppEnv>, kind: Kind, refId: number) {
   const img = await readImage(c);
   if ("error" in img) return fail(c, 400, img.error!);
   const db = c.env.DB;
@@ -46,26 +56,22 @@ async function saveImage(c: Context<AppEnv>, kind: "user" | "team", refId: numbe
          ON CONFLICT (kind, ref_id) DO UPDATE SET content_type = excluded.content_type, data = excluded.data, updated_at = excluded.updated_at`,
       )
       .bind(kind, refId, img.type, img.data, now),
-    kind === "user"
-      ? db.prepare("UPDATE users SET avatar_at = ? WHERE id = ?").bind(now, refId)
-      : db.prepare("UPDATE teams SET logo_at = ? WHERE id = ?").bind(now, refId),
+    db.prepare(STAMP[kind]).bind(now, refId),
   ]);
   return c.json({ ok: true, updated_at: now });
 }
 
-async function removeImage(c: Context<AppEnv>, kind: "user" | "team", refId: number) {
+async function removeImage(c: Context<AppEnv>, kind: Kind, refId: number) {
   const db = c.env.DB;
   await db.batch([
     db.prepare("DELETE FROM images WHERE kind = ? AND ref_id = ?").bind(kind, refId),
-    kind === "user"
-      ? db.prepare("UPDATE users SET avatar_at = NULL WHERE id = ?").bind(refId)
-      : db.prepare("UPDATE teams SET logo_at = NULL WHERE id = ?").bind(refId),
+    db.prepare(STAMP[kind]).bind(null, refId),
   ]);
   return c.json({ ok: true });
 }
 
 // ---- Anyone can view pictures ----
-images.get("/images/:kind{user|team}/:id", async (c) => {
+images.get("/images/:kind{user|team|event|series}/:id", async (c) => {
   const id = Number(c.req.param("id"));
   const row = Number.isInteger(id)
     ? await c.env.DB.prepare("SELECT content_type, data FROM images WHERE kind = ? AND ref_id = ?")
@@ -104,4 +110,47 @@ images.put("/teams/:id/logo", requireUser, async (c) => {
 images.delete("/teams/:id/logo", requireUser, async (c) => {
   const id = await ownerTeamId(c);
   return typeof id === "number" ? removeImage(c, "team", id) : id;
+});
+
+// ---- League / tournament logo (the host or a site admin) ----
+// Set from the Create League / Create Tournament form and changed later in Host tools.
+async function hostEventId(c: Context<AppEnv>) {
+  const user = c.get("user")!;
+  const id = Number(c.req.param("id"));
+  const event = Number.isInteger(id)
+    ? await c.env.DB.prepare("SELECT id, organizer_id FROM events WHERE id = ?").bind(id).first<{ id: number; organizer_id: number }>()
+    : null;
+  if (!event) return fail(c, 404, "Event not found.");
+  if (event.organizer_id !== user.id && !user.is_admin) return fail(c, 403, "Only the host can change this logo.");
+  if (!user.is_admin && isBanned(user.banned_until)) return fail(c, 403, bannedMessage(user));
+  return event.id;
+}
+images.put("/events/:id/logo", requireUser, async (c) => {
+  const id = await hostEventId(c);
+  return typeof id === "number" ? saveImage(c, "event", id) : id;
+});
+images.delete("/events/:id/logo", requireUser, async (c) => {
+  const id = await hostEventId(c);
+  return typeof id === "number" ? removeImage(c, "event", id) : id;
+});
+
+// ---- Series logo (the series host or a site admin). Seasons without their own logo show it. ----
+async function hostSeriesId(c: Context<AppEnv>) {
+  const user = c.get("user")!;
+  const id = Number(c.req.param("id"));
+  const s = Number.isInteger(id)
+    ? await c.env.DB.prepare("SELECT id, host_id FROM series WHERE id = ?").bind(id).first<{ id: number; host_id: number }>()
+    : null;
+  if (!s) return fail(c, 404, "Series not found.");
+  if (s.host_id !== user.id && !user.is_admin) return fail(c, 403, "Only the series host can change its logo.");
+  if (!user.is_admin && isBanned(user.banned_until)) return fail(c, 403, bannedMessage(user));
+  return s.id;
+}
+images.put("/series/:id/logo", requireUser, async (c) => {
+  const id = await hostSeriesId(c);
+  return typeof id === "number" ? saveImage(c, "series", id) : id;
+});
+images.delete("/series/:id/logo", requireUser, async (c) => {
+  const id = await hostSeriesId(c);
+  return typeof id === "number" ? removeImage(c, "series", id) : id;
 });

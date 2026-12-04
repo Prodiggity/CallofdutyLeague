@@ -235,7 +235,8 @@ rankings.get("/home", async (c) => {
   const seasons = await listSeasons(db);
   const current = seasons.find((s) => s.ended_at === null) ?? null;
   const eventCols = `e.id, e.kind, e.name, e.status, e.starts_at, e.max_teams, e.best_of, e.team_size, e.game_mode, e.playoff_format,
-    s.name AS season_name, (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count`;
+    s.name AS season_name, (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
+    e.logo_at, e.series_id, (SELECT logo_at FROM series WHERE id = e.series_id) AS series_logo_at`;
   const [counts, upcoming, live, results, champions] = await Promise.all([
     db
       .prepare(
@@ -330,6 +331,7 @@ rankings.get("/search", async (c) => {
     db
       .prepare(
         `SELECT e.id, e.kind, e.name, e.status, e.team_size, e.starts_at, s.name AS season_name,
+                e.logo_at, e.series_id, (SELECT logo_at FROM series WHERE id = e.series_id) AS series_logo_at,
                 (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count
            FROM events e LEFT JOIN seasons s ON s.id = e.season_id
           WHERE e.name LIKE ?1 ESCAPE '\\'

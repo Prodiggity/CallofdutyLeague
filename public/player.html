@@ -156,8 +156,9 @@
       $("trophies").replaceChildren(...trophyItems(d.trophies));
       $("active-title").hidden = d.active_events.length === 0;
       $("active").replaceChildren(...d.active_events.map((e) => el("li", {},
-        el("div", {}, el("a", { href: `/event?id=${e.id}` }, el("strong", {}, e.name)),
-          el("div", { class: "muted" }, `${e.kind === "league" ? "League" : "Tournament"} · ${e.status === "registration" ? "signed up" : "in progress"}`)))));
+        el("div", { class: "event-item" }, eventLogo(e, 36),
+          el("div", {}, el("a", { href: `/event?id=${e.id}` }, el("strong", {}, e.name)),
+            el("div", { class: "muted" }, `${e.kind === "league" ? "League" : "Tournament"} · ${e.status === "registration" ? "signed up" : "in progress"}`))))));
 
       $("recent-card").hidden = false;
       $("no-recent").hidden = d.recent_matches.length > 0;

@@ -185,6 +185,13 @@ tr.manage-row td { white-space: normal; background: var(--panel-2); }
 .pic { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; border-radius: 50%; object-fit: cover;
   background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); font-weight: 700; vertical-align: middle; margin-right: 8px; }
 .pic.team { border-radius: 8px; }
+.pic.event, .pic.series { border-radius: 10px; }
+.event-head { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.event-head .pic { margin-right: 12px; }
+.event-item { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 260px; }
+.event-item .pic { margin: 0; }
+.logo-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 12px; }
+.logo-tools .pic { margin: 0; }
 .who { display: inline-flex; align-items: center; }
 .badge.partner { white-space: nowrap; vertical-align: middle; letter-spacing: 0.02em; }
 h1 .badge.partner { font-size: 0.8rem; position: relative; top: -2px; }
@@ -541,3 +548,4 @@ ul.list li.season-head:first-child { padding-top: 0; }
 @media (max-width: 600px) { .minor-champ { margin-left: 0; } }
 .standings .pts { font-weight: 700; color: var(--accent); }
 .points-key { margin-top: 6px; }
+@media (max-width: 600px) { .event-head .pic { width: 48px !important; height: 48px !important; margin-right: 10px; } }

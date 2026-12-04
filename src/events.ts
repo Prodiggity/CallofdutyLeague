@@ -41,6 +41,7 @@ export interface EventRow {
   id: number;
   kind: Kind;
   name: string;
+  logo_at: number | null;
   game: string;
   /** The season the event was created in (null for events from before seasons). */
   season_id: number | null;
@@ -444,7 +445,7 @@ events.get("/events", async (c) => {
     `SELECT e.id, e.kind, e.name, e.game, e.max_teams, e.best_of, e.starts_at, e.status, e.created_at,
             e.groups, e.weeks, e.round_robins, e.signup_approval, e.playoff_format, e.team_size, e.game_mode, u.username AS organizer,
             u.is_partner AS partner, e.season_id, s.name AS season_name, e.series_id, e.series_season, sr.name AS series_name,
-            e.parent_event_id, pe.name AS parent_name,
+            e.parent_event_id, pe.name AS parent_name, e.logo_at, sr.logo_at AS series_logo_at,
             (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
             COALESCE(cu.username, ct.name) AS champion_name, ct.tag AS champion_tag
        FROM events e
@@ -613,7 +614,8 @@ events.post("/events", requireUser, async (c) => {
       ...teamIds.results.map((t) => teamAlert(c.env.DB, t.team_id, row!.id, message, link)),
     ]);
   }
-  return c.json({ event: { id: row!.id } }, 201);
+  // series_id lets the form put the logo on a series it just created, too.
+  return c.json({ event: { id: row!.id, series_id: inSeries?.id ?? null, new_series: !!inSeries && inSeries.season === 1 } }, 201);
 });
 
 // ---- View an event: teams, matches, standings ----
@@ -712,8 +714,12 @@ events.get("/events/:id", async (c) => {
     ? await db.prepare("SELECT id, name FROM seasons WHERE id = ?").bind(event.season_id).first<{ id: number; name: string }>()
     : null;
 
+  const seriesLogoAt = event.series_id
+    ? (await db.prepare("SELECT logo_at FROM series WHERE id = ?").bind(event.series_id).first<{ logo_at: number | null }>())?.logo_at ?? null
+    : null;
+
   return c.json({
-    event: (({ discord_webhook: _hook, ...rest }) => ({ ...rest, organizer: organizer?.username ?? "unknown", partner: !!organizer?.is_partner, season_name: season?.name ?? null }))(event),
+    event: (({ discord_webhook: _hook, ...rest }) => ({ ...rest, series_logo_at: seriesLogoAt, organizer: organizer?.username ?? "unknown", partner: !!organizer?.is_partner, season_name: season?.name ?? null }))(event),
     // The host's series this event is a season of, with every season for the season switcher.
     series: event.parent_event_id ? null : await seriesInfo(db, event),
     // Minor tournaments: the league this one belongs to, or (for a league) the minors inside it.
@@ -1788,6 +1794,7 @@ events.delete("/events/:id", requireUser, async (c) => {
     db.prepare("DELETE FROM event_teams WHERE event_id = ?").bind(event.id),
     db.prepare("DELETE FROM event_signup_requests WHERE event_id = ?").bind(event.id),
     db.prepare("DELETE FROM event_players WHERE event_id = ?").bind(event.id),
+    db.prepare("DELETE FROM images WHERE kind = 'event' AND ref_id = ?").bind(event.id),
     // Its minor tournaments stay, as stand-alone tournaments.
     db.prepare("UPDATE events SET parent_event_id = NULL, league_teams_only = 0 WHERE parent_event_id = ?").bind(event.id),
     db.prepare("DELETE FROM events WHERE id = ?").bind(event.id),
