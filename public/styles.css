@@ -655,6 +655,13 @@ footer.site p { margin: 0; }
 .perm-group label.perm { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 8px; color: inherit; }
 .perm-group label.perm input { width: auto; margin-top: 3px; }
 .perm-hint { display: block; }
+details.perm-role > summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+details.perm-role > summary::-webkit-details-marker { display: none; }
+details.perm-role > summary::before { content: "▸"; color: var(--muted); width: 12px; }
+details.perm-role[open] > summary::before { content: "▾"; }
+details.perm-role > summary h2 { margin: 0; }
+details.perm-role[open] > summary { margin-bottom: 8px; }
+.perm-delete { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 .perm-role .pill button.link { background: none; border: 0; padding: 0 2px; color: var(--muted); cursor: pointer; }
 
 /* Home page side banners: a column on the left of the content on wide screens, a row under it on phones. */
