@@ -120,14 +120,16 @@ function renderNav(me) {
 }
 
 /**
- * The scrolling sponsor bar: at the top of the home page and the bottom of every other page (except the Sponsors page itself, which lists
+ * The scrolling sponsor bar under the top menu on every page (except those in NO_SPONSOR_BAR; the Sponsors page lists
  * them all). It draws from the same list admins edit on the Sponsors page, so a new sponsor shows up
  * here on its own. Hidden when there are no sponsors. Pauses on hover or keyboard focus; people who
  * turn off animations get a still row they can swipe or scroll instead.
  */
 let sponsorBarStarted = false;
+/** Pages without the bar: the Sponsors page (it lists them all), the Admin page and players' own pages and profiles. */
+const NO_SPONSOR_BAR = ["/sponsors", "/admin", "/player", "/dashboard", "/settings"];
 async function sponsorBar() {
-  if (sponsorBarStarted || location.pathname === "/sponsors") return;
+  if (sponsorBarStarted || NO_SPONSOR_BAR.includes(location.pathname)) return;
   sponsorBarStarted = true;
   let list = [];
   try { list = (await api("/sponsors")).sponsors || []; } catch { return; }
@@ -162,10 +164,9 @@ async function sponsorBar() {
   const bar = el("aside", { class: "sponsor-bar", "aria-label": "Our sponsors" },
     el("a", { class: "sponsor-bar-title", href: "/sponsors" }, "Sponsors"),
     viewport);
-  // Home page: right under the top menu. Every other page: at the bottom.
-  const main = document.querySelector("main");
-  if (location.pathname === "/" && main) { bar.classList.add("top"); main.before(bar); }
-  else if (main) main.after(bar); else document.body.append(bar);
+  // Right under the top menu.
+  const header = document.querySelector("header.site");
+  if (header) header.after(bar); else document.body.prepend(bar);
   fit();
 }
 

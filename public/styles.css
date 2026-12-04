@@ -562,9 +562,8 @@ a.result-link:hover strong { color: var(--accent); }
 .bot-invite p { margin: 0 0 8px; }
 
 /* ---- Sponsors: scrolling bar at the bottom of every page, and the Sponsors page ---- */
-.sponsor-bar { display: flex; align-items: center; gap: 12px; border-top: 1px solid var(--border); background: var(--panel);
-  padding: 10px 0 10px 16px; margin-top: 8px; }
-.sponsor-bar.top { margin-top: 0; border-top: 0; border-bottom: 1px solid var(--border); }
+.sponsor-bar { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--border); background: var(--panel);
+  padding: 10px 0 10px 16px; }
 .sponsor-bar-title { flex: 0 0 auto; color: var(--muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em;
   text-decoration: none; font-weight: 600; }
 .sponsor-bar-title:hover { color: var(--text); }
