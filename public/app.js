@@ -201,6 +201,24 @@ function picture(kind, id, at, name, size = 32) {
   return el("span", { class: `pic ${kind} empty`, style, "aria-hidden": "true" }, initials);
 }
 
+/**
+ * A league or tournament logo: its own, else its series' logo, else its initials (e.g. "FN" for
+ * "Friday Night Cup"). Needs e.id, e.name, e.logo_at and, for series events, e.series_id and e.series_logo_at.
+ */
+function eventLogo(e, size = 40) {
+  if (e.logo_at) return picture("event", e.id, e.logo_at, e.name, size);
+  if (e.series_id && e.series_logo_at) return picture("series", e.series_id, e.series_logo_at, e.name, size);
+  const initials = String(e.name || "").split(/\s+/).map((w) => w.replace(/[^A-Za-z0-9]/g, "")[0] || "").join("").slice(0, 2);
+  return picture("event", e.id, null, initials || e.name, size);
+}
+
+/** A host series' logo, or its initials. */
+function seriesLogo(s, size = 40) {
+  if (s.logo_at) return picture("series", s.id, s.logo_at, s.name, size);
+  const initials = String(s.name || "").split(/\s+/).map((w) => w.replace(/[^A-Za-z0-9]/g, "")[0] || "").join("").slice(0, 2);
+  return picture("series", s.id, null, initials || s.name, size);
+}
+
 /** Lets the user pick a picture, shrinks it to a 256x256 square in the browser, and uploads it. */
 const IMAGE_TYPES = "image/png,image/jpeg,image/webp,image/gif";
 

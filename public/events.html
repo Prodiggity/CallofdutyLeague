@@ -82,6 +82,15 @@
             <input id="name" name="name" required minlength="3" maxlength="60" placeholder="Friday Night 4v4 Cup">
           </div>
           <div class="field">
+            <label>Logo (optional)</label>
+            <div class="row" style="align-items:center">
+              <span id="event-logo-preview" class="logo-preview" aria-hidden="true">Logo</span>
+              <button type="button" class="small secondary" id="pick-event-logo">Choose logo</button>
+              <button type="button" class="small secondary" id="clear-event-logo" hidden>Remove</button>
+            </div>
+            <p class="muted small" id="event-logo-help">Shown on the event page and wherever it's listed. You can change it later in Host tools.</p>
+          </div>
+          <div class="field">
             <label for="starts_at">Start date and time (optional)</label>
             <input id="starts_at" name="starts_at" type="datetime-local">
           </div>
@@ -273,10 +282,12 @@
         e.kind === "tournament" && e.playoff_format === "double" ? "double elimination" : null,
         e.starts_at ? `starts ${formatDateTime(e.starts_at)}` : null, `hosted by ${e.organizer}`].filter(Boolean);
       return el("li", {},
-        el("div", {},
-          el("a", { href: `/event?id=${e.id}` }, el("strong", {}, e.name)), e.partner ? partnerBadge() : null,
-          el("div", { class: "muted" }, bits.join(" · ")),
-          e.champion_name ? el("div", {}, "Champion: ", el("span", { class: "tag" }, e.champion_tag), e.champion_name) : null),
+        el("div", { class: "event-item" },
+          el("a", { href: `/event?id=${e.id}`, tabindex: "-1", "aria-hidden": "true" }, eventLogo(e, 48)),
+          el("div", {},
+            el("a", { href: `/event?id=${e.id}` }, el("strong", {}, e.name)), e.partner ? partnerBadge() : null,
+            el("div", { class: "muted" }, bits.join(" · ")),
+            e.champion_name ? el("div", {}, "Champion: ", el("span", { class: "tag" }, e.champion_tag), e.champion_name) : null)),
         el("a", { class: "button small secondary", href: `/event?id=${e.id}` }, e.status === "registration" ? "View & sign up" : "View"),
       );
     }
@@ -287,9 +298,12 @@
         : `Season ${s.latest_season}: ${EVENT_STATUS[s.latest_status].toLowerCase()}` +
           (s.latest_status === "registration" ? ` (${s.latest_max_teams ? `${s.latest_team_count}/${s.latest_max_teams}` : s.latest_team_count} signed up)` : "");
       return el("li", {},
-        el("div", {},
-          el("a", { href: `/series?id=${s.id}` }, el("strong", {}, s.name)), s.partner ? partnerBadge() : null,
-          el("div", { class: "muted" }, [status, `${s.season_count} season${s.season_count === 1 ? "" : "s"}`, `hosted by ${s.host}`].join(" · "))),
+        el("div", { class: "event-item" },
+          el("a", { href: `/series?id=${s.id}`, tabindex: "-1", "aria-hidden": "true" },
+            s.logo_at || !s.latest_logo_at ? seriesLogo(s, 48) : picture("event", s.latest_event_id, s.latest_logo_at, s.name, 48)),
+          el("div", {},
+            el("a", { href: `/series?id=${s.id}` }, el("strong", {}, s.name)), s.partner ? partnerBadge() : null,
+            el("div", { class: "muted" }, [status, `${s.season_count} season${s.season_count === 1 ? "" : "s"}`, `hosted by ${s.host}`].join(" · ")))),
         el("a", { class: "button small secondary", href: `/series?id=${s.id}` }, s.latest_status === "registration" ? "View & sign up" : "View"));
     }
 
@@ -526,6 +540,25 @@
         `${g * (wb + lb)} teams make the playoffs: ${g * wb} start in the ${format === "double" ? "winners bracket" : "bracket"}` +
         (lb ? ` and ${g * lb} in the losers bracket` : "") + ". Playoffs start automatically when every league match has a result.";
     }
+    // ---- Logo picker: shrunk in the browser now, uploaded once the event is created ----
+    let eventLogoBlob = null;
+    function drawEventLogo() {
+      $("event-logo-preview").replaceChildren(eventLogoBlob ? el("img", { src: URL.createObjectURL(eventLogoBlob), alt: "" }) : "Logo");
+      $("clear-event-logo").hidden = !eventLogoBlob;
+    }
+    $("pick-event-logo").addEventListener("click", () => {
+      const input = el("input", { type: "file", accept: IMAGE_TYPES });
+      input.addEventListener("change", async () => {
+        const file = input.files && input.files[0];
+        if (!file) return;
+        const box = document.querySelector("#create-event .error");
+        try { eventLogoBlob = await shrinkImage(file); if (box) box.textContent = ""; } catch (err) { if (box) box.textContent = err.message; }
+        drawEventLogo();
+      });
+      input.click();
+    });
+    $("clear-event-logo").addEventListener("click", () => { eventLogoBlob = null; drawEventLogo(); });
+
     document.getElementById("create-event").addEventListener("input", syncForm);
     syncForm();
 
@@ -560,6 +593,15 @@
         final_best_of: Number(f.final_best_of),
       });
       const { event } = await api("/events", { method: "POST", body });
+      // The logo goes up once the event exists. A brand-new series gets it too, so later seasons show it.
+      if (eventLogoBlob) {
+        try {
+          await uploadImage(`/events/${event.id}/logo`, eventLogoBlob);
+          if (event.new_series && event.series_id) await uploadImage(`/series/${event.series_id}/logo`, eventLogoBlob);
+        } catch (err) {
+          try { sessionStorage.setItem("event-create-problem", `The event was created, but the logo didn't upload: ${err.message} Try again in Host tools.`); } catch {}
+        }
+      }
       location.href = `/event?id=${event.id}`;
     });
 

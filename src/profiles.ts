@@ -284,7 +284,8 @@ profiles.get("/players/:username", async (c) => {
   const active = (
     await db
       .prepare(
-        `SELECT e.id, e.name, e.kind, et.team_id FROM event_teams et JOIN events e ON e.id = et.event_id
+        `SELECT e.id, e.name, e.kind, et.team_id, e.logo_at, e.series_id, (SELECT logo_at FROM series WHERE id = e.series_id) AS series_logo_at
+           FROM event_teams et JOIN events e ON e.id = et.event_id
           WHERE e.status IN ('registration', 'in_progress')
             AND ((et.team_id IN (SELECT value FROM json_each(?1))
                   AND NOT EXISTS (SELECT 1 FROM event_players x WHERE x.event_id = e.id AND x.team_id = et.team_id))
@@ -292,7 +293,7 @@ profiles.get("/players/:username", async (c) => {
           ORDER BY e.status DESC, e.id DESC`,
       )
       .bind(JSON.stringify(teams.map((t) => t.id)), p.id)
-      .all<{ id: number; name: string; kind: string; team_id: number }>()
+      .all<{ id: number; name: string; kind: string; team_id: number; logo_at: number | null; series_id: number | null; series_logo_at: number | null }>()
   ).results;
   const eventStatus = active.length
     ? new Map(
@@ -618,12 +619,13 @@ profiles.get("/teams/:id/profile", async (c) => {
   const entered = (
     await db
       .prepare(
-        `SELECT e.id, e.name, e.kind, e.status, e.champion_id, e.team_size, et.registered_at, s.name AS season_name
+        `SELECT e.id, e.name, e.kind, e.status, e.champion_id, e.team_size, et.registered_at, s.name AS season_name,
+                e.logo_at, e.series_id, (SELECT logo_at FROM series WHERE id = e.series_id) AS series_logo_at
            FROM event_teams et JOIN events e ON e.id = et.event_id LEFT JOIN seasons s ON s.id = e.season_id
           WHERE et.team_id = ? ORDER BY CASE e.status WHEN 'in_progress' THEN 0 WHEN 'registration' THEN 1 ELSE 2 END, et.registered_at DESC`,
       )
       .bind(team.id)
-      .all<{ id: number; name: string; kind: string; status: string; champion_id: number | null; team_size: number | null; registered_at: number; season_name: string | null }>()
+      .all<{ id: number; name: string; kind: string; status: string; champion_id: number | null; team_size: number | null; registered_at: number; season_name: string | null; logo_at: number | null; series_id: number | null; series_logo_at: number | null }>()
   ).results;
   const events = [];
   const trophies = [];
@@ -641,7 +643,7 @@ profiles.get("/teams/:id/profile", async (c) => {
       place = placements(e.kind, e.champion_id, all).get(team.id) ?? null;
       if (place) trophies.push({ event_id: e.id, event_name: e.name, kind: e.kind, season_name: e.season_name, place, at: finishedAt });
     }
-    events.push({ id: e.id, name: e.name, kind: e.kind, season_name: e.season_name, status: e.status, team_size: e.team_size, place, registered_at: e.registered_at, finished_at: finishedAt });
+    events.push({ id: e.id, name: e.name, kind: e.kind, logo_at: e.logo_at, series_id: e.series_id, series_logo_at: e.series_logo_at, season_name: e.season_name, status: e.status, team_size: e.team_size, place, registered_at: e.registered_at, finished_at: finishedAt });
   }
   trophies.sort((a, b) => a.place - b.place || (b.at ?? 0) - (a.at ?? 0));
 

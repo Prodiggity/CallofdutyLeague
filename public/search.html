@@ -59,7 +59,7 @@
       const unit = e.kind === "tournament" && e.team_size === 1 ? "player" : "team";
       return el("li", {},
         el("a", { href: `/event?id=${e.id}`, class: "result-link" },
-          el("strong", {}, e.name), el("span", { class: statusClass }, EVENT_STATUS[e.status]),
+          eventLogo(e, 40), el("strong", {}, e.name), el("span", { class: statusClass }, EVENT_STATUS[e.status]),
           el("div", { class: "muted small" }, [e.season_name, EVENT_KIND[e.kind], e.kind === "tournament" ? `${e.team_size}v${e.team_size}` : null,
             `${e.team_count} ${unit}${e.team_count === 1 ? "" : "s"}`, e.starts_at ? `starts ${formatDateTime(e.starts_at)}` : null].filter(Boolean).join(" · "))));
     }

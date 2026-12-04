@@ -14,7 +14,7 @@
   <main>
     <p><a href="/leagues?tab=series" id="back">&larr; All league series</a></p>
     <div class="page-head">
-      <h1 id="title">Series</h1>
+      <div class="event-head"><span id="series-logo"></span><h1 id="title">Series</h1></div>
       <button type="button" class="secondary small" onclick="showRules()">CDL Rules</button>
     </div>
     <p class="muted" id="sub"></p>
@@ -102,6 +102,16 @@
       </div>
 
       <div class="card">
+        <h2>Series logo</h2>
+        <p class="muted small">Shown on this page, on the series list, and on every season that doesn't have its own logo. A season's own logo (set in its Host tools) is shown instead where it has one.</p>
+        <div class="logo-tools">
+          <span id="series-logo-pic"></span>
+          <button type="button" class="small secondary" id="upload-series-logo">Upload logo</button>
+          <button type="button" class="small secondary" id="remove-series-logo" hidden>Remove logo</button>
+        </div>
+      </div>
+
+      <div class="card">
         <h2>Series name</h2>
         <form id="rename-form" class="row" novalidate>
           <input name="name" maxlength="40" aria-label="Series name" style="flex:1 1 200px;width:auto">
@@ -160,9 +170,11 @@
         s.playoff_format !== "none" ? `${s.playoff_format === "double" ? "double" : "single"} elimination${data.series.kind === "league" ? " playoffs" : ""}` : null,
       ].filter(Boolean).join(" · ");
     }
+    /** A season's logo: its own, else the series logo. */
+    const seasonLogo = (s, size) => eventLogo({ ...s, series_id: data.series.id, series_logo_at: data.series.logo_at }, size);
     function seasonItem(s) {
       return el("li", {},
-        el("div", {},
+        el("div", { class: "event-item" }, seasonLogo(s, 44), el("div", {},
           el("a", { href: `/event?id=${s.id}` }, el("strong", {}, `Season ${s.season}`), s.name !== `${data.series.name} Season ${s.season}` ? ` · ${s.name}` : ""),
           statusPill(s.status),
           el("div", { class: "muted" }, [
@@ -171,7 +183,7 @@
             s.started_at ? `started ${formatDate(s.started_at)}` : s.starts_at ? `starts ${formatDateTime(s.starts_at)}` : null,
             s.site_season ? `site season: ${s.site_season}` : null,
           ].filter(Boolean).join(" · ")),
-          s.champion_id ? el("div", {}, "🏆 Champion: ", champion(s)) : null),
+          s.champion_id ? el("div", {}, "🏆 Champion: ", champion(s)) : null)),
         el("a", { class: "button small secondary", href: `/event?id=${s.id}` }, s.status === "registration" ? "View & sign up" : "View"));
     }
 
@@ -192,7 +204,7 @@
       document.getElementById("current-title").replaceChildren(`Season ${cur.season}`, statusPill(cur.status));
       const row = (k, v) => el("li", {}, el("span", { class: "muted" }, k), el("span", {}, v));
       box.replaceChildren(...[
-        row("Event", el("a", { href: `/event?id=${cur.id}` }, cur.name)),
+        row("Event", el("a", { href: `/event?id=${cur.id}`, class: "who" }, seasonLogo(cur, 28), cur.name)),
         row(cur.status === "registration" ? "Signed up" : unit(cur)[0].toUpperCase() + unit(cur).slice(1),
           cur.max_teams ? `${cur.team_count} / ${cur.max_teams}` : String(cur.team_count)),
         cur.returning_teams !== null ? row(`Back from Season ${cur.season - 1}`, String(cur.returning_teams)) : null,
@@ -228,6 +240,9 @@
       const rename = document.getElementById("rename-form");
       if (!rename.dataset.filled) { rename.name.value = data.series.name; rename.dataset.filled = "1"; }
       document.getElementById("delete-series").hidden = !v.can_delete;
+      document.getElementById("series-logo-pic").replaceChildren(seriesLogo(data.series, 56));
+      document.getElementById("upload-series-logo").textContent = data.series.logo_at ? "Change logo" : "Upload logo";
+      document.getElementById("remove-series-logo").hidden = !data.series.logo_at;
     }
 
     async function render() {
@@ -244,6 +259,10 @@
       const back = document.getElementById("back");
       back.href = `/${s.kind === "league" ? "leagues" : "tournaments"}?tab=series`;
       back.textContent = `← All ${s.kind} series`;
+      // The series logo, or the latest season's own logo while the series has none.
+      const latest = data.seasons[0];
+      document.getElementById("series-logo").replaceChildren(!s.logo_at && latest && latest.logo_at
+        ? picture("event", latest.id, latest.logo_at, s.name, 64) : seriesLogo(s, 64));
       document.getElementById("title").replaceChildren(s.name, s.partner ? partnerBadge() : "");
       document.getElementById("sub").replaceChildren(`${EVENT_KIND[s.kind]} series hosted by `, playerLink(s.host),
         ` · ${data.seasons.length} season${data.seasons.length === 1 ? "" : "s"}`);
@@ -299,6 +318,19 @@
       notice.textContent = "Series renamed.";
       document.getElementById("next-form").dataset.filled = "";
       await render();
+    });
+    document.getElementById("upload-series-logo").addEventListener("click", async () => {
+      pageError.textContent = "";
+      try {
+        if (await pickAndUpload(`/series/${data.series.id}/logo`)) { notice.textContent = "Series logo updated."; await render(); }
+      } catch (err) { pageError.textContent = err.message; }
+    });
+    document.getElementById("remove-series-logo").addEventListener("click", async () => {
+      if (!confirm("Remove the series logo?")) return;
+      try {
+        await api(`/series/${data.series.id}/logo`, { method: "DELETE" });
+        await render();
+      } catch (err) { pageError.textContent = err.message; }
     });
     document.getElementById("delete-series").addEventListener("click", async () => {
       if (!confirm(`Delete ${data.series.name}? It has no seasons, so nothing else is lost.`)) return;

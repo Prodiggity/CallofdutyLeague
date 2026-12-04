@@ -118,10 +118,10 @@ series.get("/series", async (c) => {
   const user = c.get("user");
   const kind = c.req.query("kind");
   const rows = await c.env.DB.prepare(
-    `SELECT s.id, s.kind, s.name, s.host_id, u.username AS host, u.is_partner AS partner, s.created_at,
+    `SELECT s.id, s.kind, s.name, s.host_id, s.logo_at, u.username AS host, u.is_partner AS partner, s.created_at,
             (SELECT COUNT(*) FROM events e WHERE e.series_id = s.id) AS season_count,
             le.id AS latest_event_id, le.series_season AS latest_season, le.status AS latest_status,
-            le.starts_at AS latest_starts_at,
+            le.starts_at AS latest_starts_at, le.logo_at AS latest_logo_at,
             (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = le.id) AS latest_team_count, le.max_teams AS latest_max_teams
        FROM series s
        JOIN users u ON u.id = s.host_id
@@ -147,7 +147,7 @@ series.get("/series/:id", async (c) => {
     db.prepare("SELECT username, is_partner FROM users WHERE id = ?").bind(s.host_id).first<{ username: string; is_partner: number }>(),
     db
       .prepare(
-        `SELECT e.id, e.name, e.series_season AS season, e.status, e.starts_at, e.started_at, e.created_at, e.max_teams,
+        `SELECT e.id, e.name, e.series_season AS season, e.status, e.logo_at, e.starts_at, e.started_at, e.created_at, e.max_teams,
                 e.best_of, e.groups, e.weeks, e.scoring, e.minor_bonus, e.round_robins, e.signup_approval, e.playoff_format, e.team_size, e.game_mode, e.checkin_minutes,
                 (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
                 e.champion_id, COALESCE(cu.username, ct.name) AS champion_name, ct.tag AS champion_tag, ct.logo_at AS champion_logo_at,
@@ -237,7 +237,10 @@ series.delete("/series/:id", requireUser, async (c) => {
   if (!canManageSeries(user, s)) return fail(c, 403, "Only the series host can delete it.");
   if (await db.prepare("SELECT 1 AS x FROM events WHERE series_id = ?").bind(s.id).first())
     return fail(c, 409, "This series has seasons, so it can't be deleted. Its history stays on the site.");
-  await db.prepare("DELETE FROM series WHERE id = ?").bind(s.id).run();
+  await db.batch([
+    db.prepare("DELETE FROM images WHERE kind = 'series' AND ref_id = ?").bind(s.id),
+    db.prepare("DELETE FROM series WHERE id = ?").bind(s.id),
+  ]);
   return c.json({ ok: true });
 });
 
@@ -302,6 +305,13 @@ series.post("/series/:id/seasons", requireUser, async (c) => {
     .prepare("INSERT INTO event_admins (event_id, user_id, added_by, added_at) SELECT ?, user_id, ?, ? FROM event_admins WHERE event_id = ?")
     .bind(id, user.id, Date.now(), prev.id)
     .run();
+  // Last season's own logo carries over (the host can change it in Host tools).
+  await db.batch([
+    db
+      .prepare("INSERT INTO images (kind, ref_id, content_type, data, updated_at) SELECT 'event', ?, content_type, data, ? FROM images WHERE kind = 'event' AND ref_id = ?")
+      .bind(id, Date.now(), prev.id),
+    db.prepare("UPDATE events SET logo_at = (SELECT updated_at FROM images WHERE kind = 'event' AND ref_id = ?1) WHERE id = ?1").bind(id),
+  ]);
   await tellLastSeasonsTeams(db, prev.id, id, name);
   return c.json({ event: { id, season } }, 201);
 });
@@ -309,11 +319,11 @@ series.post("/series/:id/seasons", requireUser, async (c) => {
 /** For an event page: its series and the other seasons, for the season switcher. */
 export async function seriesInfo(db: D1Database, event: { series_id: number | null; series_season: number | null }) {
   if (!event.series_id) return null;
-  const s = await db.prepare("SELECT id, name, host_id FROM series WHERE id = ?").bind(event.series_id).first<{ id: number; name: string }>();
+  const s = await db.prepare("SELECT id, name, host_id, logo_at FROM series WHERE id = ?").bind(event.series_id).first<{ id: number; name: string; logo_at: number | null }>();
   if (!s) return null;
   const seasons = await db
     .prepare("SELECT id AS event_id, series_season AS season, status FROM events WHERE series_id = ? ORDER BY series_season DESC")
     .bind(s.id)
     .all<{ event_id: number; season: number; status: string }>();
-  return { id: s.id, name: s.name, season: event.series_season, seasons: seasons.results };
+  return { id: s.id, name: s.name, logo_at: s.logo_at, season: event.series_season, seasons: seasons.results };
 }

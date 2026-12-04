@@ -14,7 +14,7 @@
   <main class="wide">
     <p><a href="/leagues" id="back">&larr; All leagues</a></p>
     <div class="page-head">
-      <h1 id="title">Event</h1>
+      <div class="event-head"><span id="event-logo"></span><h1 id="title">Event</h1></div>
       <button type="button" class="secondary small" onclick="showRules()">CDL Rules</button>
     </div>
     <p class="muted" id="sub"></p>
@@ -60,6 +60,16 @@
         <h2>Host tools</h2>
         <p class="muted" id="manage-help"></p>
         <p class="error" id="disputes"></p>
+        <div class="logo-tools" id="logo-tools" hidden>
+          <span id="logo-tools-pic"></span>
+          <div>
+            <div><strong>Logo</strong> <span class="muted small" id="logo-tools-note"></span></div>
+            <div class="row" style="margin-top:6px">
+              <button type="button" class="small secondary" id="upload-event-logo">Upload logo</button>
+              <button type="button" class="small secondary" id="remove-event-logo" hidden>Remove logo</button>
+            </div>
+          </div>
+        </div>
         <label class="check" id="approval-toggle" hidden><input type="checkbox" id="approval-check"> Sign-ups need host approval</label>
         <p class="pending-note" id="pending-alert" hidden></p>
         <div class="row">
@@ -856,6 +866,7 @@
           sr.seasons.length > 1 ? pick : null);
       }
       const statusClass = { registration: "pill open", in_progress: "pill live", completed: "pill" }[event.status];
+      document.getElementById("event-logo").replaceChildren(eventLogo({ ...event, series_id: sr ? sr.id : event.series_id }, 64));
       document.getElementById("title").replaceChildren(event.name, event.partner ? partnerBadge() : "", el("span", { class: statusClass }, EVENT_STATUS[event.status]));
       const leagueBits = event.kind === "league" ? [
         event.groups > 1 ? `${event.groups} groups` : null,
@@ -891,6 +902,14 @@
 
       document.getElementById("manage-card").hidden = !viewer.can_manage;
       document.getElementById("delete").hidden = !viewer.can_delete;
+      // Logo: the host (or a site admin) sets it. Without one, a series season shows the series logo.
+      document.getElementById("logo-tools").hidden = !viewer.is_owner;
+      document.getElementById("logo-tools-pic").replaceChildren(eventLogo(event, 56));
+      document.getElementById("upload-event-logo").textContent = event.logo_at ? "Change logo" : "Upload logo";
+      document.getElementById("remove-event-logo").hidden = !event.logo_at;
+      document.getElementById("logo-tools-note").textContent = event.logo_at ? "Shown on this page and wherever the event is listed."
+        : event.series_logo_at ? `Using the ${sr ? sr.name : "series"} logo. Upload one to give this season its own.`
+        : "Optional. PNG, JPEG or WebP; it's cropped to a square.";
       const admins = data.event_admins;
       document.getElementById("admins-card").hidden = !viewer.can_manage && admins.length === 0;
       document.getElementById("admin-form").hidden = !viewer.is_owner;
@@ -949,6 +968,11 @@
       } catch (err) { box.textContent = err.message; }
     });
 
+    document.getElementById("upload-event-logo").addEventListener("click", () =>
+      act(() => pickAndUpload(`/events/${encodeURIComponent(eventId)}/logo`)));
+    document.getElementById("remove-event-logo").addEventListener("click", () => {
+      if (confirm("Remove this event's logo?")) act(() => api(`/events/${encodeURIComponent(eventId)}/logo`, { method: "DELETE" }));
+    });
     const announceForm = document.getElementById("announce-form");
     announceForm.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -1040,7 +1064,13 @@
 
     // Links to a tab (like #standings) and the browser's back button switch tabs.
     window.addEventListener("hashchange", () => { if (data) showTab(location.hash.slice(1)); });
-    render();
+    render().then(() => {
+      // A logo that failed to upload while creating the event from the Create form.
+      try {
+        const problem = sessionStorage.getItem("event-create-problem");
+        if (problem) { sessionStorage.removeItem("event-create-problem"); alertBox(problem); }
+      } catch {}
+    });
   </script>
 </body>
 </html>
