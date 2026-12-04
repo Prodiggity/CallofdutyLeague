@@ -19,6 +19,7 @@ import { matches } from "./matches";
 import { rankings } from "./rankings";
 import { series } from "./series";
 import { siteMenu } from "./sitemenu";
+import { sponsors } from "./sponsors";
 import { messages } from "./messages";
 import { teams } from "./teams";
 import { HOUR, MINUTE, rateLimit } from "./ratelimit";
@@ -67,7 +68,7 @@ api.on("POST", "/scrims", rateLimit("scrims", 20, HOUR));
 api.on("POST", "/events", rateLimit("create-event", 20, HOUR));
 api.on("POST", "/events/:id/announcements", rateLimit("announcements", 30, HOUR));
 api.on("POST", ["/series", "/series/:id/seasons"], rateLimit("create-series", 20, HOUR));
-api.on("PUT", ["/me/avatar", "/teams/:id/logo", "/events/:id/logo", "/series/:id/logo"], rateLimit("uploads", 30, HOUR));
+api.on("PUT", ["/me/avatar", "/teams/:id/logo", "/events/:id/logo", "/series/:id/logo", "/sponsors/:id/logo"], rateLimit("uploads", 30, HOUR));
 api.on(["PUT", "POST"], ["/me/game-ids", "/auth/ign", "/auth/username"], rateLimit("ids", 20, HOUR));
 
 api.route("/auth", auth);
@@ -81,6 +82,8 @@ api.route("/", scrims);
 api.route("/", rules);
 // The site's own league tab in the top menu (public).
 api.route("/", siteMenu);
+// Sponsors page and the scrolling sponsor bar (public).
+api.route("/", sponsors);
 api.route("/", checkin);
 api.route("/", announcements);
 // Host series (a host's recurring league or tournament and its seasons).

@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sponsors · CoD Amateur League</title>
+  <meta name="description" content="The sponsors who support CoD Amateur League.">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main class="wide">
+    <h1>Sponsors</h1>
+    <p class="muted">The partners who help keep CoD Amateur League running. Click a logo to visit their website.</p>
+    <p class="error" id="page-error" role="alert"></p>
+    <p class="notice" id="page-notice"></p>
+
+    <div class="tabs" id="tabs" role="tablist" hidden>
+      <button class="small secondary active" data-tab="view" role="tab" type="button">Sponsors</button>
+      <button class="small secondary" data-tab="manage" role="tab" type="button">Manage sponsors</button>
+    </div>
+
+    <section id="tab-view">
+      <div class="sponsor-grid" id="grid"></div>
+      <div class="card" id="empty" hidden>
+        <p class="muted" style="margin:0">No sponsors yet. Interested in sponsoring the league? Get in touch with the site admins.</p>
+      </div>
+    </section>
+
+    <section id="tab-manage" hidden>
+      <div class="card">
+        <h2>Add a sponsor</h2>
+        <p class="muted small">New sponsors go at the end of the list and appear on this page and in the scrolling sponsor bar at the bottom of every page straight away.
+          Logos keep their shape: a wide logo with a transparent background (PNG or WebP) looks best.</p>
+        <form id="add-form" novalidate>
+          <div class="grid-2">
+            <div class="field">
+              <label for="add-name">Name</label>
+              <input id="add-name" name="name" maxlength="60" required>
+            </div>
+            <div class="field">
+              <label for="add-url">Website</label>
+              <input id="add-url" name="url" type="url" inputmode="url" placeholder="https://example.com" maxlength="500" required>
+            </div>
+          </div>
+          <div class="field">
+            <label for="add-blurb">Short description (optional)</label>
+            <input id="add-blurb" name="blurb" maxlength="200" placeholder="Shown under the logo on this page">
+          </div>
+          <div class="field">
+            <label>Logo</label>
+            <div class="row">
+              <div class="logo-preview" id="add-preview">No logo chosen</div>
+              <button type="button" class="secondary small" id="add-pick">Choose logo…</button>
+            </div>
+          </div>
+          <button type="submit">Add sponsor</button>
+          <p class="error" role="alert"></p>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>Current sponsors</h2>
+        <p class="muted small">Use the arrows to change the order on this page and in the sponsor bar.</p>
+        <ul class="list sponsor-admin" id="admin-list"></ul>
+        <p class="muted" id="admin-empty" hidden>No sponsors yet.</p>
+      </div>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let list = [];
+    let me = null;
+
+    const logoImg = (s, alt) => el("img", { src: `/api/images/sponsor/${s.id}?v=${s.logo_at}`, alt, loading: "lazy" });
+    const outLink = (s, attrs, ...children) => el("a", { href: s.url, target: "_blank", rel: "noopener sponsored", ...attrs }, ...children);
+    const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; } };
+
+    function drawGrid() {
+      $("empty").hidden = list.length > 0;
+      $("grid").replaceChildren(...list.map((s) => el("div", { class: "card sponsor-card" },
+        outLink(s, { class: "sponsor-logo", "aria-label": `${s.name} website` }, s.logo_at ? logoImg(s, s.name) : s.name),
+        el("h3", {}, s.name),
+        s.blurb ? el("p", { class: "muted small" }, s.blurb) : null,
+        el("div", { class: "visit" }, outLink(s, { class: "small" }, `Visit ${hostOf(s.url)} ↗`)))));
+    }
+
+    // ---- Admins ----
+    function say(text) { $("page-error").textContent = ""; $("page-notice").textContent = text; }
+    function oops(err) { $("page-notice").textContent = ""; $("page-error").textContent = err.message; }
+
+    /** Opens the file picker and returns a shrunk logo (or null if nothing was picked). */
+    function chooseLogo() {
+      return new Promise((resolve, reject) => {
+        const input = el("input", { type: "file", accept: IMAGE_TYPES });
+        input.addEventListener("change", async () => {
+          const file = input.files && input.files[0];
+          if (!file) return resolve(null);
+          try { resolve(await shrinkImage(file, { fit: true })); } catch (err) { reject(err); }
+        });
+        input.click();
+      });
+    }
+
+    let addLogo = null;
+    $("add-pick").addEventListener("click", async () => {
+      const err = document.querySelector("#add-form .error");
+      err.textContent = "";
+      try {
+        const blob = await chooseLogo();
+        if (!blob) return;
+        addLogo = blob;
+        $("add-preview").replaceChildren(el("img", { src: URL.createObjectURL(blob), alt: "Logo preview" }));
+        $("add-pick").textContent = "Change logo…";
+      } catch (e) { err.textContent = e.message; }
+    });
+
+    handleForm($("add-form"), async (data) => {
+      if (!addLogo) throw new Error("Choose the sponsor's logo.");
+      const { id } = await api("/admin/sponsors", { method: "POST", body: data });
+      try {
+        await uploadImage(`/sponsors/${id}/logo`, addLogo);
+      } catch (err) {
+        await load();
+        throw new Error(`${data.name} was added, but the logo didn't upload: ${err.message} Use "Change logo" below to try again.`);
+      }
+      $("add-form").reset();
+      addLogo = null;
+      $("add-preview").replaceChildren("No logo chosen");
+      $("add-pick").textContent = "Choose logo…";
+      await load();
+      say(`${data.name} added.`);
+    });
+
+    async function move(index, by) {
+      const ids = list.map((s) => s.id);
+      const [id] = ids.splice(index, 1);
+      ids.splice(index + by, 0, id);
+      try {
+        await api("/admin/sponsors/order", { method: "PUT", body: { ids } });
+        await load();
+        say("Order saved.");
+      } catch (err) { oops(err); await load(); }
+    }
+
+    function editForm(s, li) {
+      const form = el("form", { class: "edit-form", novalidate: true },
+        el("div", { class: "grid-2" },
+          el("div", { class: "field" }, el("label", { for: `n-${s.id}` }, "Name"), el("input", { id: `n-${s.id}`, name: "name", maxlength: 60, value: s.name })),
+          el("div", { class: "field" }, el("label", { for: `u-${s.id}` }, "Website"), el("input", { id: `u-${s.id}`, name: "url", type: "url", maxlength: 500, value: s.url }))),
+        el("div", { class: "field" }, el("label", { for: `b-${s.id}` }, "Short description (optional)"), el("input", { id: `b-${s.id}`, name: "blurb", maxlength: 200, value: s.blurb })),
+        el("div", { class: "row" },
+          el("button", { type: "submit", class: "small" }, "Save"),
+          el("button", { type: "button", class: "small secondary", onclick: () => form.remove() }, "Cancel")),
+        el("p", { class: "error", role: "alert" }));
+      handleForm(form, async (data) => {
+        await api(`/admin/sponsors/${s.id}`, { method: "PUT", body: data });
+        await load();
+        say(`${data.name} saved.`);
+      });
+      li.append(form);
+      form.querySelector("input").focus();
+    }
+
+    function drawAdmin() {
+      $("admin-empty").hidden = list.length > 0;
+      $("admin-list").replaceChildren(...list.map((s, i) => {
+        const li = el("li", {},
+          el("div", { class: "thumb" }, s.logo_at ? logoImg(s, "") : "No logo"),
+          el("div", { class: "info" }, el("strong", {}, s.name), el("div", { class: "small" }, outLink(s, {}, s.url))),
+          el("div", { class: "row" },
+            el("button", { type: "button", class: "small secondary", "aria-label": `Move ${s.name} up`, disabled: i === 0, onclick: () => move(i, -1) }, "↑"),
+            el("button", { type: "button", class: "small secondary", "aria-label": `Move ${s.name} down`, disabled: i === list.length - 1, onclick: () => move(i, 1) }, "↓"),
+            el("button", { type: "button", class: "small secondary", onclick: () => { if (!li.querySelector("form")) editForm(s, li); } }, "Edit"),
+            el("button", { type: "button", class: "small secondary", onclick: async () => {
+              try {
+                const blob = await chooseLogo();
+                if (!blob) return;
+                await uploadImage(`/sponsors/${s.id}/logo`, blob);
+                await load();
+                say(`${s.name}'s logo changed.`);
+              } catch (err) { oops(err); }
+            } }, "Change logo"),
+            el("button", { type: "button", class: "small danger", onclick: async () => {
+              if (!confirm(`Remove ${s.name} from the sponsors? Their logo comes off this page and the sponsor bar.`)) return;
+              try {
+                await api(`/admin/sponsors/${s.id}`, { method: "DELETE" });
+                await load();
+                say(`${s.name} removed.`);
+              } catch (err) { oops(err); }
+            } }, "Remove")));
+        return li;
+      }));
+    }
+
+    async function load() {
+      list = (await api("/sponsors")).sponsors;
+      drawGrid();
+      if (me && me.user.is_admin) drawAdmin();
+    }
+
+    function showTab(name) {
+      document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+      $("tab-view").hidden = name !== "view";
+      $("tab-manage").hidden = name !== "manage";
+      history.replaceState(null, "", name === "manage" ? "/sponsors?tab=manage" : "/sponsors");
+    }
+
+    (async () => {
+      me = await getMe();
+      renderNav(me);
+      if (me && me.user.is_admin) {
+        $("tabs").hidden = false;
+        $("tabs").addEventListener("click", (e) => { const b = e.target.closest("button[data-tab]"); if (b) showTab(b.dataset.tab); });
+        if (new URLSearchParams(location.search).get("tab") === "manage") showTab("manage");
+      }
+      try { await load(); } catch (err) { oops(err); }
+    })();
+  </script>
+</body>
+</html>

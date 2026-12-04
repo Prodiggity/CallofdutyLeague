@@ -560,3 +560,54 @@ a.result-link:hover strong { color: var(--accent); }
 .bot-invite { margin: 10px 0 12px; padding: 10px 12px; border: 1px dashed var(--border); border-radius: 8px; }
 .bot-invite h3 { margin: 0 0 4px; font-size: 1rem; }
 .bot-invite p { margin: 0 0 8px; }
+
+/* ---- Sponsors: scrolling bar at the bottom of every page, and the Sponsors page ---- */
+.sponsor-bar { display: flex; align-items: center; gap: 12px; border-top: 1px solid var(--border); background: var(--panel);
+  padding: 10px 0 10px 16px; margin-top: 8px; }
+.sponsor-bar.top { margin-top: 0; border-top: 0; border-bottom: 1px solid var(--border); }
+.sponsor-bar-title { flex: 0 0 auto; color: var(--muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em;
+  text-decoration: none; font-weight: 600; }
+.sponsor-bar-title:hover { color: var(--text); }
+.sponsor-viewport { flex: 1 1 auto; overflow: hidden; min-width: 0;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 40px, #000 calc(100% - 40px), transparent); }
+.sponsor-track { display: flex; gap: 14px; width: max-content; animation: sponsor-scroll var(--sponsor-speed, 40s) linear infinite; }
+.sponsor-bar:hover .sponsor-track, .sponsor-bar:focus-within .sponsor-track { animation-play-state: paused; }
+@keyframes sponsor-scroll { from { transform: translateX(0); } to { transform: translateX(calc(-50% - 7px)); } }
+.sponsor-chip { display: inline-flex; align-items: center; justify-content: center; height: 56px; min-width: 96px; padding: 6px 14px;
+  border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border); color: var(--text); text-decoration: none;
+  font-weight: 600; white-space: nowrap; }
+.sponsor-chip:hover, .sponsor-chip:focus-visible { border-color: var(--accent); }
+.sponsor-chip img { max-height: 44px; max-width: 160px; object-fit: contain; display: block; }
+@media (max-width: 560px) {
+  .sponsor-bar { flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 0; }
+  .sponsor-bar-title { padding-left: 16px; }
+  .sponsor-chip { height: 48px; min-width: 80px; }
+  .sponsor-chip img { max-height: 36px; max-width: 120px; }
+}
+/* Animations turned off: a still row to swipe or scroll, without the repeated copies. */
+@media (prefers-reduced-motion: reduce) {
+  .sponsor-track { animation: none; }
+  .sponsor-viewport { overflow-x: auto; -webkit-mask-image: none; mask-image: none; }
+  .sponsor-chip[aria-hidden="true"] { display: none; }
+}
+
+.sponsor-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+.sponsor-card { display: flex; flex-direction: column; gap: 10px; margin: 0; }
+.sponsor-logo { display: flex; align-items: center; justify-content: center; height: 120px; border-radius: 8px; background: var(--panel-2);
+  border: 1px solid var(--border); padding: 12px; text-decoration: none; color: var(--text); font-size: 1.2rem; font-weight: 700; text-align: center; }
+.sponsor-logo:hover, .sponsor-logo:focus-visible { border-color: var(--accent); }
+.sponsor-logo img { max-width: 100%; max-height: 96px; object-fit: contain; }
+.sponsor-card h3 { margin: 0; font-size: 1.05rem; }
+.sponsor-card p { margin: 0; }
+.sponsor-card .visit { margin-top: auto; }
+.sponsor-admin li { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.sponsor-admin .thumb { width: 96px; height: 48px; flex: 0 0 auto; display: flex; align-items: center; justify-content: center;
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; font-size: 0.75rem; color: var(--muted); }
+.sponsor-admin .thumb img { max-width: 88px; max-height: 40px; object-fit: contain; }
+.sponsor-admin .info { flex: 1 1 200px; min-width: 0; }
+.sponsor-admin .info a { word-break: break-all; }
+.sponsor-admin .edit-form { flex-basis: 100%; }
+.logo-preview { width: 160px; height: 80px; display: flex; align-items: center; justify-content: center; background: var(--panel-2);
+  border: 1px dashed var(--border); border-radius: 8px; color: var(--muted); font-size: 0.8rem; }
+.logo-preview img { max-width: 150px; max-height: 70px; object-fit: contain; }
