@@ -181,7 +181,6 @@
             `${s.team_count} ${unit(s)}`,
             s.returning_teams !== null ? `${s.returning_teams} back from Season ${s.season - 1}` : null,
             s.started_at ? `started ${formatDate(s.started_at)}` : s.starts_at ? `starts ${formatDateTime(s.starts_at)}` : null,
-            s.site_season ? `site season: ${s.site_season}` : null,
           ].filter(Boolean).join(" · ")),
           s.champion_id ? el("div", {}, "🏆 Champion: ", champion(s)) : null)),
         el("a", { class: "button small secondary", href: `/event?id=${s.id}` }, s.status === "registration" ? "View & sign up" : "View"));

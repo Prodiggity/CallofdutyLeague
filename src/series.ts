@@ -12,8 +12,7 @@ import { fail, readJson } from "./util";
 // groups, standings and team stats start fresh (they belong to each season's event). Past seasons
 // stay on the series page as history.
 //
-// This is separate from the site-wide seasons on the Admin page, which only group site rankings,
-// the Leagues/Tournaments season filter and trophy cases.
+// (The old site-wide seasons on the Admin page were removed: series seasons are the only seasons.)
 
 export const series = new Hono<AppEnv>();
 
@@ -151,11 +150,10 @@ series.get("/series/:id", async (c) => {
                 e.best_of, e.groups, e.weeks, e.scoring, e.minor_bonus, e.round_robins, e.signup_approval, e.playoff_format, e.team_size, e.game_mode, e.checkin_minutes,
                 (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
                 e.champion_id, COALESCE(cu.username, ct.name) AS champion_name, ct.tag AS champion_tag, ct.logo_at AS champion_logo_at,
-                ct.solo_user_id AS champion_solo_id, ss.name AS site_season
+                ct.solo_user_id AS champion_solo_id
            FROM events e
            LEFT JOIN teams ct ON ct.id = e.champion_id
            LEFT JOIN users cu ON cu.id = ct.solo_user_id
-           LEFT JOIN seasons ss ON ss.id = e.season_id
           WHERE e.series_id = ?
           ORDER BY e.series_season DESC`,
       )
@@ -290,10 +288,10 @@ series.post("/series/:id/seasons", requireUser, async (c) => {
     .prepare(
       `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
                            groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of,
-                           team_size, game_mode, checkin_minutes, discord_webhook, season_id, series_id, series_season, scoring, minor_bonus, round_robins, signup_approval)
+                           team_size, game_mode, checkin_minutes, discord_webhook, series_id, series_season, scoring, minor_bonus, round_robins, signup_approval)
        SELECT kind, ?, game, description, ?, best_of, ?, ?, ?,
               groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of,
-              team_size, game_mode, checkin_minutes, discord_webhook, (SELECT id FROM seasons WHERE ended_at IS NULL), series_id, ?, scoring, minor_bonus, round_robins, signup_approval
+              team_size, game_mode, checkin_minutes, discord_webhook, series_id, ?, scoring, minor_bonus, round_robins, signup_approval
          FROM events WHERE id = ?
        RETURNING id`,
     )
