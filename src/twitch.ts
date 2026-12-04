@@ -2,13 +2,13 @@ import { Hono } from "hono";
 import type { AppEnv, Env } from "./types";
 import { fail, readJson } from "./util";
 
-// Twitch streams: players add their Twitch name under Settings > Public profile, and (unless they switch it
-// off) their profile shows their Twitch player. Each week the home page features one stream, picked at
+// Twitch streams: players add their Twitch name under Settings > Public profile (profiles link to it, with a
+// LIVE badge while live, but don't embed it). Each week the home page features one stream, picked at
 // random from players who are live on Twitch at the time.
 //
 // Knowing who is live needs the Twitch API, which needs a (free) Twitch app: set the Worker secrets
 // TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET. The cron asks Twitch every 5 minutes which channels are live.
-// Without the keys, profiles still show the player, and the featured stream section stays hidden.
+// Without the keys the featured stream section stays hidden.
 //
 // When the week's featured streamer is offline, the home page fills in with another player who is live
 // right now (the same one for the rest of the hour), and the featured streamer gets the spot back as soon

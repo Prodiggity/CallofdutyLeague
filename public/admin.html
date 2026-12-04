@@ -88,7 +88,7 @@
       <h2>Featured Twitch stream</h2>
       <p class="muted">Each week (from Monday 00:00 UTC) the home page features one player's stream, picked at random from players who are live on Twitch.
         While that player is offline the home page shows another player who is live, and when nobody is live the section is hidden.
-        Players add their Twitch name under Settings &gt; Public profile; banned players and players who switch their stream off are never shown.</p>
+        Players add their Twitch name under Settings &gt; Public profile; banned players and players who untick "feature my Twitch stream" are never shown.</p>
       <div id="twitch-status"></div>
       <div class="row" id="twitch-actions" hidden>
         <button type="button" class="small" id="twitch-repick">Pick again at random</button>
@@ -102,7 +102,6 @@
           <li>Click <strong>Manage</strong>, copy the <strong>Client ID</strong>, then click <strong>New Secret</strong> and copy the secret.</li>
           <li>In Cloudflare, open Workers &amp; Pages &gt; cod-amateur-league &gt; Settings &gt; Variables and Secrets, and add two secrets: <code>TWITCH_CLIENT_ID</code> and <code>TWITCH_CLIENT_SECRET</code>.</li>
         </ol>
-        <p class="muted small">Twitch players already show on profiles without this.</p>
       </div>
       <p class="error" role="alert" id="twitch-error"></p>
     </div>

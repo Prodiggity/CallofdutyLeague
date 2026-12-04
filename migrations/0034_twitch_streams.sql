@@ -1,6 +1,6 @@
 -- Twitch streams on profiles and the home page's weekly featured stream.
--- twitch_embed: show the Twitch player on the player's profile and let them be featured (on by default;
--- switched off in Settings > Public profile). twitch_live_at: the last time Twitch said the channel was
+-- twitch_embed: the player may be the home page's featured stream (on by default; switched off in
+-- Settings > Public profile). Profiles only link to Twitch, they don't embed it. twitch_live_at: the last time Twitch said the channel was
 -- live (the Worker asks Twitch every 5 minutes when the Twitch app keys are set), with its title and game.
 ALTER TABLE users ADD COLUMN twitch_embed INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE users ADD COLUMN twitch_live_at INTEGER;

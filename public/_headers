@@ -1,7 +1,7 @@
 # Security headers for every page (Cloudflare applies this file to the static pages).
 # Pages may only load scripts, styles and pictures from this site, and other sites can't show
 # this site inside a frame (stops click-jacking). The only outside frames allowed are Twitch's player
-# (player profiles and the home page's featured stream).
+# (the home page's featured stream).
 /*
   Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; frame-src https://player.twitch.tv; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
   X-Frame-Options: DENY

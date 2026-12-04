@@ -122,7 +122,7 @@ profiles.get("/players/:username", async (c) => {
   const viewer = c.get("user");
   const p = await db
     .prepare(
-      `SELECT id, username, ign, avatar_at, created_at, bio, platform, play_role, twitch, youtube, x_handle, looking_for_team, banned_until, is_partner, twitch_embed, twitch_live_at,
+      `SELECT id, username, ign, avatar_at, created_at, bio, platform, play_role, twitch, youtube, x_handle, looking_for_team, banned_until, is_partner, twitch_live_at,
               activision_id, psn_id, xbox_gamertag, battlenet_id, steam_id
          FROM users WHERE username = ?`,
     )
@@ -130,7 +130,7 @@ profiles.get("/players/:username", async (c) => {
     .first<{
       id: number; username: string; ign: string | null; avatar_at: number | null; created_at: number; bio: string | null;
       platform: string | null; play_role: string | null; twitch: string | null; youtube: string | null; x_handle: string | null;
-      looking_for_team: number; banned_until: number | null; is_partner: number; twitch_embed: number; twitch_live_at: number | null;
+      looking_for_team: number; banned_until: number | null; is_partner: number; twitch_live_at: number | null;
     } & Record<GameIdKey, string | null>>();
   if (!p) return fail(c, 404, "Player not found.");
 
@@ -335,8 +335,6 @@ profiles.get("/players/:username", async (c) => {
       platform: p.platform ? PLATFORMS[p.platform as keyof typeof PLATFORMS] ?? null : null,
       play_role: p.play_role ? PLAY_ROLES[p.play_role as keyof typeof PLAY_ROLES] ?? null : null,
       socials: { twitch: p.twitch, youtube: p.youtube, x: p.x_handle },
-      // Show the Twitch player on the profile (the player can switch it off in Settings). Banned players' streams aren't shown.
-      twitch_embed: !!p.twitch && !!p.twitch_embed && !isBanned(p.banned_until),
       // Live on Twitch right now (null when the site can't tell: no Twitch app keys).
       twitch_live: p.twitch ? isLive(c.env, p.twitch_live_at) : null,
       // Only the IDs they've filled in, in the order of GAME_IDS, with their labels.
