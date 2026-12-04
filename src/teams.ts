@@ -1,3 +1,4 @@
+import { PERM_KEYS, hasAdminAccess } from "./perms";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { userAlert, webhookSummary } from "./discord";
@@ -106,6 +107,9 @@ teams.get("/me", async (c) => {
       ...user,
       can_host_leagues: user.is_admin || user.can_host_leagues,
       can_host_tournaments: user.is_admin || user.can_host_tournaments,
+      // Admin powers: everything for full admins, otherwise what their Staff role allows.
+      perms: user.is_admin || user.is_owner ? PERM_KEYS : user.perms,
+      admin_access: hasAdminAccess(user),
     },
     matches_to_report: await matchesToReport(db, user.id),
     unread_notifications: await unreadCount(db, user.id),

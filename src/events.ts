@@ -1,3 +1,4 @@
+import { can } from "./perms";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { REQUIRE_ACTIVISION_ID, bannedMessage, isBanned, requireUser, verificationProblem } from "./auth";
@@ -144,7 +145,7 @@ function canCreate(user: User | null, kind: Kind) {
 
 /** The host (organizer) or a site admin: can delete the event and choose its event admins. */
 function isOwner(user: User | null, event: EventRow) {
-  return !!user && (event.organizer_id === user.id || user.is_admin);
+  return !!user && (event.organizer_id === user.id || can(user, "events"));
 }
 
 export async function isEventAdmin(c: Context<AppEnv>, user: User | null, event: EventRow) {

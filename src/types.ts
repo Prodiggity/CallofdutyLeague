@@ -47,6 +47,8 @@ export interface User {
   email_verified: boolean;
   /** Activision ID (Name#1234567), unique. Null until the player adds it in Settings. */
   activision_id: string | null;
+  /** Admin permissions from the player's Staff role (see perms.ts). Empty for full admins too: use can(). */
+  perms: import("./perms").Perm[];
 }
 
 export type AppEnv = {

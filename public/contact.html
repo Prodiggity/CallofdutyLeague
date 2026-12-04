@@ -166,7 +166,7 @@
           $("c-name").value = me.user.username;
           $("c-email").value = me.user.email || "";
         }
-        if (me && me.user.is_admin) {
+        if (canDo(me, "contact")) {
           $("tabs").hidden = false;
           $("tabs").addEventListener("click", (e) => { const b = e.target.closest("button[data-tab]"); if (b) showTab(b.dataset.tab); });
           if (new URLSearchParams(location.search).get("tab") === "messages") showTab("messages");

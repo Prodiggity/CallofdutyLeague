@@ -1,3 +1,4 @@
+import { notifyStaff } from "./perms";
 import { Hono } from "hono";
 import { sniff } from "./images";
 import type { AppEnv } from "./types";
@@ -101,9 +102,7 @@ sponsors.post("/sponsor-applications", async (c) => {
       )
       .bind(name, link.url, offer, email, discord, logoType, logoData, c.get("user")?.id ?? null, now),
     // Let every site admin know (dashboard notification).
-    db
-      .prepare("INSERT INTO notifications (user_id, message, link, created_at) SELECT id, ?, '/sponsors?tab=manage', ? FROM users WHERE is_admin = 1")
-      .bind(`New sponsor application from ${name}.`, now),
+    notifyStaff(db, "sponsors", `New sponsor application from ${name}.`, "/sponsors?tab=manage", now),
   ]);
   return c.json({ ok: true });
 });

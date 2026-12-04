@@ -1,3 +1,4 @@
+import { can, notifyStaff } from "./perms";
 import { Hono } from "hono";
 import type { AppEnv } from "./types";
 import { fail, readJson } from "./util";
@@ -73,7 +74,7 @@ sitePages.post("/contact", async (c) => {
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(name, email, discord, topic, message, me?.id ?? null, now),
-    notifyAdmins(db, `New Contact Us message from ${name}: ${CONTACT_TOPICS[topic]}.`, "/contact?tab=messages", now),
+    notifyStaff(db, "contact", `New Contact Us message from ${name}: ${CONTACT_TOPICS[topic]}.`, "/contact?tab=messages", now),
   ]);
   return c.json({ ok: true });
 });
@@ -89,7 +90,8 @@ adminSitePages.get("/footer-counts", async (c) => {
     db.prepare("SELECT COUNT(*) AS n FROM applications").first<{ n: number }>(),
   ]);
   c.header("Cache-Control", "no-store");
-  return c.json({ contact: msgs?.n ?? 0, applications: apps?.n ?? 0 });
+  const me = c.get("user");
+  return c.json({ contact: can(me, "contact") ? (msgs?.n ?? 0) : 0, applications: can(me, "applications") ? (apps?.n ?? 0) : 0 });
 });
 
 adminSitePages.put("/pages/about", async (c) => {
