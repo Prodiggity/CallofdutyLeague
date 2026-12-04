@@ -5,11 +5,12 @@ import { bannedMessage, isBanned, requireUser } from "./auth";
 import type { AppEnv } from "./types";
 import { fail } from "./util";
 
-// Profile pictures, team logos, league/tournament/series logos and sponsor logos. The browser shrinks pictures to 256x256 before uploading,
+// Profile pictures, team logos, league/tournament/series logos, sponsor logos and home page banners. The browser shrinks pictures to 256x256 before uploading,
 // so they're small enough to keep in the database (no extra storage service to set up).
 export const images = new Hono<AppEnv>();
 
 const MAX_BYTES = 300 * 1024;
+
 
 /** Works out the image type from its first bytes, so only real PNG, JPEG or WebP files are accepted. */
 export function sniff(b: Uint8Array): string | null {
@@ -35,7 +36,7 @@ async function readImage(c: Context<AppEnv>) {
   return { type, data: toBase64(buf) };
 }
 
-type Kind = "user" | "team" | "event" | "series" | "sponsor";
+type Kind = "user" | "team" | "event" | "series" | "sponsor" | "banner";
 
 /** The table and column that record when each kind of picture last changed. */
 const STAMP: Record<Kind, string> = {
@@ -44,6 +45,7 @@ const STAMP: Record<Kind, string> = {
   event: "UPDATE events SET logo_at = ?1 WHERE id = ?2",
   series: "UPDATE series SET logo_at = ?1 WHERE id = ?2",
   sponsor: "UPDATE sponsors SET logo_at = ?1 WHERE id = ?2",
+  banner: "UPDATE home_banners SET image_at = ?1 WHERE id = ?2",
 };
 
 async function saveImage(c: Context<AppEnv>, kind: Kind, refId: number) {
@@ -73,7 +75,7 @@ async function removeImage(c: Context<AppEnv>, kind: Kind, refId: number) {
 }
 
 // ---- Anyone can view pictures ----
-images.get("/images/:kind{user|team|event|series|sponsor}/:id", async (c) => {
+images.get("/images/:kind{user|team|event|series|sponsor|banner}/:id", async (c) => {
   const id = Number(c.req.param("id"));
   const row = Number.isInteger(id)
     ? await c.env.DB.prepare("SELECT content_type, data FROM images WHERE kind = ? AND ref_id = ?")
@@ -172,4 +174,17 @@ images.put("/sponsors/:id/logo", requireUser, async (c) => {
 images.delete("/sponsors/:id/logo", requireUser, async (c) => {
   const id = await sponsorId(c);
   return typeof id === "number" ? removeImage(c, "sponsor", id) : id;
+});
+
+// ---- Home page side banner pictures (admins and staff with the "banners" permission). Kept at their own shape. ----
+async function bannerId(c: Context<AppEnv>) {
+  if (!can(c.get("user"), "banners")) return fail(c, 403, "Admins only.");
+  const id = Number(c.req.param("id"));
+  const b = Number.isInteger(id) ? await c.env.DB.prepare("SELECT id FROM home_banners WHERE id = ?").bind(id).first<{ id: number }>() : null;
+  if (!b) return fail(c, 404, "Banner not found.");
+  return b.id;
+}
+images.put("/banners/:id/image", requireUser, async (c) => {
+  const id = await bannerId(c);
+  return typeof id === "number" ? saveImage(c, "banner", id) : id;
 });
