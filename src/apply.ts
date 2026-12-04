@@ -342,7 +342,13 @@ adminApply.put("/apply-settings/roles/:id{[0-9]+}", async (c) => {
 adminApply.delete("/apply-settings/roles/:id{[0-9]+}", async (c) => {
   const db = c.env.DB;
   const id = Number(c.req.param("id"));
-  const [, , res] = await db.batch([
+  const role = await db.prepare("SELECT name FROM staff_roles WHERE id = ?").bind(id).first<{ name: string }>();
+  if (!role) return fail(c, 404, "That role is gone. Reload the page.");
+  const [, , , res] = await db.batch([
+    // Tell everyone who had it (their badge and any admin powers from it go with it).
+    db
+      .prepare("INSERT INTO notifications (user_id, message, link, created_at) SELECT id, ?, '/dashboard', ? FROM users WHERE staff_role_id = ?")
+      .bind(`The ${role.name} staff role was removed, so you no longer have its badge or any admin powers that came with it.`, Date.now(), id),
     db.prepare("UPDATE users SET staff_role_id = NULL WHERE staff_role_id = ?").bind(id),
     db.prepare("DELETE FROM applications WHERE role_id = ?").bind(id),
     db.prepare("DELETE FROM staff_roles WHERE id = ?").bind(id),

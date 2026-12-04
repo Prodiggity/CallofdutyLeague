@@ -762,6 +762,7 @@
     document.getElementById("twitch-check").addEventListener("click", () => twitchAction("/admin/twitch/check", "Checked Twitch."));
 
     // ---- Permissions (owner only): which admin powers each Staff role has ----
+    const openRoles = new Set(); // role boxes the owner has expanded (they start minimized)
     async function loadPermissions() {
       const p = await api("/admin/permissions");
       const groups = [...new Set(p.permissions.map((x) => x.group))];
@@ -784,9 +785,13 @@
           } catch (e) { err.textContent = e.message; }
         };
         const add = el("input", { placeholder: "Username", "aria-label": `Give ${r.name} to a player`, style: "width:auto" });
-        return el("div", { class: "card perm-role" },
-          el("div", { class: "card-head" }, el("h2", {}, r.name),
-            el("span", { class: "muted small" }, r.open ? "Open for applications" : "Not open for applications")),
+        const powers = r.perms.length;
+        const box = el("details", { class: "card perm-role", open: openRoles.has(r.id) },
+          el("summary", {},
+            el("h2", {}, r.name),
+            el("span", { class: "muted small" },
+              `${powers ? `${powers} admin power${powers === 1 ? "" : "s"}` : "No admin powers"} · ${r.members.length} member${r.members.length === 1 ? "" : "s"}`,
+              r.open ? " · open for applications" : "")),
           el("div", { class: "perm-groups" }, ...groups.map((g) => el("div", { class: "perm-group" },
             el("h3", {}, g),
             ...p.permissions.filter((x) => x.group === g).map((x) => {
@@ -813,7 +818,21 @@
               pageNotice.textContent = `${res.user.username} is now ${r.name}.`;
             } catch (e2) { err.textContent = e2.message; }
           } }, add, el("button", { class: "small", type: "submit" }, `Give ${r.name} role`)),
+          el("div", { class: "row perm-delete" },
+            el("button", { class: "small danger", type: "button", onclick: async () => {
+              const who = r.members.length ? ` ${r.members.length === 1 ? "1 player has" : `${r.members.length} players have`} it: they lose the role, its badge and its admin powers, and are notified.` : "";
+              if (!confirm(`Delete the ${r.name} role for good?${who} Waiting applications for it are removed too.`)) return;
+              err.textContent = "";
+              try {
+                await api(`/admin/apply-settings/roles/${r.id}`, { method: "DELETE" });
+                openRoles.delete(r.id);
+                await loadPermissions();
+                pageNotice.textContent = `${r.name} role deleted.`;
+              } catch (e) { err.textContent = e.message; }
+            } }, "Delete role")),
           err);
+        box.addEventListener("toggle", () => (box.open ? openRoles.add(r.id) : openRoles.delete(r.id)));
+        return box;
       }));
     }
     document.getElementById("role-new").addEventListener("submit", async (e) => {
