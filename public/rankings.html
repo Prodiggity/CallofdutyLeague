@@ -14,7 +14,7 @@
   <main>
     <div class="page-head">
       <h1>Rankings</h1>
-      <select id="season" aria-label="Season" style="width:auto"></select>
+      <select id="period" aria-label="Time period" style="width:auto"></select>
     </div>
     <p class="muted" id="intro">Every finished league and tournament match counts. Byes don't.</p>
     <p class="error" id="page-error" role="alert"></p>
@@ -50,7 +50,7 @@
     const params = new URLSearchParams(location.search);
     let tab = params.get("tab") === "players" ? "players" : "teams";
     let sort = ["wins", "maps", "trophies"].includes(params.get("sort")) ? params.get("sort") : "wins";
-    let seasonParam = params.get("season") || "";
+    let period = params.get("period") || "all";
     let data = null;
     let shown = 50;
 
@@ -69,7 +69,7 @@
 
     function setUrl() {
       const url = new URL(location.href);
-      for (const [k, v, d] of [["tab", tab, "teams"], ["sort", sort, "wins"], ["season", seasonParam, ""]]) {
+      for (const [k, v, d] of [["tab", tab, "teams"], ["sort", sort, "wins"], ["period", period, "all"]]) {
         if (v && v !== d) url.searchParams.set(k, v); else url.searchParams.delete(k);
       }
       history.replaceState(null, "", url);
@@ -129,20 +129,18 @@
       }));
       $("empty").hidden = list.length > 0;
       $("empty").textContent = q ? "Nobody by that name in these rankings."
-        : data.season ? `No results in ${data.season.name} yet. Rankings fill in as matches are played.`
+        : data.period !== "all" ? "No results in this time period yet. Try All time."
         : "No results yet. Rankings fill in as matches are played.";
       $("more").hidden = list.length <= shown;
     }
 
     async function load() {
       $("page-error").textContent = "";
-      data = await api(`/rankings${seasonParam ? `?season=${encodeURIComponent(seasonParam)}` : ""}`);
-      const sel = $("season");
-      sel.replaceChildren(el("option", { value: "all" }, "All time"),
-        ...data.seasons.map((s) => el("option", { value: String(s.id) }, s.ended_at ? s.name : `${s.name} (now)`)));
-      sel.value = data.season ? String(data.season.id) : "all";
-      sel.hidden = data.seasons.length === 0;
-      $("intro").textContent = (data.season ? `${data.season.name}: ` : data.seasons.length ? "All time: " : "") +
+      data = await api(`/rankings${period !== "all" ? `?period=${encodeURIComponent(period)}` : ""}`);
+      const sel = $("period");
+      sel.replaceChildren(...data.periods.map((p) => el("option", { value: p.value }, p.label)));
+      sel.value = data.period;
+      $("intro").textContent = `${data.periods.find((p) => p.value === data.period).label}: ` +
         "every finished league and tournament match counts (byes don't). Players get the matches they played and the trophies of the team they played for.";
       shown = 50;
       draw();
@@ -166,8 +164,8 @@
     });
     $("filter").addEventListener("input", () => { shown = 50; draw(); });
     $("more").addEventListener("click", () => { shown += 50; draw(); });
-    $("season").addEventListener("change", (e) => {
-      seasonParam = e.target.value;
+    $("period").addEventListener("change", (e) => {
+      period = e.target.value;
       setUrl();
       load().catch((err) => ($("page-error").textContent = err.message));
     });

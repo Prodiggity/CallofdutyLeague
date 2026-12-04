@@ -28,12 +28,6 @@
     </div>
 
     <div class="card" id="list-card">
-      <div class="row season-filter" id="season-row" hidden>
-        <label for="season-filter" style="margin:0">Season</label>
-        <select id="season-filter" style="width:auto">
-          <option value="">All seasons</option>
-        </select>
-      </div>
       <ul class="list" id="list"></ul>
       <p class="muted" id="list-empty" hidden></p>
     </div>
@@ -252,8 +246,6 @@
     let seriesList = [];
     let mySeries = [];
     let canCreateHere = false;
-    // Season filter: "" = all, "none" = from before seasons, otherwise a season id.
-    let season = new URLSearchParams(location.search).get("season") || "";
     // ?minor_of=<league id>: the Create Tournament form adds a minor tournament inside that league.
     const minorOf = pageKind === "tournament" ? new URLSearchParams(location.search).get("minor_of") : null;
     let minorParent = null;
@@ -308,7 +300,7 @@
     }
 
     function draw() {
-      const mine = all.filter((e) => e.kind === pageKind && (season === "" || (season === "none" ? !e.season_id : String(e.season_id) === season)));
+      const mine = all.filter((e) => e.kind === pageKind);
       if (tab === "create" && !canCreateHere) tab = "open";
       document.getElementById("create-tab").hidden = !canCreateHere;
       document.querySelectorAll("#tabs button").forEach((b) => {
@@ -355,17 +347,6 @@
       for (const s of mySeries) pick.append(el("option", { value: String(s.id), "data-series": "1" },
         `${s.name}: Season ${(s.latest_season || 0) + 1}${me && s.host !== me.user.username ? ` (hosted by ${s.host})` : ""}`));
       if ([...pick.options].some((o) => o.value === keep)) pick.value = keep;
-      // The season picker lists the seasons that have events here (newest first).
-      const seasons = new Map();
-      for (const e of all) if (e.kind === pageKind && e.season_id) seasons.set(e.season_id, e.season_name);
-      const sel = document.getElementById("season-filter");
-      const hasOld = all.some((e) => e.kind === pageKind && !e.season_id);
-      sel.replaceChildren(el("option", { value: "" }, "All seasons"),
-        ...[...seasons].sort((a, b) => b[0] - a[0]).map(([id, name]) => el("option", { value: String(id) }, name)),
-        seasons.size && hasOld ? el("option", { value: "none" }, "Before seasons") : null);
-      if (![...sel.options].some((o) => o.value === season)) season = "";
-      sel.value = season;
-      document.getElementById("season-row").hidden = seasons.size === 0;
       syncForm();
       canCreateHere = !!(data.can_create && data.can_create[pageKind]);
       if (minorOf) {
@@ -396,14 +377,6 @@
       }
       draw();
     }
-
-    document.getElementById("season-filter").addEventListener("change", (e) => {
-      season = e.target.value;
-      const url = new URL(location.href);
-      if (season) url.searchParams.set("season", season); else url.searchParams.delete("season");
-      history.replaceState(null, "", url);
-      draw();
-    });
 
     document.getElementById("tabs").addEventListener("click", (e) => {
       const b = e.target.closest("button[data-tab]");

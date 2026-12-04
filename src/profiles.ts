@@ -260,11 +260,11 @@ profiles.get("/players/:username", async (c) => {
     if (eventIds.length) {
       const evs = await db
         .prepare(
-          `SELECT e.id, e.name, e.kind, e.champion_id, s.name AS season_name FROM events e LEFT JOIN seasons s ON s.id = e.season_id
+          `SELECT e.id, e.name, e.kind, e.champion_id FROM events e
             WHERE e.status = 'completed' AND e.id IN (SELECT value FROM json_each(?))`,
         )
         .bind(JSON.stringify(eventIds))
-        .all<{ id: number; name: string; kind: string; champion_id: number | null; season_name: string | null }>();
+        .all<{ id: number; name: string; kind: string; champion_id: number | null }>();
       for (const e of evs.results) {
         const all = await db
           .prepare("SELECT id, event_id, round, team1_id, team2_id, score1, score2, winner_id, is_bye, status, updated_at, stage, bracket, label FROM matches WHERE event_id = ?")
@@ -273,7 +273,7 @@ profiles.get("/players/:username", async (c) => {
         const finishedAt = Math.max(...all.results.map((m) => m.updated_at));
         for (const [teamId, place] of placements(e.kind, e.champion_id, all.results)) {
           if (creditedTeam(e.id, [teamId], finishedAt) === null) continue;
-          trophies.push({ event_id: e.id, event_name: e.name, kind: e.kind, season_name: e.season_name, place, at: finishedAt });
+          trophies.push({ event_id: e.id, event_name: e.name, kind: e.kind, place, at: finishedAt });
         }
       }
       trophies = (trophies as { place: number; at: number }[]).sort((a, b) => a.place - b.place || b.at - a.at);
@@ -619,13 +619,13 @@ profiles.get("/teams/:id/profile", async (c) => {
   const entered = (
     await db
       .prepare(
-        `SELECT e.id, e.name, e.kind, e.status, e.champion_id, e.team_size, et.registered_at, s.name AS season_name,
+        `SELECT e.id, e.name, e.kind, e.status, e.champion_id, e.team_size, et.registered_at, e.series_season, sr.name AS series_name,
                 e.logo_at, e.series_id, (SELECT logo_at FROM series WHERE id = e.series_id) AS series_logo_at
-           FROM event_teams et JOIN events e ON e.id = et.event_id LEFT JOIN seasons s ON s.id = e.season_id
+           FROM event_teams et JOIN events e ON e.id = et.event_id LEFT JOIN series sr ON sr.id = e.series_id
           WHERE et.team_id = ? ORDER BY CASE e.status WHEN 'in_progress' THEN 0 WHEN 'registration' THEN 1 ELSE 2 END, et.registered_at DESC`,
       )
       .bind(team.id)
-      .all<{ id: number; name: string; kind: string; status: string; champion_id: number | null; team_size: number | null; registered_at: number; season_name: string | null; logo_at: number | null; series_id: number | null; series_logo_at: number | null }>()
+      .all<{ id: number; name: string; kind: string; status: string; champion_id: number | null; team_size: number | null; registered_at: number; series_season: number | null; series_name: string | null; logo_at: number | null; series_id: number | null; series_logo_at: number | null }>()
   ).results;
   const events = [];
   const trophies = [];
@@ -641,9 +641,9 @@ profiles.get("/teams/:id/profile", async (c) => {
       ).results;
       finishedAt = all.length ? Math.max(...all.map((m) => m.updated_at)) : null;
       place = placements(e.kind, e.champion_id, all).get(team.id) ?? null;
-      if (place) trophies.push({ event_id: e.id, event_name: e.name, kind: e.kind, season_name: e.season_name, place, at: finishedAt });
+      if (place) trophies.push({ event_id: e.id, event_name: e.name, kind: e.kind, place, at: finishedAt });
     }
-    events.push({ id: e.id, name: e.name, kind: e.kind, logo_at: e.logo_at, series_id: e.series_id, series_logo_at: e.series_logo_at, season_name: e.season_name, status: e.status, team_size: e.team_size, place, registered_at: e.registered_at, finished_at: finishedAt });
+    events.push({ id: e.id, name: e.name, kind: e.kind, logo_at: e.logo_at, series_id: e.series_id, series_logo_at: e.series_logo_at, series_name: e.series_name, series_season: e.series_season, status: e.status, team_size: e.team_size, place, registered_at: e.registered_at, finished_at: finishedAt });
   }
   trophies.sort((a, b) => a.place - b.place || (b.at ?? 0) - (a.at ?? 0));
 

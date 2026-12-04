@@ -104,7 +104,7 @@
         <h2>Leagues and tournaments</h2>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Event</th><th>Season</th><th>Type</th><th>Status</th><th>Finish</th></tr></thead>
+            <thead><tr><th>Event</th><th>Series</th><th>Type</th><th>Status</th><th>Finish</th></tr></thead>
             <tbody id="events"></tbody>
           </table>
         </div>
@@ -397,7 +397,7 @@
       $("no-events").hidden = prof.events.length > 0;
       $("events").replaceChildren(...prof.events.map((e) => el("tr", {},
         el("td", {}, el("span", { class: "who" }, eventLogo(e, 24), el("a", { href: `/event?id=${e.id}` }, e.name))),
-        el("td", { class: "muted" }, e.season_name || "–"),
+        el("td", { class: "muted" }, e.series_id && e.series_name ? el("a", { href: `/series?id=${e.series_id}` }, `${e.series_name} · Season ${e.series_season}`) : "–"),
         el("td", {}, EVENT_KIND[e.kind] + (e.kind === "tournament" && e.team_size && e.team_size !== 4 ? ` · ${e.team_size}v${e.team_size}` : "")),
         el("td", {}, STATUS[e.status] || e.status),
         el("td", {}, e.place ? (PLACE[e.place] || `Top ${e.place}`) : e.status === "completed" ? "Took part" : "–"))));

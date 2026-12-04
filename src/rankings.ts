@@ -1,9 +1,9 @@
 import { Hono } from "hono";
 import { placements } from "./profiles";
 import type { AppEnv } from "./types";
-import { fail, readJson } from "./util";
+import { fail } from "./util";
 
-// Rankings (/rankings), seasons, the home page summary and site-wide search. All public.
+// Rankings (/rankings), the home page summary and site-wide search. All public.
 //
 // Records follow the same rules as player and team profiles:
 // - a team gets every finished match it played (byes don't count);
@@ -14,13 +14,6 @@ import { fail, readJson } from "./util";
 //   and count for the players who were picked for it, or on the team when it ended.
 
 export const rankings = new Hono<AppEnv>();
-
-interface Season {
-  id: number;
-  name: string;
-  started_at: number;
-  ended_at: number | null;
-}
 
 interface MatchRow {
   id: number;
@@ -64,20 +57,14 @@ function addPlace(line: Line, place: number) {
 
 const ids = (list: number[]) => JSON.stringify([...new Set(list)]);
 
-export async function listSeasons(db: D1Database) {
-  return (await db.prepare("SELECT id, name, started_at, ended_at FROM seasons ORDER BY started_at DESC, id DESC").all<Season>()).results;
-}
-
 /**
- * Team and player leaderboards. seasonId: a season's id, or null for all time.
+ * Team and player leaderboards. since: only count matches played (and events finished) at or
+ * after this time in ms, or null for all time.
  * Returns every team and player with at least one counted match or trophy.
  */
-export async function computeRankings(db: D1Database, seasonId: number | null) {
+export async function computeRankings(db: D1Database, since: number | null = null) {
   const evs = (
-    await db
-      .prepare(`SELECT id, kind, status, champion_id FROM events WHERE ?1 IS NULL OR season_id = ?1`)
-      .bind(seasonId)
-      .all<{ id: number; kind: string; status: string; champion_id: number | null }>()
+    await db.prepare("SELECT id, kind, status, champion_id FROM events").all<{ id: number; kind: string; status: string; champion_id: number | null }>()
   ).results;
   if (!evs.length) return { teams: [], players: [] };
   const eventIds = ids(evs.map((e) => e.id));
@@ -102,7 +89,7 @@ export async function computeRankings(db: D1Database, seasonId: number | null) {
     db.prepare("SELECT team_id, user_id, joined_at, left_at FROM team_history").all<{ team_id: number; user_id: number; joined_at: number; left_at: number }>(),
   ]);
   const all = matchRows.results;
-  const played = all.filter((m) => m.status === "completed" && !m.is_bye && m.team1_id && m.team2_id);
+  const played = all.filter((m) => m.status === "completed" && !m.is_bye && m.team1_id && m.team2_id && (since === null || m.updated_at >= since));
 
   // Who was on each team, and when.
   const stints = new Map<number, { user_id: number; from: number; to: number | null }[]>();
@@ -166,6 +153,7 @@ export async function computeRankings(db: D1Database, seasonId: number | null) {
     if (e.status !== "completed") continue;
     const ms = byEvent.get(e.id) ?? [];
     const finishedAt = ms.length ? Math.max(...ms.map((m) => m.updated_at)) : 0;
+    if (since !== null && finishedAt < since) continue;
     for (const [teamId, place] of placements(e.kind, e.champion_id, ms)) {
       addPlace(line(teamLines, teamId), place);
       const users = pickEvents.has(e.id) ? pickedBy.get(`${e.id}:${teamId}`) ?? [] : onTeamAt(teamId, finishedAt);
@@ -193,49 +181,33 @@ export async function computeRankings(db: D1Database, seasonId: number | null) {
   };
 }
 
-/** "current" (the running season, else all time), "all", or a season id. */
-function pickSeason(param: string | undefined, seasons: Season[]) {
-  if (param === "all") return null;
-  if (param && param !== "current") {
-    const s = seasons.find((x) => String(x.id) === param);
-    return s ?? undefined;
-  }
-  return seasons.find((s) => s.ended_at === null) ?? null;
-}
+/** Time filters for the leaderboards: all time (default), or recent results only. */
+const PERIODS: Record<string, { label: string; since: () => number | null }> = {
+  all: { label: "All time", since: () => null },
+  "30d": { label: "Last 30 days", since: () => Date.now() - 30 * 86_400_000 },
+  "90d": { label: "Last 90 days", since: () => Date.now() - 90 * 86_400_000 },
+  year: { label: "This year", since: () => Date.UTC(new Date().getUTCFullYear(), 0, 1) },
+};
 
 // ---- Leaderboards ----
 rankings.get("/rankings", async (c) => {
-  const db = c.env.DB;
-  const seasons = await listSeasons(db);
-  const season = pickSeason(c.req.query("season"), seasons);
-  if (season === undefined) return fail(c, 404, "Season not found.");
-  const { teams, players } = await computeRankings(db, season?.id ?? null);
-  return c.json({ season, seasons, teams: teams.slice(0, 500), players: players.slice(0, 500) });
-});
-
-// ---- Seasons (public list) ----
-rankings.get("/seasons", async (c) => {
-  const db = c.env.DB;
-  const seasons = await listSeasons(db);
-  const counts = (
-    await db.prepare("SELECT season_id, kind, COUNT(*) AS n FROM events WHERE season_id IS NOT NULL GROUP BY season_id, kind").all<{ season_id: number; kind: string; n: number }>()
-  ).results;
+  const key = c.req.query("period") || "all";
+  const period = PERIODS[key];
+  if (!period) return fail(c, 404, "Unknown time period.");
+  const { teams, players } = await computeRankings(c.env.DB, period.since());
   return c.json({
-    seasons: seasons.map((s) => ({
-      ...s,
-      leagues: counts.find((x) => x.season_id === s.id && x.kind === "league")?.n ?? 0,
-      tournaments: counts.find((x) => x.season_id === s.id && x.kind === "tournament")?.n ?? 0,
-    })),
+    period: key,
+    periods: Object.entries(PERIODS).map(([value, p]) => ({ value, label: p.label })),
+    teams: teams.slice(0, 500),
+    players: players.slice(0, 500),
   });
 });
 
 // ---- Home page: what's on, recent results, champions and the top of the rankings ----
 rankings.get("/home", async (c) => {
   const db = c.env.DB;
-  const seasons = await listSeasons(db);
-  const current = seasons.find((s) => s.ended_at === null) ?? null;
   const eventCols = `e.id, e.kind, e.name, e.status, e.starts_at, e.max_teams, e.best_of, e.team_size, e.game_mode, e.playoff_format,
-    s.name AS season_name, (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
+    (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
     e.logo_at, e.series_id, (SELECT logo_at FROM series WHERE id = e.series_id) AS series_logo_at`;
   const [counts, upcoming, live, results, champions] = await Promise.all([
     db
@@ -248,13 +220,13 @@ rankings.get("/home", async (c) => {
       .first<{ players: number; teams: number; active_events: number; matches_played: number }>(),
     db
       .prepare(
-        `SELECT ${eventCols} FROM events e LEFT JOIN seasons s ON s.id = e.season_id WHERE e.status = 'registration'
+        `SELECT ${eventCols} FROM events e WHERE e.status = 'registration'
           ORDER BY e.starts_at IS NULL, e.starts_at, e.created_at DESC LIMIT 8`,
       )
       .all(),
     db
       .prepare(
-        `SELECT ${eventCols}, e.phase FROM events e LEFT JOIN seasons s ON s.id = e.season_id WHERE e.status = 'in_progress'
+        `SELECT ${eventCols}, e.phase FROM events e WHERE e.status = 'in_progress'
           ORDER BY COALESCE(e.started_at, e.created_at) DESC LIMIT 8`,
       )
       .all(),
@@ -273,31 +245,25 @@ rankings.get("/home", async (c) => {
       .all(),
     db
       .prepare(
-        `SELECT e.id, e.kind, e.name, e.team_size, s.name AS season_name, ct.id AS team_id, COALESCE(cu.username, ct.name) AS champion_name,
+        `SELECT e.id, e.kind, e.name, e.team_size, ct.id AS team_id, COALESCE(cu.username, ct.name) AS champion_name,
                 ct.tag AS champion_tag, ct.logo_at AS champion_logo_at, ct.solo_user_id AS champion_solo, cu.avatar_at AS champion_avatar_at,
                 (SELECT MAX(updated_at) FROM matches WHERE event_id = e.id) AS finished_at
-           FROM events e LEFT JOIN seasons s ON s.id = e.season_id
+           FROM events e
            JOIN teams ct ON ct.id = e.champion_id LEFT JOIN users cu ON cu.id = ct.solo_user_id
           WHERE e.status = 'completed'
           ORDER BY finished_at DESC LIMIT 6`,
       )
       .all(),
   ]);
-  // Top 5 for the running season if it has any results yet, otherwise all time.
-  let board = await computeRankings(db, current?.id ?? null);
-  let boardSeason = current;
-  if (current && !board.teams.length && !board.players.length) {
-    board = await computeRankings(db, null);
-    boardSeason = null;
-  }
+  // Top 5 of all time.
+  const board = await computeRankings(db);
   return c.json({
     counts,
-    season: current,
     upcoming: upcoming.results,
     live: live.results,
     results: results.results,
     champions: champions.results,
-    top: { season: boardSeason, teams: board.teams.slice(0, 5), players: board.players.slice(0, 5) },
+    top: { teams: board.teams.slice(0, 5), players: board.players.slice(0, 5) },
   });
 });
 
@@ -330,10 +296,10 @@ rankings.get("/search", async (c) => {
       .all(),
     db
       .prepare(
-        `SELECT e.id, e.kind, e.name, e.status, e.team_size, e.starts_at, s.name AS season_name,
+        `SELECT e.id, e.kind, e.name, e.status, e.team_size, e.starts_at,
                 e.logo_at, e.series_id, (SELECT logo_at FROM series WHERE id = e.series_id) AS series_logo_at,
                 (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count
-           FROM events e LEFT JOIN seasons s ON s.id = e.season_id
+           FROM events e
           WHERE e.name LIKE ?1 ESCAPE '\\'
           ORDER BY CASE e.status WHEN 'registration' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END, e.created_at DESC LIMIT ${PER_KIND}`,
       )
@@ -341,58 +307,4 @@ rankings.get("/search", async (c) => {
       .all(),
   ]);
   return c.json({ q, players: players.results, teams: teams.results, events: events.results });
-});
-
-// ---- Admin: start, rename and end seasons (mounted under /api/admin, admins only) ----
-export const adminSeasons = new Hono<AppEnv>();
-const SEASON_NAME = /^[A-Za-z0-9][A-Za-z0-9 '&:.,!()#-]{1,39}$/;
-
-adminSeasons.post("/seasons", async (c) => {
-  const db = c.env.DB;
-  const me = c.get("user")!;
-  const body = await readJson(c);
-  const name = String(body.name ?? "").trim().replace(/\s+/g, " ");
-  if (!SEASON_NAME.test(name)) return fail(c, 400, "Season names are 2 to 40 letters, numbers, spaces and simple punctuation.");
-  if (await db.prepare("SELECT 1 AS x FROM seasons WHERE name = ? COLLATE NOCASE").bind(name).first())
-    return fail(c, 400, "There's already a season with that name.");
-  const now = Date.now();
-  // Starting a season ends the one running now. Optionally, events that don't have a season yet join the new one.
-  const statements = [
-    db.prepare("UPDATE seasons SET ended_at = ? WHERE ended_at IS NULL").bind(now),
-    db.prepare("INSERT INTO seasons (name, started_at, created_by) VALUES (?, ?, ?)").bind(name, now, me.id),
-  ];
-  if (body.include_unassigned === true)
-    statements.push(db.prepare("UPDATE events SET season_id = (SELECT id FROM seasons WHERE ended_at IS NULL) WHERE season_id IS NULL"));
-  await db.batch(statements);
-  return c.json({ ok: true }, 201);
-});
-
-adminSeasons.put("/seasons/:id", async (c) => {
-  const db = c.env.DB;
-  const body = await readJson(c);
-  const name = String(body.name ?? "").trim().replace(/\s+/g, " ");
-  if (!SEASON_NAME.test(name)) return fail(c, 400, "Season names are 2 to 40 letters, numbers, spaces and simple punctuation.");
-  if (await db.prepare("SELECT 1 AS x FROM seasons WHERE name = ? COLLATE NOCASE AND id != ?").bind(name, c.req.param("id")).first())
-    return fail(c, 400, "There's already a season with that name.");
-  const r = await db.prepare("UPDATE seasons SET name = ? WHERE id = ?").bind(name, c.req.param("id")).run();
-  if (!r.meta.changes) return fail(c, 404, "Season not found.");
-  return c.json({ ok: true });
-});
-
-adminSeasons.post("/seasons/:id/end", async (c) => {
-  const r = await c.env.DB.prepare("UPDATE seasons SET ended_at = ? WHERE id = ? AND ended_at IS NULL").bind(Date.now(), c.req.param("id")).run();
-  if (!r.meta.changes) return fail(c, 400, "That season isn't running.");
-  return c.json({ ok: true });
-});
-
-// Move one event into a season (or out of seasons), e.g. to file events from before seasons existed.
-adminSeasons.put("/events/:id/season", async (c) => {
-  const db = c.env.DB;
-  const body = await readJson(c);
-  const seasonId = body.season_id === null || body.season_id === "" ? null : Number(body.season_id);
-  if (seasonId !== null && !(await db.prepare("SELECT 1 AS x FROM seasons WHERE id = ?").bind(seasonId).first()))
-    return fail(c, 404, "Season not found.");
-  const r = await db.prepare("UPDATE events SET season_id = ? WHERE id = ?").bind(seasonId, c.req.param("id")).run();
-  if (!r.meta.changes) return fail(c, 404, "Event not found.");
-  return c.json({ ok: true });
 });

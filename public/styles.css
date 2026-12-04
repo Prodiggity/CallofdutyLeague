@@ -454,8 +454,6 @@ header.site nav a.nav-search[aria-current="page"] { color: var(--accent); }
 
 /* Home page */
 .home-hero { padding: 36px 0 20px; }
-.season-flag { display: inline-flex; align-items: center; gap: 8px; margin: 0 auto 12px !important; padding: 3px 12px; border-radius: 999px;
-  border: 1px solid var(--accent); color: var(--accent) !important; font-size: 0.85rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
 .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 0 var(--accent); animation: pulse 2s infinite; }
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(242, 169, 0, 0.6); } 70% { box-shadow: 0 0 0 8px rgba(242, 169, 0, 0); } 100% { box-shadow: 0 0 0 0 rgba(242, 169, 0, 0); } }
 @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
@@ -519,9 +517,6 @@ a.result-link { color: var(--text); text-decoration: none; flex: 1 1 auto; }
 a.result-link:hover strong { color: var(--accent); }
 
 /* Trophy case season headings */
-ul.list li.season-head { font-size: 0.8rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent); padding: 12px 0 4px; }
-ul.list li.season-head:first-child { padding-top: 0; }
-.season-filter { margin-bottom: 8px; }
 
 /* Friends list */
 .friend .who { gap: 10px; min-width: 0; }

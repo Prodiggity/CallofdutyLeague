@@ -44,8 +44,6 @@ export interface EventRow {
   name: string;
   logo_at: number | null;
   game: string;
-  /** The season the event was created in (null for events from before seasons). */
-  season_id: number | null;
   /** The host's series this event is a season of (null for stand-alone events), and its season number. */
   series_id: number | null;
   series_season: number | null;
@@ -445,7 +443,7 @@ events.get("/events", async (c) => {
   const rows = await c.env.DB.prepare(
     `SELECT e.id, e.kind, e.name, e.game, e.max_teams, e.best_of, e.starts_at, e.status, e.created_at,
             e.groups, e.weeks, e.round_robins, e.signup_approval, e.playoff_format, e.team_size, e.game_mode, u.username AS organizer,
-            u.is_partner AS partner, e.season_id, s.name AS season_name, e.series_id, e.series_season, sr.name AS series_name,
+            u.is_partner AS partner, e.series_id, e.series_season, sr.name AS series_name,
             e.parent_event_id, pe.name AS parent_name, e.logo_at, sr.logo_at AS series_logo_at,
             (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
             COALESCE(cu.username, ct.name) AS champion_name, ct.tag AS champion_tag
@@ -453,7 +451,6 @@ events.get("/events", async (c) => {
        JOIN users u ON u.id = e.organizer_id
        LEFT JOIN teams ct ON ct.id = e.champion_id
        LEFT JOIN users cu ON cu.id = ct.solo_user_id
-       LEFT JOIN seasons s ON s.id = e.season_id
        LEFT JOIN series sr ON sr.id = e.series_id
        LEFT JOIN events pe ON pe.id = e.parent_event_id
       ORDER BY CASE e.status WHEN 'registration' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END,
@@ -578,16 +575,14 @@ events.post("/events", requireUser, async (c) => {
 
   const row = await c.env.DB.prepare(
     `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
-                         groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode, checkin_minutes, season_id, series_id, series_season, parent_event_id, league_teams_only,
+                         groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode, checkin_minutes, series_id, series_season, parent_event_id, league_teams_only,
                          scoring, minor_bonus, minor_seeding, round_robins, signup_approval)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, (SELECT id FROM seasons WHERE ended_at IS NULL)), ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
     .bind(
       kind, name, game, description, maxTeams, bestOf, startsAt, user.id, Date.now(),
       league?.groups ?? 1, league?.weeks ?? null, league?.format ?? (tourneyFormat === "double" ? "double" : "none"), league?.wb ?? 0, league?.lb ?? 0,
       league?.reset ?? tourneyReset, finalBestOf, teamSize, gameMode, checkinMinutes,
-      // A minor sits in its league's site season.
-      parent?.season_id ?? null,
       inSeries?.id ?? null, inSeries?.season ?? null,
       parent?.id ?? null, parent && (minorSeeding || (body.league_teams_only !== false && body.league_teams_only !== 0)) ? 1 : 0,
       scoring, minorBonus, minorSeeding ? 1 : 0, league?.robins ?? 1, signupApproval,
@@ -711,16 +706,13 @@ events.get("/events/:id", async (c) => {
   }
   const soloId = user ? (await db.prepare("SELECT id FROM teams WHERE solo_user_id = ?").bind(user.id).first<{ id: number }>())?.id : undefined;
   const rules: TableRules = event.kind === "league" ? await leagueRules(db, event) : {};
-  const season = event.season_id
-    ? await db.prepare("SELECT id, name FROM seasons WHERE id = ?").bind(event.season_id).first<{ id: number; name: string }>()
-    : null;
 
   const seriesLogoAt = event.series_id
     ? (await db.prepare("SELECT logo_at FROM series WHERE id = ?").bind(event.series_id).first<{ logo_at: number | null }>())?.logo_at ?? null
     : null;
 
   return c.json({
-    event: (({ discord_webhook: _hook, ...rest }) => ({ ...rest, series_logo_at: seriesLogoAt, organizer: organizer?.username ?? "unknown", partner: !!organizer?.is_partner, season_name: season?.name ?? null }))(event),
+    event: (({ discord_webhook: _hook, ...rest }) => ({ ...rest, series_logo_at: seriesLogoAt, organizer: organizer?.username ?? "unknown", partner: !!organizer?.is_partner }))(event),
     // The host's series this event is a season of, with every season for the season switcher.
     series: event.parent_event_id ? null : await seriesInfo(db, event),
     // Minor tournaments: the league this one belongs to, or (for a league) the minors inside it.

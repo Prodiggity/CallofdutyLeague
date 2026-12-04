@@ -346,27 +346,10 @@ function searchIcon(size = 18) {
 /** Trophy place names, shared by profiles, team pages and rankings. */
 const PLACE_NAMES = { 1: "🏆 Champion", 2: "🥈 Runner-up", 3: "🥉 3rd place", 4: "Top 4", 8: "Top 8" };
 
-/**
- * A trophy case grouped by season (newest season first; events from before seasons last).
- * Returns <li> items for a ul.list: a season heading, then that season's trophies.
- */
+/** A trophy case: <li> items for a ul.list, best finishes first (newest first within a place). */
 function trophyItems(trophies) {
-  const groups = new Map();
-  for (const t of trophies) {
-    const key = t.season_name || "";
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(t);
-  }
-  const latest = (list) => Math.max(...list.map((t) => t.at || 0));
-  const order = [...groups.entries()].sort(([a, la], [b, lb]) => (a === "") - (b === "") || latest(lb) - latest(la));
-  const showHeads = order.length > 1 || (order[0] && order[0][0] !== "");
-  const out = [];
-  for (const [season, list] of order) {
-    if (showHeads) out.push(el("li", { class: "season-head" }, season || "Before seasons"));
-    for (const t of list) out.push(el("li", {},
-      el("div", {}, el("strong", {}, PLACE_NAMES[t.place] || `Top ${t.place}`),
-        el("div", { class: "muted" }, el("a", { href: `/event?id=${t.event_id}` }, t.event_name),
-          ` · ${EVENT_KIND[t.kind] || t.kind}${t.at ? ` · ${formatDate(t.at)}` : ""}`))));
-  }
-  return out;
+  return trophies.map((t) => el("li", {},
+    el("div", {}, el("strong", {}, PLACE_NAMES[t.place] || `Top ${t.place}`),
+      el("div", { class: "muted" }, el("a", { href: `/event?id=${t.event_id}` }, t.event_name),
+        ` · ${EVENT_KIND[t.kind] || t.kind}${t.at ? ` · ${formatDate(t.at)}` : ""}`))));
 }

@@ -14,7 +14,6 @@
   </header>
   <main>
     <section class="hero home-hero">
-      <p class="season-flag" id="season-flag" hidden></p>
       <h1>Compete. Climb. Win.</h1>
       <p>The home for amateur Call of Duty players. Build your team and play leagues and tournaments under the official CDL rules.</p>
       <div class="row" style="justify-content:center" id="cta">
@@ -81,7 +80,7 @@
 
     function eventRow(e) {
       const unit = e.kind === "tournament" && e.team_size === 1 ? "players" : "teams";
-      const bits = [e.season_name, EVENT_KIND[e.kind], e.kind === "tournament" ? `${e.team_size}v${e.team_size}` : null,
+      const bits = [EVENT_KIND[e.kind], e.kind === "tournament" ? `${e.team_size}v${e.team_size}` : null,
         e.max_teams ? `${e.team_count}/${e.max_teams} ${unit}` : `${e.team_count} ${unit}`, `best of ${e.best_of}`,
         e.kind === "tournament" ? modeText(e, true) : null,
         e.status === "registration" && e.starts_at ? `starts ${formatDateTime(e.starts_at)}` : null,
@@ -119,7 +118,7 @@
         el("div", { class: "who" }, pic,
           el("span", {}, "🏆 ", el("a", { href: link }, el("strong", {}, e.champion_name)), e.champion_solo ? null : el("span", { class: "tag", style: "margin-left:6px" }, e.champion_tag),
             el("div", { class: "muted small" }, el("a", { href: `/event?id=${e.id}` }, e.name),
-              ` · ${[e.season_name, EVENT_KIND[e.kind], e.finished_at ? formatDate(e.finished_at) : null].filter(Boolean).join(" · ")}`))));
+              ` · ${[EVENT_KIND[e.kind], e.finished_at ? formatDate(e.finished_at) : null].filter(Boolean).join(" · ")}`))));
     }
 
     const PANELS = {
@@ -166,10 +165,6 @@
           el("a", { class: "button secondary", href: "/scrims" }, "Find a scrim"));
         $("how").hidden = true;
       }
-      if (d.season) {
-        $("season-flag").hidden = false;
-        $("season-flag").replaceChildren(el("span", { class: "live-dot", "aria-hidden": "true" }), `${d.season.name} is live`);
-      }
       $("stats").hidden = false;
       $("n-players").textContent = d.counts.players.toLocaleString();
       $("n-teams").textContent = d.counts.teams.toLocaleString();
@@ -178,7 +173,7 @@
       // Open the busiest useful tab: sign-ups if any are open, else what's live, else results.
       tab = d.upcoming.length ? "upcoming" : d.live.length ? "live" : d.results.length ? "results" : "upcoming";
       drawPanel();
-      const note = d.top.season ? `${d.top.season.name}, by match wins` : "All time, by match wins";
+      const note = "All time, by match wins";
       $("board-note").textContent = $("board-note-2").textContent = note;
       $("top-teams").replaceChildren(...d.top.teams.map((r) => boardRow(r, "teams")));
       $("top-players").replaceChildren(...d.top.players.map((r) => boardRow(r, "players")));
