@@ -88,7 +88,7 @@
       const full = e.max_teams && e.team_count >= e.max_teams;
       return el("li", {},
         el("div", { class: "event-item" }, eventLogo(e, 40),
-          el("div", {}, el("a", { href: `/event?id=${e.id}` }, el("strong", {}, e.name)),
+          el("div", {}, el("a", { href: `/event?id=${e.id}` }, el("strong", {}, e.name)), e.partner ? partnerBadge() : null,
             full && e.status === "registration" ? el("span", { class: "pill" }, "Full") : null,
             el("div", { class: "muted small" }, bits.join(" · ")))),
         el("a", { class: "button small secondary", href: `/event?id=${e.id}` }, e.status === "registration" && !full ? "Sign up" : "View"));
