@@ -95,6 +95,7 @@ function renderNav(me) {
     el("a", { href: "/rankings", ...(here === "/rankings" ? { "aria-current": "page" } : {}) }, "Rankings"),
     el("a", { href: "/free-agents", ...(here === "/free-agents" ? { "aria-current": "page" } : {}) }, "Free Agents"),
     el("a", { href: "/scrims", ...(here === "/scrims" ? { "aria-current": "page" } : {}) }, "Scrim Finder"),
+    el("a", { href: "/sponsors", ...(here === "/sponsors" ? { "aria-current": "page" } : {}) }, "Sponsors"),
     el("a", { href: "/search", class: "nav-search", title: "Search players, teams and events", "aria-label": "Search",
       ...(here === "/search" ? { "aria-current": "page" } : {}) }, searchIcon()),
   );
@@ -115,6 +116,39 @@ function renderNav(me) {
   } else {
     nav.append(el("a", { href: "/login" }, "Log in"), el("a", { class: "button small", href: "/signup" }, "Sign up"));
   }
+  sponsorBar();
+}
+
+/**
+ * The scrolling sponsor bar at the bottom of every page (except the Sponsors page itself, which lists
+ * them all). It draws from the same list admins edit on the Sponsors page, so a new sponsor shows up
+ * here on its own. Hidden when there are no sponsors. Pauses on hover or keyboard focus; people who
+ * turn off animations get a still row they can swipe or scroll instead.
+ */
+let sponsorBarStarted = false;
+async function sponsorBar() {
+  if (sponsorBarStarted || location.pathname === "/sponsors") return;
+  sponsorBarStarted = true;
+  let list = [];
+  try { list = (await api("/sponsors")).sponsors || []; } catch { return; }
+  if (!list.length) return;
+  const item = (s, copy) => el("a", {
+    class: "sponsor-chip", href: s.url, target: "_blank", rel: "noopener sponsored", title: s.name,
+    ...(copy ? { tabindex: "-1", "aria-hidden": "true" } : {}),
+  }, s.logo_at ? el("img", { src: `/api/images/sponsor/${s.id}?v=${s.logo_at}`, alt: copy ? "" : s.name, loading: "lazy" }) : el("span", {}, s.name));
+  // Repeat short lists so one copy is wider than a phone or desktop screen, then add a second copy
+  // so the loop is seamless.
+  const set = [];
+  while (set.length < Math.max(10, list.length)) set.push(...list);
+  const first = set.map((s, i) => item(s, i >= list.length));
+  const second = set.map((s) => item(s, true));
+  const track = el("div", { class: "sponsor-track" }, ...first, ...second);
+  track.style.setProperty("--sponsor-speed", `${Math.max(20, set.length * 3.5)}s`);
+  const bar = el("aside", { class: "sponsor-bar", "aria-label": "Our sponsors" },
+    el("a", { class: "sponsor-bar-title", href: "/sponsors" }, "Sponsors"),
+    el("div", { class: "sponsor-viewport" }, track));
+  const main = document.querySelector("main");
+  if (main) main.after(bar); else document.body.append(bar);
 }
 
 /** The site's own league tab ({ label, href } or null). The last answer is kept for this browser tab so the
@@ -246,14 +280,24 @@ function seriesLogo(s, size = 40) {
 /** Lets the user pick a picture, shrinks it to a 256x256 square in the browser, and uploads it. */
 const IMAGE_TYPES = "image/png,image/jpeg,image/webp,image/gif";
 
-/** Crops a picture file to a square and shrinks it to 256x256 (WebP, or JPEG where WebP isn't supported). */
-async function shrinkImage(file) {
+/**
+ * Crops a picture file to a square and shrinks it to 256x256 (WebP, or JPEG where WebP isn't supported).
+ * With { fit: true } (sponsor logos) the whole picture is kept at its own shape, at most 480x240.
+ */
+async function shrinkImage(file, { fit = false } = {}) {
   try {
     const bmp = await createImageBitmap(file);
-    const side = Math.min(bmp.width, bmp.height);
     const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 256;
-    canvas.getContext("2d").drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, 256, 256);
+    if (fit) {
+      const scale = Math.min(1, 480 / bmp.width, 240 / bmp.height);
+      canvas.width = Math.max(1, Math.round(bmp.width * scale));
+      canvas.height = Math.max(1, Math.round(bmp.height * scale));
+      canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    } else {
+      const side = Math.min(bmp.width, bmp.height);
+      canvas.width = canvas.height = 256;
+      canvas.getContext("2d").drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, 256, 256);
+    }
     let blob = await new Promise((r) => canvas.toBlob(r, "image/webp", 0.85));
     if (!blob || blob.type !== "image/webp") blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.85));
     return blob;

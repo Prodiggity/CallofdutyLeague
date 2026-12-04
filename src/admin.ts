@@ -4,6 +4,7 @@ import { deleteAccount } from "./accounts";
 import { ADMIN_RESET_HOURS, PERMANENT_BAN, banLength, isBanned, makeToken } from "./auth";
 import { emailEnabled } from "./email";
 import { adminSiteMenu } from "./sitemenu";
+import { adminSponsors } from "./sponsors";
 import type { AppEnv, User } from "./types";
 import { adminRules } from "./rules";
 import { fail, readJson } from "./util";
@@ -33,6 +34,8 @@ admin.use("*", async (c, next) => {
 
 // The site's own league tab in the top menu.
 admin.route("/", adminSiteMenu);
+// Sponsors (managed on the Sponsors page).
+admin.route("/", adminSponsors);
 
 function canManageAdmins(user: User) {
   return user.is_owner || ADMINS_MANAGED_BY === "admins";

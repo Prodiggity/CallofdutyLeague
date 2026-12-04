@@ -4,7 +4,7 @@ import { bannedMessage, isBanned, requireUser } from "./auth";
 import type { AppEnv } from "./types";
 import { fail } from "./util";
 
-// Profile pictures, team logos and league/tournament/series logos. The browser shrinks pictures to 256x256 before uploading,
+// Profile pictures, team logos, league/tournament/series logos and sponsor logos. The browser shrinks pictures to 256x256 before uploading,
 // so they're small enough to keep in the database (no extra storage service to set up).
 export const images = new Hono<AppEnv>();
 
@@ -34,7 +34,7 @@ async function readImage(c: Context<AppEnv>) {
   return { type, data: toBase64(buf) };
 }
 
-type Kind = "user" | "team" | "event" | "series";
+type Kind = "user" | "team" | "event" | "series" | "sponsor";
 
 /** The table and column that record when each kind of picture last changed. */
 const STAMP: Record<Kind, string> = {
@@ -42,6 +42,7 @@ const STAMP: Record<Kind, string> = {
   team: "UPDATE teams SET logo_at = ?1 WHERE id = ?2",
   event: "UPDATE events SET logo_at = ?1 WHERE id = ?2",
   series: "UPDATE series SET logo_at = ?1 WHERE id = ?2",
+  sponsor: "UPDATE sponsors SET logo_at = ?1 WHERE id = ?2",
 };
 
 async function saveImage(c: Context<AppEnv>, kind: Kind, refId: number) {
@@ -71,7 +72,7 @@ async function removeImage(c: Context<AppEnv>, kind: Kind, refId: number) {
 }
 
 // ---- Anyone can view pictures ----
-images.get("/images/:kind{user|team|event|series}/:id", async (c) => {
+images.get("/images/:kind{user|team|event|series|sponsor}/:id", async (c) => {
   const id = Number(c.req.param("id"));
   const row = Number.isInteger(id)
     ? await c.env.DB.prepare("SELECT content_type, data FROM images WHERE kind = ? AND ref_id = ?")
@@ -153,4 +154,21 @@ images.put("/series/:id/logo", requireUser, async (c) => {
 images.delete("/series/:id/logo", requireUser, async (c) => {
   const id = await hostSeriesId(c);
   return typeof id === "number" ? removeImage(c, "series", id) : id;
+});
+
+// ---- Sponsor logo (site admins only). Sponsor logos keep their shape (wide logos aren't cropped). ----
+async function sponsorId(c: Context<AppEnv>) {
+  if (!c.get("user")!.is_admin) return fail(c, 403, "Admins only.");
+  const id = Number(c.req.param("id"));
+  const s = Number.isInteger(id) ? await c.env.DB.prepare("SELECT id FROM sponsors WHERE id = ?").bind(id).first<{ id: number }>() : null;
+  if (!s) return fail(c, 404, "Sponsor not found.");
+  return s.id;
+}
+images.put("/sponsors/:id/logo", requireUser, async (c) => {
+  const id = await sponsorId(c);
+  return typeof id === "number" ? saveImage(c, "sponsor", id) : id;
+});
+images.delete("/sponsors/:id/logo", requireUser, async (c) => {
+  const id = await sponsorId(c);
+  return typeof id === "number" ? removeImage(c, "sponsor", id) : id;
 });
