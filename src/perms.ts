@@ -20,6 +20,7 @@ export const PERMISSIONS = [
   { key: "about", group: "Site", label: "Edit the About page", hint: "The About page's Edit tab." },
   { key: "rules", group: "Site", label: "Edit the CDL rules", hint: "The text in the CDL Rules pop-up." },
   { key: "sponsors", group: "Site", label: "Manage sponsors", hint: "Add, edit, reorder and remove sponsors, and answer sponsor applications." },
+  { key: "banners", group: "Site", label: "Manage home page banners", hint: "Add, change, reorder and remove the picture banners beside the home page." },
   { key: "site_menu", group: "Site", label: "Set the league tab in the top menu", hint: "" },
   { key: "twitch", group: "Site", label: "Pick the featured Twitch stream", hint: "" },
 ] as const;

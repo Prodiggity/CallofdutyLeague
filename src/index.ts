@@ -22,6 +22,7 @@ import { siteMenu } from "./sitemenu";
 import { sitePages } from "./sitepages";
 import { apply } from "./apply";
 import { sponsors } from "./sponsors";
+import { banners } from "./banners";
 import { messages } from "./messages";
 import { teams } from "./teams";
 import { TWITCH_CHECK_MINUTES, syncTwitch, twitch, twitchEnabled } from "./twitch";
@@ -71,7 +72,7 @@ api.on("POST", "/scrims", rateLimit("scrims", 20, HOUR));
 api.on("POST", "/events", rateLimit("create-event", 20, HOUR));
 api.on("POST", "/events/:id/announcements", rateLimit("announcements", 30, HOUR));
 api.on("POST", ["/series", "/series/:id/seasons"], rateLimit("create-series", 20, HOUR));
-api.on("PUT", ["/me/avatar", "/teams/:id/logo", "/events/:id/logo", "/series/:id/logo", "/sponsors/:id/logo"], rateLimit("uploads", 30, HOUR));
+api.on("PUT", ["/me/avatar", "/teams/:id/logo", "/events/:id/logo", "/series/:id/logo", "/sponsors/:id/logo", "/banners/:id/image"], rateLimit("uploads", 30, HOUR));
 api.on("POST", "/sponsor-applications", rateLimit("sponsor-applications", 10, HOUR, "ip"));
 api.on("POST", "/contact", rateLimit("contact", 5, HOUR, "ip"));
 api.on("POST", "/applications", rateLimit("applications", 10, HOUR));
@@ -90,6 +91,8 @@ api.route("/", rules);
 api.route("/", siteMenu);
 // Sponsors page and the scrolling sponsor bar (public).
 api.route("/", sponsors);
+// Home page side banners (public list).
+api.route("/", banners);
 // Footer pages: About, Contact Us and Apply (public; applying needs a login, checked there).
 api.route("/", sitePages);
 api.route("/", apply);

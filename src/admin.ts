@@ -5,6 +5,7 @@ import { ADMIN_RESET_HOURS, PERMANENT_BAN, banLength, isBanned, makeToken } from
 import { emailEnabled } from "./email";
 import { adminSiteMenu } from "./sitemenu";
 import { adminSponsors } from "./sponsors";
+import { adminBanners } from "./banners";
 import { adminSitePages } from "./sitepages";
 import { adminApply } from "./apply";
 import { adminTwitch } from "./twitch";
@@ -44,6 +45,7 @@ function routeNeeds(method: string, path: string): Perm[] | "owner" | "admin" {
   if (p === "/rules") return ["rules"];
   if (p === "/site-menu") return ["site_menu"];
   if (p.startsWith("/sponsors") || p.startsWith("/sponsor-applications")) return ["sponsors"];
+  if (p.startsWith("/home-banners")) return ["banners"];
   if (p === "/footer-counts") return ["contact", "applications"];
   if (p === "/pages/about") return ["about"];
   if (p.startsWith("/contact-messages")) return ["contact"];
@@ -65,6 +67,8 @@ admin.use("*", async (c, next) => {
 admin.route("/", adminSiteMenu);
 // Sponsors (managed on the Sponsors page).
 admin.route("/", adminSponsors);
+// Home page side banners (Admin page, Site settings tab).
+admin.route("/", adminBanners);
 // Footer pages: About text, Contact Us messages and Apply applications.
 admin.route("/", adminSitePages);
 // Apply page: applications (admins), options and staff roles (owner only).

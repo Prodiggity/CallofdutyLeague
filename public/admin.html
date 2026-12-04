@@ -43,6 +43,7 @@
     </section>
 
     <section id="tab-site" hidden>
+    <div class="tabs sub" id="site-tabs" role="tablist" aria-label="Site settings"></div>
     <div class="card" id="rules-card" hidden>
       <h2>CDL rules</h2>
       <p class="muted">What players see under "CDL Rules" on the Leagues, Tournaments and event pages. When the CDL publishes new competitive settings, copy the changes in here.
@@ -63,6 +64,34 @@
         <p class="muted small" id="rules-updated"></p>
         <p class="error" role="alert" id="rules-error"></p>
       </form>
+    </div>
+
+    <div id="banners-card" hidden>
+    <div class="card">
+      <h2>Home page side banners</h2>
+      <p class="muted">Pictures shown in a column beside the home page content (under it on phones), top to bottom in this order. Each one opens its link in a new tab.
+        Tall or square pictures work best; they keep their shape (up to 520 x 1300 pixels). The column is hidden while there are no banners.</p>
+      <form id="banner-add" novalidate>
+        <div class="grid-2">
+          <div class="field"><label for="banner-title">Name</label>
+            <input id="banner-title" name="title" maxlength="80" placeholder="e.g. Season 1 sign-ups" required></div>
+          <div class="field"><label for="banner-url">Link</label>
+            <input id="banner-url" name="url" type="url" maxlength="500" placeholder="https://example.com" required></div>
+        </div>
+        <div class="row banner-pick">
+          <div class="banner-preview" id="banner-preview">No picture chosen</div>
+          <button type="button" class="small secondary" id="banner-pick">Choose picture…</button>
+        </div>
+        <button type="submit">Add banner</button>
+        <p class="error" role="alert"></p>
+      </form>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Current banners</h2><a class="small" href="/" target="_blank" rel="noopener">See the home page ↗</a></div>
+      <p class="muted small">Use the arrows to change the order. The name is read out to people using screen readers.</p>
+      <ul class="list sponsor-admin banner-admin" id="banner-list"></ul>
+      <p class="muted" id="banner-empty" hidden>No banners yet.</p>
+    </div>
     </div>
 
     <div class="card" id="sponsors-card" hidden>
@@ -179,7 +208,31 @@
     let me = null;
     const may = (perm) => canDo(me, perm);
     const PLAYER_PERMS = ["ban", "permaban", "delete_users", "email_bans", "reset_links", "hosting", "partners", "casters"];
-    const SITE_PERMS = ["rules", "sponsors", "contact", "about", "applications", "site_menu", "twitch"];
+    const SITE_PERMS = ["rules", "banners", "sponsors", "contact", "about", "applications", "site_menu", "twitch"];
+    // Site settings sub-tabs: [key, label, card id, can this player use it].
+    const SITE_SUBS = () => [
+      ["rules", "CDL rules", "rules-card", may("rules")],
+      ["banners", "Home banners", "banners-card", may("banners")],
+      ["sponsors", "Sponsors", "sponsors-card", may("sponsors")],
+      ["footer", "Footer pages", "footer-card", may("contact") || may("about") || may("applications")],
+      ["menu", "League menu tab", "menu-card", may("site_menu")],
+      ["twitch", "Featured stream", "twitch-card", may("twitch")],
+    ].filter((x) => x[3]);
+    let siteSub = null;
+    function showSiteSub(name) {
+      const subs = SITE_SUBS();
+      if (!subs.some(([k]) => k === name)) name = subs.length ? subs[0][0] : null;
+      siteSub = name;
+      const bar = document.getElementById("site-tabs");
+      bar.hidden = subs.length < 2;
+      bar.replaceChildren(...subs.map(([k, label]) => el("button", {
+        type: "button", role: "tab", class: `small secondary${k === name ? " active" : ""}`, "aria-selected": String(k === name),
+        onclick: () => { showSiteSub(k); history.replaceState(null, "", `/admin?tab=site&sub=${k}`); },
+      }, label, k === "footer" ? el("span", { class: "count", id: "footer-sub-count" }) : null)));
+      for (const card of ["rules-card", "banners-card", "sponsors-card", "footer-card", "menu-card", "twitch-card"])
+        document.getElementById(card).hidden = !subs.some(([k, , id]) => k === name && id === card);
+      if (name === "banners" && !bannersLoaded) loadBanners().catch((err) => { pageError.textContent = err.message; });
+    }
     let tab = null;
     function tabList() {
       return [
@@ -197,7 +250,7 @@
       document.getElementById("tabs").hidden = tabs.length < 2;
       document.getElementById("tabs").replaceChildren(...tabs.map(([k, label]) => el("button", {
         type: "button", role: "tab", class: `small secondary${k === name ? " active" : ""}`,
-        onclick: () => { showTab(k); history.replaceState(null, "", k === tabs[0][0] ? "/admin" : `/admin?tab=${k}`); },
+        onclick: () => { showTab(k); history.replaceState(null, "", k === tabs[0][0] ? "/admin" : k === "site" && siteSub ? `/admin?tab=site&sub=${siteSub}` : `/admin?tab=${k}`); },
       }, label, k === "reports" ? el("span", { class: "count", id: "tab-report-count" }, reportCount ? String(reportCount) : "") : null)));
       for (const k of ["players", "reports", "emails", "site", "permissions"]) document.getElementById(`tab-${k}`).hidden = k !== name;
       if (name === "permissions") loadPermissions().catch((err) => { pageError.textContent = err.message; });
@@ -451,21 +504,17 @@
         : "Your staff role lets you use the parts of the Admin page shown here.";
       const want = new URLSearchParams(location.search).get("tab") || (location.hash === "#reports" ? "reports" : null);
       showTab(want);
-      // Site settings: only the cards this player may use.
+      // Site settings: one sub-tab per section, only the ones this player may use.
       const show = (id, on) => (document.getElementById(id).hidden = !on);
-      show("rules-card", may("rules"));
-      show("sponsors-card", may("sponsors"));
-      show("footer-card", may("contact") || may("about") || may("applications"));
+      showSiteSub(new URLSearchParams(location.search).get("sub"));
       show("contact-link", may("contact"));
       show("about-link", may("about"));
       show("apply-link", may("applications"));
-      show("menu-card", may("site_menu"));
-      show("twitch-card", may("twitch"));
       try {
         await load();
         if (may("rules")) await loadRules();
         if (may("site_menu")) loadSiteMenu().catch((err) => { pageError.textContent = err.message; });
-        if (may("contact") || may("applications")) api("/admin/footer-counts").then((n) => { document.getElementById("contact-count").textContent = n.contact ? String(n.contact) : ""; document.getElementById("apply-count").textContent = n.applications ? String(n.applications) : ""; }).catch(() => {});
+        if (may("contact") || may("applications")) api("/admin/footer-counts").then((n) => { document.getElementById("contact-count").textContent = n.contact ? String(n.contact) : ""; document.getElementById("apply-count").textContent = n.applications ? String(n.applications) : ""; const fc = document.getElementById("footer-sub-count"); if (fc) fc.textContent = (n.contact || 0) + (n.applications || 0) ? String((n.contact || 0) + (n.applications || 0)) : ""; }).catch(() => {});
         if (may("twitch")) api("/admin/twitch").then(drawTwitch).catch((err) => { pageError.textContent = err.message; });
       } catch (err) { pageError.textContent = err.message; }
     })();
@@ -499,6 +548,116 @@
         await load();
       } catch (err) { box.textContent = err.message; }
     });
+
+    // ---- Home page side banners ----
+    let banners = [];
+    let bannersLoaded = false;
+    let bannerBlob = null;
+    const bannerImg = (b, alt) => el("img", { src: `/api/images/banner/${b.id}?v=${b.image_at}`, alt, loading: "lazy" });
+    function bannerSay(text) { pageError.textContent = ""; pageNotice.textContent = text; }
+    function bannerOops(err) { pageNotice.textContent = ""; pageError.textContent = err.message; }
+    /** Opens the file picker and returns the shrunk banner picture (or null if nothing was picked). */
+    function chooseBanner() {
+      return new Promise((resolve, reject) => {
+        const input = el("input", { type: "file", accept: IMAGE_TYPES });
+        input.addEventListener("change", async () => {
+          const file = input.files && input.files[0];
+          if (!file) return resolve(null);
+          try { resolve(await shrinkImage(file, { fit: true, maxWidth: 520, maxHeight: 1300 })); } catch (err) { reject(err); }
+        });
+        input.click();
+      });
+    }
+    async function loadBanners() {
+      banners = (await api("/admin/home-banners")).banners;
+      bannersLoaded = true;
+      drawBanners();
+    }
+    document.getElementById("banner-pick").addEventListener("click", async () => {
+      const err = document.querySelector("#banner-add .error");
+      err.textContent = "";
+      try {
+        const blob = await chooseBanner();
+        if (!blob) return;
+        bannerBlob = blob;
+        document.getElementById("banner-preview").replaceChildren(el("img", { src: URL.createObjectURL(blob), alt: "Banner preview" }));
+        document.getElementById("banner-pick").textContent = "Change picture…";
+      } catch (e) { err.textContent = e.message; }
+    });
+    handleForm(document.getElementById("banner-add"), async (data) => {
+      if (!bannerBlob) throw new Error("Choose the banner's picture.");
+      const { id } = await api("/admin/home-banners", { method: "POST", body: data });
+      try {
+        await uploadImage(`/banners/${id}/image`, bannerBlob);
+      } catch (err) {
+        await loadBanners();
+        throw new Error(`The banner was added, but its picture didn't upload: ${err.message} Use "Change picture" below to try again. It stays off the home page until it has one.`);
+      }
+      document.getElementById("banner-add").reset();
+      bannerBlob = null;
+      document.getElementById("banner-preview").replaceChildren("No picture chosen");
+      document.getElementById("banner-pick").textContent = "Choose picture…";
+      await loadBanners();
+      bannerSay(`"${data.title}" added to the home page.`);
+    });
+    async function moveBanner(index, by) {
+      const ids = banners.map((b) => b.id);
+      const [id] = ids.splice(index, 1);
+      ids.splice(index + by, 0, id);
+      try {
+        await api("/admin/home-banners/order", { method: "PUT", body: { ids } });
+        await loadBanners();
+        bannerSay("Order saved.");
+      } catch (err) { bannerOops(err); await loadBanners(); }
+    }
+    function bannerEditForm(b, li) {
+      const form = el("form", { class: "edit-form", novalidate: true },
+        el("div", { class: "grid-2" },
+          el("div", { class: "field" }, el("label", { for: `bt-${b.id}` }, "Name"), el("input", { id: `bt-${b.id}`, name: "title", maxlength: 80, value: b.title })),
+          el("div", { class: "field" }, el("label", { for: `bu-${b.id}` }, "Link"), el("input", { id: `bu-${b.id}`, name: "url", type: "url", maxlength: 500, value: b.url }))),
+        el("div", { class: "row" },
+          el("button", { type: "submit", class: "small" }, "Save"),
+          el("button", { type: "button", class: "small secondary", onclick: () => form.remove() }, "Cancel")),
+        el("p", { class: "error", role: "alert" }));
+      handleForm(form, async (data) => {
+        await api(`/admin/home-banners/${b.id}`, { method: "PUT", body: data });
+        await loadBanners();
+        bannerSay(`"${data.title}" saved.`);
+      });
+      li.append(form);
+      form.querySelector("input").focus();
+    }
+    function drawBanners() {
+      document.getElementById("banner-empty").hidden = banners.length > 0;
+      document.getElementById("banner-list").replaceChildren(...banners.map((b, i) => {
+        const li = el("li", {},
+          el("div", { class: "thumb" }, b.image_at ? bannerImg(b, "") : "No picture"),
+          el("div", { class: "info" }, el("strong", {}, b.title), b.image_at ? null : el("span", { class: "pill", style: "margin-left:6px" }, "Hidden: no picture"),
+            el("div", { class: "small" }, el("a", { href: b.url, target: "_blank", rel: "noopener noreferrer" }, b.url))),
+          el("div", { class: "row" },
+            el("button", { type: "button", class: "small secondary", "aria-label": `Move ${b.title} up`, disabled: i === 0, onclick: () => moveBanner(i, -1) }, "↑"),
+            el("button", { type: "button", class: "small secondary", "aria-label": `Move ${b.title} down`, disabled: i === banners.length - 1, onclick: () => moveBanner(i, 1) }, "↓"),
+            el("button", { type: "button", class: "small secondary", onclick: () => { if (!li.querySelector("form")) bannerEditForm(b, li); } }, "Edit"),
+            el("button", { type: "button", class: "small secondary", onclick: async () => {
+              try {
+                const blob = await chooseBanner();
+                if (!blob) return;
+                await uploadImage(`/banners/${b.id}/image`, blob);
+                await loadBanners();
+                bannerSay(`"${b.title}" picture changed.`);
+              } catch (err) { bannerOops(err); }
+            } }, "Change picture"),
+            el("button", { type: "button", class: "small danger", onclick: async () => {
+              if (!confirm(`Remove the "${b.title}" banner from the home page?`)) return;
+              try {
+                await api(`/admin/home-banners/${b.id}`, { method: "DELETE" });
+                await loadBanners();
+                bannerSay(`"${b.title}" removed.`);
+              } catch (err) { bannerOops(err); }
+            } }, "Remove")));
+        return li;
+      }));
+    }
 
     // ---- League tab in the top menu ----
     async function loadSiteMenu() {

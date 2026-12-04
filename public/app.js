@@ -321,14 +321,15 @@ const IMAGE_TYPES = "image/png,image/jpeg,image/webp,image/gif";
 
 /**
  * Crops a picture file to a square and shrinks it to 256x256 (WebP, or JPEG where WebP isn't supported).
- * With { fit: true } (sponsor logos) the whole picture is kept at its own shape, at most 480x240.
+ * With { fit: true } (sponsor logos, home banners) the whole picture is kept at its own shape, at most
+ * maxWidth x maxHeight (480x240 unless given). Big pictures are saved at lower quality to stay under the upload limit.
  */
-async function shrinkImage(file, { fit = false } = {}) {
+async function shrinkImage(file, { fit = false, maxWidth = 480, maxHeight = 240 } = {}) {
   try {
     const bmp = await createImageBitmap(file);
     const canvas = document.createElement("canvas");
     if (fit) {
-      const scale = Math.min(1, 480 / bmp.width, 240 / bmp.height);
+      const scale = Math.min(1, maxWidth / bmp.width, maxHeight / bmp.height);
       canvas.width = Math.max(1, Math.round(bmp.width * scale));
       canvas.height = Math.max(1, Math.round(bmp.height * scale));
       canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
@@ -337,8 +338,12 @@ async function shrinkImage(file, { fit = false } = {}) {
       canvas.width = canvas.height = 256;
       canvas.getContext("2d").drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, 256, 256);
     }
-    let blob = await new Promise((r) => canvas.toBlob(r, "image/webp", 0.85));
-    if (!blob || blob.type !== "image/webp") blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.85));
+    const encode = async (q) => {
+      const b = await new Promise((r) => canvas.toBlob(r, "image/webp", q));
+      return b && b.type === "image/webp" ? b : new Promise((r) => canvas.toBlob(r, "image/jpeg", q));
+    };
+    let blob = await encode(0.85);
+    for (const q of [0.7, 0.55, 0.4]) if (blob && blob.size > 290 * 1024) blob = await encode(q);
     return blob;
   } catch (err) {
     throw err.message === "The source image could not be decoded." ? new Error("That file isn't a picture we can read.") : err;

@@ -12,7 +12,9 @@
     <a class="brand" href="/">CoD <span>Amateur</span> League</a>
     <nav></nav>
   </header>
-  <main>
+  <main id="home">
+   <div class="home-layout">
+   <div class="home-main">
     <section class="hero home-hero">
       <h1>Compete. Climb. Win.</h1>
       <p>The home for amateur Call of Duty players. Build your team and play leagues and tournaments under the official CDL rules.</p>
@@ -86,6 +88,9 @@
         <li><strong>Play your matches</strong>: run the map veto, report the score, and climb the <a href="/rankings">rankings</a>.</li>
       </ol>
     </div>
+   </div>
+   <aside class="home-banners" id="home-banners" aria-label="Featured" hidden></aside>
+   </div>
   </main>
   <script src="/app.js"></script>
   <script>
@@ -196,10 +201,22 @@
       if (profile) $("stream-profile").href = profile;
     }
 
+    // Side banners: pictures admins add under Admin > Site settings > Home banners. Hidden when there are none.
+    async function loadBanners(me) {
+      const { banners } = await api("/home-banners");
+      const box = $("home-banners");
+      box.hidden = !banners.length;
+      $("home").classList.toggle("has-banners", banners.length > 0);
+      box.replaceChildren(...banners.map((b) => el("a", { class: "home-banner", href: b.url, target: "_blank", rel: "noopener", title: b.title },
+        el("img", { src: `/api/images/banner/${b.id}?v=${b.image_at}`, alt: b.title, loading: "lazy" }))),
+        canDo(me, "banners") ? el("a", { class: "small home-banner-edit", href: "/admin?tab=site&sub=banners" }, "Edit banners") : "");
+    }
+
     async function load() {
       loadStream().catch(() => { /* the stream is extra: never break the home page */ });
       const [me, d] = await Promise.all([getMe(), api("/home")]);
       renderNav(me);
+      loadBanners(me).catch(() => { /* banners are extra: never break the home page */ });
       data = d;
       if (me) {
         $("cta").replaceChildren(el("a", { class: "button", href: "/dashboard" }, "Go to your dashboard"),

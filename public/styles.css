@@ -656,3 +656,26 @@ footer.site p { margin: 0; }
 .perm-group label.perm input { width: auto; margin-top: 3px; }
 .perm-hint { display: block; }
 .perm-role .pill button.link { background: none; border: 0; padding: 0 2px; color: var(--muted); cursor: pointer; }
+
+/* Home page side banners: a column beside the content on wide screens, a row under it on phones. */
+main.has-banners { max-width: 1180px; }
+.home-layout { display: block; }
+main.has-banners .home-layout { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 24px; align-items: start; }
+.home-banners { display: flex; flex-direction: column; gap: 14px; }
+.home-banner { display: block; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--panel); }
+.home-banner:hover, .home-banner:focus-visible { border-color: var(--accent); }
+.home-banner img { display: block; width: 100%; height: auto; }
+.home-banner-edit { text-align: center; }
+@media (max-width: 1000px) {
+  main.has-banners { max-width: 880px; }
+  main.has-banners .home-layout { display: block; }
+  .home-banners { flex-direction: row; flex-wrap: wrap; justify-content: center; margin-top: 8px; }
+  .home-banner { flex: 0 1 260px; }
+  .home-banner-edit { flex-basis: 100%; }
+}
+.banner-pick { align-items: center; margin-bottom: 12px; }
+.banner-preview { width: 120px; height: 160px; display: flex; align-items: center; justify-content: center; text-align: center; background: var(--panel-2);
+  border: 1px dashed var(--border); border-radius: 8px; color: var(--muted); font-size: 0.8rem; }
+.banner-preview img { max-width: 110px; max-height: 150px; object-fit: contain; }
+.banner-admin .thumb { width: 48px; height: 72px; }
+.banner-admin .thumb img { max-width: 44px; max-height: 68px; }
