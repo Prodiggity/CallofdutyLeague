@@ -549,3 +549,12 @@ ul.list li.season-head:first-child { padding-top: 0; }
 .standings .pts { font-weight: 700; color: var(--accent); }
 .points-key { margin-top: 6px; }
 @media (max-width: 600px) { .event-head .pic { width: 48px !important; height: 48px !important; margin-right: 10px; } }
+
+/* Event announcements (Announcements tab and the newest one on the Overview tab). */
+.announcements { list-style: none; margin: 0; padding: 0; }
+.announcement { padding: 14px 0; border-top: 1px solid var(--border); }
+.announcement:first-child { border-top: 0; padding-top: 4px; }
+.announcement-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.announcement-head h2, .announcement-head h3 { margin: 0; overflow-wrap: anywhere; }
+.announcement-body { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 0; }
+.announce-latest { border-color: var(--accent); }

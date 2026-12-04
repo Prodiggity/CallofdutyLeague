@@ -27,6 +27,8 @@
     <div class="tabs event-tabs" id="event-tabs" role="tablist" aria-label="Event sections"></div>
 
     <section data-panel="overview">
+      <div class="card announce-latest" id="latest-announcement" hidden></div>
+
       <div class="card checkin-card" id="checkin-card" hidden>
         <h2 id="checkin-title">Check-in</h2>
         <p id="checkin-status"></p>
@@ -91,7 +93,7 @@
 
       <div class="card" id="discord-card" hidden>
         <h2>Discord alerts</h2>
-        <p class="muted small">Post this event's alerts in your Discord server: check-in opening and closing, the bracket going up, and disputed scores or no-shows that need you. You and your event admins are @mentioned if you've connected Discord in Settings.</p>
+        <p class="muted small">Post this event's alerts in your Discord server: check-in opening and closing, the bracket going up, your announcements, and disputed scores or no-shows that need you. You and your event admins are @mentioned if you've connected Discord in Settings.</p>
         <p id="discord-status"></p>
         <form id="discord-form" class="row" novalidate>
           <input name="url" type="url" placeholder="https://discord.com/api/webhooks/..." aria-label="Discord webhook URL" autocomplete="off">
@@ -123,6 +125,30 @@
           <button type="submit">Add event admin</button>
         </form>
         <p class="error" id="admin-error" role="alert"></p>
+      </div>
+    </section>
+
+    <section data-panel="announcements" hidden>
+      <div class="card" id="announce-form-card" hidden>
+        <h2>Post an announcement</h2>
+        <form id="announce-form" novalidate>
+          <div class="field">
+            <label for="announce-title">Title</label>
+            <input id="announce-title" name="title" maxlength="100" placeholder="Week 3 schedule is up" required>
+          </div>
+          <div class="field">
+            <label for="announce-body">Announcement</label>
+            <textarea id="announce-body" name="body" rows="5" maxlength="2000" placeholder="What do the teams need to know?" required></textarea>
+          </div>
+          <label class="check"><input type="checkbox" name="notify" checked> Notify every player on the teams (dashboard, plus Discord if it's set up)</label>
+          <div class="row" style="margin-top:12px"><button type="submit">Post announcement</button></div>
+          <p class="error" role="alert"></p>
+        </form>
+      </div>
+      <div class="card">
+        <h2>Announcements</h2>
+        <ul class="announcements" id="announcements"></ul>
+        <p class="muted" id="no-announcements" hidden>No announcements yet.</p>
       </div>
     </section>
 
@@ -179,7 +205,7 @@
     const pageError = document.getElementById("page-error");
     let data;
     // What's picked on the page. Kept across refreshes after an action. The tab is also kept in the address (#standings).
-    const TABS = ["overview", "teams", "standings", "schedule", "playoffs", "minors"];
+    const TABS = ["overview", "announcements", "teams", "standings", "schedule", "playoffs", "minors"];
     let tab = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : null;
     let groupPick = null, weekPick = null, bracketPick = null, teamsPick = null, teamsState = null;
 
@@ -482,6 +508,9 @@
       const po = matches.filter((m) => m.stage === "playoff");
       return [
         { value: "overview", label: "Overview" },
+        // Shown once there's an announcement, and always to the host and event admins so they can post the first one.
+        ...(data.announcements.length || data.viewer.can_manage
+          ? [{ value: "announcements", label: `Announcements${data.announcements.length ? ` (${data.announcements.length})` : ""}` }] : []),
         { value: "teams", label: `${isSolo() ? "Players" : "Teams"} (${data.teams.length})${data.event.status === "registration" && (data.pending_teams || []).length ? ` · ${data.pending_teams.length} pending` : ""}` },
         ...(league && data.group_standings ? [{ value: "standings", label: "Standings" }] : []),
         ...(group.length ? [{ value: "schedule", label: league ? "Schedule" : "Bracket" }] : []),
@@ -737,6 +766,69 @@
       add.href = `/tournaments?minor_of=${event.id}`;
     }
 
+    // ---- Announcements: the host and event admins post them, everyone reads them (newest first) ----
+    let editingAnnouncement = null;
+    function announcementMeta(a) {
+      return el("div", { class: "muted small" },
+        a.author ? ["Posted by ", playerLink(a.author), " · "] : "Posted ",
+        formatDateTime(a.created_at), a.edited_at ? ` · edited ${formatDateTime(a.edited_at)}` : "");
+    }
+    function announcementItem(a) {
+      const manage = data.viewer.can_manage;
+      if (editingAnnouncement === a.id) {
+        const err = el("p", { class: "error", role: "alert" });
+        const title = el("input", { value: a.title, maxlength: "100", "aria-label": "Title" });
+        const body = el("textarea", { rows: "6", maxlength: "2000", "aria-label": "Announcement" });
+        body.value = a.body;
+        return el("li", { class: "announcement editing" },
+          el("div", { class: "field" }, title),
+          el("div", { class: "field" }, body),
+          el("div", { class: "row" },
+            el("button", { type: "button", class: "small", onclick: async () => {
+              err.textContent = "";
+              try {
+                await api(`/events/${data.event.id}/announcements/${a.id}`, { method: "PATCH", body: { title: title.value, body: body.value } });
+                editingAnnouncement = null;
+                await render();
+                alertBox("Announcement updated.");
+              } catch (e) { err.textContent = e.message; }
+            } }, "Save"),
+            el("button", { type: "button", class: "small secondary", onclick: () => { editingAnnouncement = null; renderAnnouncements(); } }, "Cancel")),
+          err);
+      }
+      return el("li", { class: "announcement", id: `announcement-${a.id}` },
+        el("div", { class: "announcement-head" },
+          el("h3", {}, a.title),
+          manage ? el("div", { class: "row" },
+            el("button", { type: "button", class: "small secondary", onclick: () => { editingAnnouncement = a.id; renderAnnouncements(); } }, "Edit"),
+            el("button", { type: "button", class: "small danger", onclick: () => {
+              if (confirm(`Delete the announcement "${a.title}"? Everyone stops seeing it.`))
+                act(() => api(`/events/${data.event.id}/announcements/${a.id}`, { method: "DELETE" }));
+            } }, "Delete")) : null),
+        announcementMeta(a),
+        el("p", { class: "announcement-body" }, a.body));
+    }
+    function renderAnnouncements() {
+      const list = data.announcements;
+      document.getElementById("announce-form-card").hidden = !data.viewer.can_manage;
+      document.getElementById("announcements").replaceChildren(...list.map(announcementItem));
+      document.getElementById("no-announcements").hidden = list.length > 0;
+      // Overview: the newest one, with a link to the rest.
+      const latest = document.getElementById("latest-announcement");
+      latest.hidden = !list.length;
+      if (list.length) {
+        const a = list[0];
+        const short = a.body.length > 280 ? `${a.body.slice(0, 280)}…` : a.body;
+        latest.replaceChildren(
+          el("div", { class: "announcement-head" },
+            el("h2", {}, "📣 ", a.title),
+            el("a", { href: "#announcements", class: "small", onclick: (e) => { e.preventDefault(); showTab("announcements"); history.replaceState(null, "", location.pathname + location.search + "#announcements"); } },
+              list.length > 1 ? `All ${list.length} announcements` : "Announcements")),
+          announcementMeta(a),
+          el("p", { class: "announcement-body" }, short));
+      }
+    }
+
     async function render() {
       const me = await getMe();
       renderNav(me);
@@ -805,6 +897,7 @@
       renderOverview();
       renderTeams();
       renderMinors();
+      renderAnnouncements();
       showTab(tab);
 
       document.getElementById("manage-card").hidden = !viewer.can_manage;
@@ -880,6 +973,23 @@
     document.getElementById("remove-event-logo").addEventListener("click", () => {
       if (confirm("Remove this event's logo?")) act(() => api(`/events/${encodeURIComponent(eventId)}/logo`, { method: "DELETE" }));
     });
+    const announceForm = document.getElementById("announce-form");
+    announceForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const err = announceForm.querySelector(".error");
+      err.textContent = "";
+      const btn = announceForm.querySelector("button[type=submit]");
+      btn.disabled = true;
+      try {
+        const r = await api(`/events/${data.event.id}/announcements`, { method: "POST",
+          body: { title: announceForm.elements.title.value, body: announceForm.elements.body.value, notify: announceForm.elements.notify.checked } });
+        announceForm.reset();
+        await render();
+        alertBox(r.notified ? `Announcement posted. ${r.notified} player${r.notified === 1 ? " was" : "s were"} notified.` : "Announcement posted.");
+      } catch (ex) { err.textContent = ex.message; }
+      btn.disabled = false;
+    });
+
     document.getElementById("approval-check").addEventListener("change", (e) =>
       act(() => api(`/events/${encodeURIComponent(eventId)}/signup-approval`, { method: "POST", body: { on: e.target.checked } })));
     document.getElementById("start").addEventListener("click", () => {

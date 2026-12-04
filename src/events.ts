@@ -10,6 +10,7 @@ import { dependents, doubleElimination, finalMatch, resolvePlayoffs, singleElimi
 import type { PMatch, PlanMatch } from "./playoffs";
 import { GAME_MODES } from "./rules";
 import { vetoSummary } from "./veto";
+import { listAnnouncements } from "./announcements";
 import { seriesForNewEvent, seriesInfo } from "./series";
 import { placements } from "./profiles";
 
@@ -732,6 +733,8 @@ events.get("/events/:id", async (c) => {
     checkin_windows: CHECKIN_WINDOWS,
     server_now: Date.now(),
     event_admins: admins.results,
+    // The host's announcements, newest first (the Announcements tab).
+    announcements: await listAnnouncements(db, event.id),
     teams,
     pending_teams: pendingRows.results,
     matches: matches.map(({ veto, report_maps, counter_maps, map_scores, ...m }) => ({
@@ -1795,6 +1798,7 @@ events.delete("/events/:id", requireUser, async (c) => {
     db.prepare("DELETE FROM event_signup_requests WHERE event_id = ?").bind(event.id),
     db.prepare("DELETE FROM event_players WHERE event_id = ?").bind(event.id),
     db.prepare("DELETE FROM images WHERE kind = 'event' AND ref_id = ?").bind(event.id),
+    db.prepare("DELETE FROM event_announcements WHERE event_id = ?").bind(event.id),
     // Its minor tournaments stay, as stand-alone tournaments.
     db.prepare("UPDATE events SET parent_event_id = NULL, league_teams_only = 0 WHERE parent_event_id = ?").bind(event.id),
     db.prepare("DELETE FROM events WHERE id = ?").bind(event.id),

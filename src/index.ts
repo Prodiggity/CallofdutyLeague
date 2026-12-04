@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
+import { announcements } from "./announcements";
 import { auth, loadUser, requireUser } from "./auth";
 import { admin } from "./admin";
 import { checkin, checkinTick } from "./checkin";
@@ -63,6 +64,7 @@ api.on("POST", "/teams/:id/invites", rateLimit("invites", 60, HOUR));
 api.on("POST", "/friends/requests", rateLimit("friend-requests", 30, HOUR));
 api.on("POST", "/scrims", rateLimit("scrims", 20, HOUR));
 api.on("POST", "/events", rateLimit("create-event", 20, HOUR));
+api.on("POST", "/events/:id/announcements", rateLimit("announcements", 30, HOUR));
 api.on("POST", ["/series", "/series/:id/seasons"], rateLimit("create-series", 20, HOUR));
 api.on("PUT", ["/me/avatar", "/teams/:id/logo", "/events/:id/logo", "/series/:id/logo"], rateLimit("uploads", 30, HOUR));
 api.on(["PUT", "POST"], ["/me/game-ids", "/auth/ign", "/auth/username"], rateLimit("ids", 20, HOUR));
@@ -77,6 +79,7 @@ api.route("/", profiles);
 api.route("/", scrims);
 api.route("/", rules);
 api.route("/", checkin);
+api.route("/", announcements);
 // Host series (a host's recurring league or tournament and its seasons).
 api.route("/", series);
 // Home page summary, rankings, seasons and site-wide search are public too.
