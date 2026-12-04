@@ -132,25 +132,41 @@ async function sponsorBar() {
   let list = [];
   try { list = (await api("/sponsors")).sponsors || []; } catch { return; }
   if (!list.length) return;
-  const item = (s, copy) => el("a", {
-    class: "sponsor-chip", href: s.url, target: "_blank", rel: "noopener sponsored", title: s.name,
-    ...(copy ? { tabindex: "-1", "aria-hidden": "true" } : {}),
-  }, s.logo_at ? el("img", { src: `/api/images/sponsor/${s.id}?v=${s.logo_at}`, alt: copy ? "" : s.name, loading: "lazy" }) : el("span", {}, s.name));
-  // Repeat short lists so one copy is wider than a phone or desktop screen, then add a second copy
-  // so the loop is seamless.
-  const set = [];
-  while (set.length < Math.max(10, list.length)) set.push(...list);
-  const first = set.map((s, i) => item(s, i >= list.length));
-  const second = set.map((s) => item(s, true));
-  const track = el("div", { class: "sponsor-track" }, ...first, ...second);
-  track.style.setProperty("--sponsor-speed", `${Math.max(20, set.length * 3.5)}s`);
+  const item = (s) => el("a", { class: "sponsor-chip", href: s.url, target: "_blank", rel: "noopener sponsored", title: s.name },
+    s.logo_at ? el("img", { src: `/api/images/sponsor/${s.id}?v=${s.logo_at}`, alt: s.name, loading: "lazy" }) : el("span", {}, s.name));
+  // Each logo appears once: the row slides left until the last logo leaves the bar, then comes back
+  // in from the right-hand edge. Distances are measured so the speed is the same on any screen.
+  const track = el("div", { class: "sponsor-track" }, ...list.map(item));
+  const viewport = el("div", { class: "sponsor-viewport" }, track);
+  const PX_PER_SECOND = 60;
+  let lastSize = "";
+  const fit = () => {
+    const view = viewport.clientWidth;
+    const width = track.scrollWidth;
+    if (!view || !width || `${view}x${width}` === lastSize) return;
+    lastSize = `${view}x${width}`;
+    const seconds = (view + width) / PX_PER_SECOND;
+    track.style.setProperty("--sponsor-from", `${view}px`);
+    track.style.setProperty("--sponsor-to", `${-width}px`);
+    track.style.setProperty("--sponsor-speed", `${seconds}s`);
+    // Start with the logos already showing from the left, not an empty bar.
+    track.style.animationDelay = `${-view / PX_PER_SECOND}s`;
+    track.style.animationName = "none";
+    void track.offsetWidth; // restart the animation with the new distances
+    track.style.animationName = "";
+  };
+  if (typeof ResizeObserver === "function") new ResizeObserver(fit).observe(track);
+  window.addEventListener("resize", fit);
+  // Logos load after the bar is drawn and change its width; measure again as each one arrives.
+  track.querySelectorAll("img").forEach((img) => img.addEventListener("load", fit));
   const bar = el("aside", { class: "sponsor-bar", "aria-label": "Our sponsors" },
     el("a", { class: "sponsor-bar-title", href: "/sponsors" }, "Sponsors"),
-    el("div", { class: "sponsor-viewport" }, track));
+    viewport);
   // Home page: right under the top menu. Every other page: at the bottom.
   const main = document.querySelector("main");
   if (location.pathname === "/" && main) { bar.classList.add("top"); main.before(bar); }
   else if (main) main.after(bar); else document.body.append(bar);
+  fit();
 }
 
 /** The site's own league tab ({ label, href } or null). The last answer is kept for this browser tab so the
