@@ -236,7 +236,8 @@ rankings.get("/home", async (c) => {
   const current = seasons.find((s) => s.ended_at === null) ?? null;
   const eventCols = `e.id, e.kind, e.name, e.status, e.starts_at, e.max_teams, e.best_of, e.team_size, e.game_mode, e.playoff_format,
     s.name AS season_name, (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
-    e.logo_at, e.series_id, (SELECT logo_at FROM series WHERE id = e.series_id) AS series_logo_at`;
+    e.logo_at, e.series_id, (SELECT logo_at FROM series WHERE id = e.series_id) AS series_logo_at,
+    (SELECT is_partner FROM users WHERE id = e.organizer_id) AS partner`;
   const [counts, upcoming, live, results, champions] = await Promise.all([
     db
       .prepare(
@@ -249,13 +250,13 @@ rankings.get("/home", async (c) => {
     db
       .prepare(
         `SELECT ${eventCols} FROM events e LEFT JOIN seasons s ON s.id = e.season_id WHERE e.status = 'registration'
-          ORDER BY e.starts_at IS NULL, e.starts_at, e.created_at DESC LIMIT 8`,
+          ORDER BY partner DESC, e.starts_at IS NULL, e.starts_at, e.created_at DESC LIMIT 8`,
       )
       .all(),
     db
       .prepare(
         `SELECT ${eventCols}, e.phase FROM events e LEFT JOIN seasons s ON s.id = e.season_id WHERE e.status = 'in_progress'
-          ORDER BY COALESCE(e.started_at, e.created_at) DESC LIMIT 8`,
+          ORDER BY partner DESC, COALESCE(e.started_at, e.created_at) DESC LIMIT 8`,
       )
       .all(),
     db
