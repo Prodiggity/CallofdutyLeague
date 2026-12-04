@@ -46,6 +46,9 @@ header.site nav { display: flex; gap: 12px; align-items: center; flex-wrap: wrap
 header.site nav a { color: var(--muted); text-decoration: none; }
 header.site nav a:hover { color: var(--text); }
 header.site nav a.button { color: var(--accent-ink); }
+/* The site's own league (set on the Admin page) stands out in the menu. */
+header.site nav a.nav-league { color: var(--accent); font-weight: 600; }
+header.site nav a.nav-league:hover { color: var(--text); }
 
 main { max-width: 880px; margin: 0 auto; padding: 24px 16px 64px; }
 

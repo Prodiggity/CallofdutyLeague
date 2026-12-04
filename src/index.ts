@@ -18,6 +18,7 @@ import { adminRules, rules } from "./rules";
 import { matches } from "./matches";
 import { rankings } from "./rankings";
 import { series } from "./series";
+import { siteMenu } from "./sitemenu";
 import { messages } from "./messages";
 import { teams } from "./teams";
 import { HOUR, MINUTE, rateLimit } from "./ratelimit";
@@ -78,6 +79,8 @@ api.route("/", images);
 api.route("/", profiles);
 api.route("/", scrims);
 api.route("/", rules);
+// The site's own league tab in the top menu (public).
+api.route("/", siteMenu);
 api.route("/", checkin);
 api.route("/", announcements);
 // Host series (a host's recurring league or tournament and its seasons).
