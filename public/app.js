@@ -294,6 +294,7 @@ async function showRules() {
         el("h2", { id: "rules-title" }, "CDL Rules"),
         el("button", { type: "button", class: "small secondary", "aria-label": "Close", onclick: () => dialog.close() }, "✕")),
       el("p", { class: "muted small", id: "rules-meta" }, "Loading…"),
+      el("p", { class: "ga-note small" }, "Teams must also follow the current CDL Gentlemen's Agreements (GAs). It is each team's responsibility to keep up with the current GAs."),
       el("div", { class: "rules-body", id: "rules-body" }));
     dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); });
     document.body.append(dialog);
