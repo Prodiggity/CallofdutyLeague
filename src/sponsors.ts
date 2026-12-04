@@ -3,8 +3,8 @@ import { sniff } from "./images";
 import type { AppEnv } from "./types";
 import { fail, readJson } from "./util";
 
-// Site sponsors. Everyone sees them on the Sponsors page and in the scrolling sponsor bar at the
-// bottom of every page; site admins add, edit, reorder and remove them (on the Sponsors page).
+// Site sponsors. Everyone sees them on the Sponsors page and in the scrolling sponsor bar under the
+// top menu; site admins add, edit, reorder and remove them (on the Sponsors page).
 // Logos are uploaded through images.ts (PUT /api/sponsors/:id/logo).
 
 export const MAX_SPONSOR_NAME = 60;
