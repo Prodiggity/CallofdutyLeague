@@ -665,9 +665,15 @@ details.perm-role[open] > summary { margin-bottom: 8px; }
 .perm-role .pill button.link { background: none; border: 0; padding: 0 2px; color: var(--muted); cursor: pointer; }
 
 /* Home page side banners: a column on the left of the content on wide screens, a row under it on phones. */
-main.has-banners { max-width: 1180px; }
+/* The column sits at the left edge of the screen; the main content keeps its usual width and stays
+   centred on the screen when there's room (the empty third column balances the banner column). */
+main.has-banners { max-width: none; }
 .home-layout { display: block; }
 main.has-banners .home-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); grid-template-areas: "banners main"; gap: 24px; align-items: start; }
+main.has-banners .home-main { width: 100%; max-width: 880px; margin: 0 auto; }
+@media (min-width: 1480px) {
+  main.has-banners .home-layout { grid-template-columns: 260px minmax(0, 1fr) 260px; grid-template-areas: "banners main ."; }
+}
 main.has-banners .home-main { grid-area: main; }
 main.has-banners .home-banners { grid-area: banners; }
 .home-banners { display: flex; flex-direction: column; gap: 14px; }
