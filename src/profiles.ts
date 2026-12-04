@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { REQUIRE_ACTIVISION_ID, isBanned, requireUser } from "./auth";
 import { friendState } from "./friends";
+import { isLive } from "./twitch";
 import type { AppEnv } from "./types";
 import { fail, readJson } from "./util";
 
@@ -121,7 +122,7 @@ profiles.get("/players/:username", async (c) => {
   const viewer = c.get("user");
   const p = await db
     .prepare(
-      `SELECT id, username, ign, avatar_at, created_at, bio, platform, play_role, twitch, youtube, x_handle, looking_for_team, banned_until, is_partner,
+      `SELECT id, username, ign, avatar_at, created_at, bio, platform, play_role, twitch, youtube, x_handle, looking_for_team, banned_until, is_partner, twitch_live_at,
               activision_id, psn_id, xbox_gamertag, battlenet_id, steam_id
          FROM users WHERE username = ?`,
     )
@@ -129,7 +130,7 @@ profiles.get("/players/:username", async (c) => {
     .first<{
       id: number; username: string; ign: string | null; avatar_at: number | null; created_at: number; bio: string | null;
       platform: string | null; play_role: string | null; twitch: string | null; youtube: string | null; x_handle: string | null;
-      looking_for_team: number; banned_until: number | null; is_partner: number;
+      looking_for_team: number; banned_until: number | null; is_partner: number; twitch_live_at: number | null;
     } & Record<GameIdKey, string | null>>();
   if (!p) return fail(c, 404, "Player not found.");
 
@@ -334,6 +335,8 @@ profiles.get("/players/:username", async (c) => {
       platform: p.platform ? PLATFORMS[p.platform as keyof typeof PLATFORMS] ?? null : null,
       play_role: p.play_role ? PLAY_ROLES[p.play_role as keyof typeof PLAY_ROLES] ?? null : null,
       socials: { twitch: p.twitch, youtube: p.youtube, x: p.x_handle },
+      // Live on Twitch right now (null when the site can't tell: no Twitch app keys).
+      twitch_live: p.twitch ? isLive(c.env, p.twitch_live_at) : null,
       // Only the IDs they've filled in, in the order of GAME_IDS, with their labels.
       game_ids: GAME_ID_KEYS.filter((k) => p[k]).map((k) => ({ key: k, label: GAME_IDS[k].label, value: p[k] })),
       looking_for_team: !!p.looking_for_team,
@@ -364,10 +367,10 @@ profiles.get("/players/:username", async (c) => {
 // ---- Your own profile details, for the Settings page ----
 profiles.get("/me/profile", requireUser, async (c) => {
   const user = c.get("user")!;
-  const row = await c.env.DB.prepare("SELECT bio, platform, play_role, twitch, youtube, x_handle, looking_for_team, show_online FROM users WHERE id = ?")
+  const row = await c.env.DB.prepare("SELECT bio, platform, play_role, twitch, twitch_embed, youtube, x_handle, looking_for_team, show_online FROM users WHERE id = ?")
     .bind(user.id)
     .first<Record<string, unknown>>();
-  return c.json({ profile: { ...row, looking_for_team: !!row?.looking_for_team, show_online: !!row?.show_online }, platforms: PLATFORMS, play_roles: PLAY_ROLES });
+  return c.json({ profile: { ...row, looking_for_team: !!row?.looking_for_team, show_online: !!row?.show_online, twitch_embed: !!row?.twitch_embed }, platforms: PLATFORMS, play_roles: PLAY_ROLES });
 });
 
 profiles.put("/me/profile", requireUser, async (c) => {
@@ -391,12 +394,16 @@ profiles.put("/me/profile", requireUser, async (c) => {
     if (v && !HANDLE[key].re.test(v)) return fail(c, 400, HANDLE[key].help);
     handles[key] = v || null;
   }
+  // A new Twitch name starts as offline until the next check with Twitch.
   await c.env.DB.prepare(
-    `UPDATE users SET bio = ?, platform = ?, play_role = ?, twitch = ?, youtube = ?, x_handle = ?, looking_for_team = ?,
-       show_online = COALESCE(?, show_online) WHERE id = ?`,
+    `UPDATE users SET bio = ?1, platform = ?2, play_role = ?3,
+       twitch_live_at = CASE WHEN lower(COALESCE(twitch, '')) = lower(COALESCE(?4, '')) THEN twitch_live_at END,
+       twitch = ?4, youtube = ?5, x_handle = ?6, looking_for_team = ?7,
+       show_online = COALESCE(?8, show_online), twitch_embed = COALESCE(?9, twitch_embed) WHERE id = ?10`,
   )
     .bind(bio, platform, playRole, handles.twitch, handles.youtube, handles.x_handle, body.looking_for_team === true ? 1 : 0,
-      typeof body.show_online === "boolean" ? Number(body.show_online) : null, user.id)
+      typeof body.show_online === "boolean" ? Number(body.show_online) : null,
+      typeof body.twitch_embed === "boolean" ? Number(body.twitch_embed) : null, user.id)
     .run();
   return c.json({ ok: true });
 });

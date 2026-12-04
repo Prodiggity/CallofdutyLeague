@@ -455,3 +455,10 @@ async function botInviteBox(box, text) {
     el("p", { class: "muted small" }, text),
     el("a", { class: "button small secondary", href: url, target: "_blank", rel: "noopener" }, "Add our bot to your Discord server"));
 }
+
+/** Twitch's player for a channel (Twitch needs this site's address as "parent"). Only allowed Twitch names reach here. */
+function twitchPlayer(channel, { autoplay = false } = {}) {
+  const src = `https://player.twitch.tv/?channel=${encodeURIComponent(channel)}&parent=${encodeURIComponent(location.hostname)}&muted=true&autoplay=${autoplay}`;
+  return el("div", { class: "twitch-frame" },
+    el("iframe", { src, title: `${channel} on Twitch`, allowfullscreen: true, loading: "lazy", referrerpolicy: "strict-origin-when-cross-origin" }));
+}

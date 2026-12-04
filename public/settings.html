@@ -83,6 +83,7 @@
             <input id="x_handle" name="x_handle" maxlength="60" placeholder="@yourname" autocomplete="off">
           </div>
         </div>
+        <label class="check"><input type="checkbox" id="twitch_embed" name="twitch_embed"> Let the site feature my Twitch stream on the home page while I'm live (needs your Twitch name above)</label>
         <label class="check"><input type="checkbox" id="looking_for_team" name="looking_for_team"> Looking for a team (lists you on the <a href="/free-agents">Free Agents</a> page and shows a badge on your profile)</label>
         <label class="check"><input type="checkbox" id="show_online" name="show_online"> Show friends when I'm online (switch off and your <a href="/friends">friends</a> always see you as "Offline")</label>
         <button type="submit" style="margin-top:12px">Save profile</button>
@@ -262,6 +263,7 @@
       for (const id of ["bio", "twitch", "youtube", "x_handle"]) document.getElementById(id).value = profile[id] || "";
       document.getElementById("looking_for_team").checked = profile.looking_for_team;
       document.getElementById("show_online").checked = profile.show_online;
+      document.getElementById("twitch_embed").checked = profile.twitch_embed;
     }
     handleForm(profileForm, async (f) => {
       document.getElementById("profile-notice").textContent = "";
@@ -269,6 +271,7 @@
         bio: f.bio, platform: f.platform, play_role: f.play_role, twitch: f.twitch, youtube: f.youtube, x_handle: f.x_handle,
         looking_for_team: document.getElementById("looking_for_team").checked,
         show_online: document.getElementById("show_online").checked,
+        twitch_embed: document.getElementById("twitch_embed").checked,
       } });
       document.getElementById("profile-notice").textContent = "Profile saved.";
     });
