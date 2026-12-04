@@ -61,27 +61,6 @@
       </details>
     </div>
 
-    <div class="card" id="menu-card">
-      <h2>League tab in the top menu</h2>
-      <p class="muted">Add the site's own league to the top menu for everyone, phone menu included. Pick a league series to always open its series page,
-        which shows the current season and moves on by itself when you start the next one. Or pick a single league that isn't in a series.</p>
-      <form id="menu-form" novalidate>
-        <div class="field">
-          <label for="menu-target">League</label>
-          <select id="menu-target"></select>
-        </div>
-        <div class="field">
-          <label for="menu-label">Menu name (optional)</label>
-          <input id="menu-label" maxlength="24" placeholder="Uses the league's name if left empty">
-        </div>
-        <div class="row">
-          <button type="submit">Save menu tab</button>
-        </div>
-        <p class="muted small" id="menu-updated"></p>
-        <p class="error" role="alert" id="menu-error"></p>
-      </form>
-    </div>
-
     <div class="card" id="rules-card">
       <h2>CDL rules</h2>
       <p class="muted">What players see under "CDL Rules" on the Leagues, Tournaments and event pages. When the CDL publishes new competitive settings, copy the changes in here.
@@ -101,6 +80,27 @@
         </div>
         <p class="muted small" id="rules-updated"></p>
         <p class="error" role="alert" id="rules-error"></p>
+      </form>
+    </div>
+
+    <div class="card" id="menu-card">
+      <h2>League tab in the top menu</h2>
+      <p class="muted">Add the site's own league to the top menu for everyone, phone menu included. Pick a league series to always open its series page,
+        which shows the current season and moves on by itself when you start the next one. Or pick a single league that isn't in a series.</p>
+      <form id="menu-form" novalidate>
+        <div class="field">
+          <label for="menu-target">League</label>
+          <select id="menu-target"></select>
+        </div>
+        <div class="field">
+          <label for="menu-label">Menu name (optional)</label>
+          <input id="menu-label" maxlength="24" placeholder="Uses the league's name if left empty">
+        </div>
+        <div class="row">
+          <button type="submit">Save menu tab</button>
+        </div>
+        <p class="muted small" id="menu-updated"></p>
+        <p class="error" role="alert" id="menu-error"></p>
       </form>
     </div>
 
@@ -330,40 +330,6 @@
     })();
     document.getElementById("search").addEventListener("input", draw);
 
-    // ---- League tab in the top menu ----
-    async function loadSiteMenu() {
-      const { current, series, leagues } = await api("/admin/site-menu");
-      const hostText = (x) => (x.is_owner ? " (yours)" : ` (hosted by ${x.host})`);
-      const select = document.getElementById("menu-target");
-      select.replaceChildren(
-        el("option", { value: "" }, "No extra tab"),
-        series.length ? el("optgroup", { label: "League series (follows the current season)" },
-          ...series.map((s) => el("option", { value: `series:${s.id}` }, s.name + hostText(s)))) : null,
-        leagues.length ? el("optgroup", { label: "Single leagues" },
-          ...leagues.map((l) => el("option", { value: `event:${l.id}` }, l.name + hostText(l)))) : null,
-      );
-      select.value = current?.series_id ? `series:${current.series_id}` : current?.event_id ? `event:${current.event_id}` : "";
-      if (!select.value) select.value = ""; // the saved league was deleted
-      document.getElementById("menu-label").value = current?.label || "";
-      document.getElementById("menu-updated").textContent = current?.updated_at
-        ? `Last changed ${formatDateTime(current.updated_at)} by ${current.updated_by || "unknown"}.` : "";
-    }
-    document.getElementById("menu-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const box = document.getElementById("menu-error");
-      box.textContent = "";
-      try {
-        const target = document.getElementById("menu-target").value;
-        await api("/admin/site-menu", { method: "PUT", body: { target, label: document.getElementById("menu-label").value } });
-        await loadSiteMenu();
-        try { sessionStorage.removeItem("siteTab"); } catch { /* storage blocked */ }
-        siteTabChecked = false;
-        renderNav(await getMe());
-        pageNotice.textContent = target ? "Menu tab saved. Everyone now sees it in the top menu." : "Menu tab removed.";
-      } catch (err) { box.textContent = err.message; }
-    });
-    getMe().then((me) => { if (me?.user.is_admin) loadSiteMenu().catch((err) => { pageError.textContent = err.message; }); });
-
     async function loadRules() {
       const { rules } = await api("/rules");
       document.getElementById("rules-source").value = rules.source_url;
@@ -443,6 +409,40 @@
         await load();
       } catch (err) { box.textContent = err.message; }
     });
+
+    // ---- League tab in the top menu ----
+    async function loadSiteMenu() {
+      const { current, series, leagues } = await api("/admin/site-menu");
+      const hostText = (x) => (x.is_owner ? " (yours)" : ` (hosted by ${x.host})`);
+      const select = document.getElementById("menu-target");
+      select.replaceChildren(
+        el("option", { value: "" }, "No extra tab"),
+        series.length ? el("optgroup", { label: "League series (follows the current season)" },
+          ...series.map((s) => el("option", { value: `series:${s.id}` }, s.name + hostText(s)))) : null,
+        leagues.length ? el("optgroup", { label: "Single leagues" },
+          ...leagues.map((l) => el("option", { value: `event:${l.id}` }, l.name + hostText(l)))) : null,
+      );
+      select.value = current?.series_id ? `series:${current.series_id}` : current?.event_id ? `event:${current.event_id}` : "";
+      if (!select.value) select.value = ""; // the saved league was deleted
+      document.getElementById("menu-label").value = current?.label || "";
+      document.getElementById("menu-updated").textContent = current?.updated_at
+        ? `Last changed ${formatDateTime(current.updated_at)} by ${current.updated_by || "unknown"}.` : "";
+    }
+    document.getElementById("menu-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const box = document.getElementById("menu-error");
+      box.textContent = "";
+      try {
+        const target = document.getElementById("menu-target").value;
+        await api("/admin/site-menu", { method: "PUT", body: { target, label: document.getElementById("menu-label").value } });
+        await loadSiteMenu();
+        try { sessionStorage.removeItem("siteTab"); } catch { /* storage blocked */ }
+        siteTabChecked = false;
+        renderNav(await getMe());
+        pageNotice.textContent = target ? "Menu tab saved. Everyone now sees it in the top menu." : "Menu tab removed.";
+      } catch (err) { box.textContent = err.message; }
+    });
+    getMe().then((me) => { if (me?.user.is_admin) loadSiteMenu().catch((err) => { pageError.textContent = err.message; }); });
   </script>
 </body>
 </html>

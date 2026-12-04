@@ -3,10 +3,10 @@ import type { Context } from "hono";
 import { deleteAccount } from "./accounts";
 import { ADMIN_RESET_HOURS, PERMANENT_BAN, banLength, isBanned, makeToken } from "./auth";
 import { emailEnabled } from "./email";
+import { adminSiteMenu } from "./sitemenu";
 import type { AppEnv, User } from "./types";
 import { adminRules } from "./rules";
 import { adminSeasons } from "./rankings";
-import { adminSiteMenu } from "./sitemenu";
 import { fail, readJson } from "./util";
 
 // Admin-only tools. Admins can see every player, approve hosts, ban and delete players, and ban emails.
@@ -31,6 +31,9 @@ admin.use("*", async (c, next) => {
   if (!c.get("user")?.is_admin) return fail(c, 403, "Admins only.");
   await next();
 });
+
+// The site's own league tab in the top menu.
+admin.route("/", adminSiteMenu);
 
 function canManageAdmins(user: User) {
   return user.is_owner || ADMINS_MANAGED_BY === "admins";
@@ -297,5 +300,3 @@ admin.post("/reports/:messageId", async (c) => {
 // ---- CDL rules shown in the "CDL Rules" pop-up ----
 admin.route("/", adminRules);
 admin.route("/", adminSeasons);
-// The site's own league tab in the top menu.
-admin.route("/", adminSiteMenu);
