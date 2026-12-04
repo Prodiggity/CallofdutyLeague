@@ -644,3 +644,7 @@ footer.site p { margin: 0; }
 .button:not(.secondary) .count { background: var(--accent-ink); color: var(--accent); }
 .tabs button.active .count { background: var(--accent-ink); color: var(--accent); }
 #msg-tabs { margin-top: 12px; }
+.badge.staff { background: var(--accent); color: var(--accent-ink); white-space: nowrap; vertical-align: middle; }
+.badge.role-badge { white-space: nowrap; vertical-align: middle; }
+.sponsor-admin li > .app-offer { flex-basis: 100%; }
+#panel .tabs.sub { margin-top: 12px; }

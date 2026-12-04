@@ -6,6 +6,7 @@ import { emailEnabled } from "./email";
 import { adminSiteMenu } from "./sitemenu";
 import { adminSponsors } from "./sponsors";
 import { adminSitePages } from "./sitepages";
+import { adminApply } from "./apply";
 import { adminTwitch } from "./twitch";
 import type { AppEnv, User } from "./types";
 import { adminRules } from "./rules";
@@ -40,6 +41,8 @@ admin.route("/", adminSiteMenu);
 admin.route("/", adminSponsors);
 // Footer pages: About text, Contact Us messages and Apply applications.
 admin.route("/", adminSitePages);
+// Apply page: applications (admins), options and staff roles (owner only).
+admin.route("/", adminApply);
 // Twitch: this week's featured stream.
 admin.route("/", adminTwitch);
 
@@ -64,13 +67,13 @@ admin.get("/users", async (c) => {
   const [rows, emails] = await Promise.all([
     db
       .prepare(
-        `SELECT u.id, u.username, u.email, u.created_at, u.can_host_leagues, u.can_host_tournaments, u.is_partner, u.is_admin, u.is_owner, u.banned_until, u.ban_reason, u.email_verified_at, u.activision_id,
+        `SELECT u.id, u.username, u.email, u.created_at, u.can_host_leagues, u.can_host_tournaments, u.is_partner, u.is_caster, u.staff_role_id, u.is_admin, u.is_owner, u.banned_until, u.ban_reason, u.email_verified_at, u.activision_id,
                 (SELECT COUNT(*) FROM team_members m WHERE m.user_id = u.id) AS team_count,
                 (SELECT COUNT(*) FROM events e WHERE e.organizer_id = u.id) AS event_count
            FROM users u
           ORDER BY u.created_at DESC`,
       )
-      .all<{ id: number; can_host_leagues: number; can_host_tournaments: number; is_partner: number; is_admin: number; is_owner: number; banned_until: number | null; email_verified_at: number | null }>(),
+      .all<{ id: number; can_host_leagues: number; can_host_tournaments: number; is_partner: number; is_caster: number; is_admin: number; is_owner: number; banned_until: number | null; email_verified_at: number | null }>(),
     db.prepare("SELECT email, reason, banned_by, created_at FROM banned_emails ORDER BY created_at DESC").all(),
   ]);
   const user = c.get("user")!;
@@ -80,6 +83,7 @@ admin.get("/users", async (c) => {
       can_host_leagues: !!u.can_host_leagues,
       can_host_tournaments: !!u.can_host_tournaments,
       is_partner: !!u.is_partner,
+      is_caster: !!u.is_caster,
       is_admin: !!u.is_admin,
       is_owner: !!u.is_owner,
       banned_until: isBanned(u.banned_until) ? u.banned_until : null,

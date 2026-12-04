@@ -20,6 +20,7 @@ import { rankings } from "./rankings";
 import { series } from "./series";
 import { siteMenu } from "./sitemenu";
 import { sitePages } from "./sitepages";
+import { apply } from "./apply";
 import { sponsors } from "./sponsors";
 import { messages } from "./messages";
 import { teams } from "./teams";
@@ -73,7 +74,7 @@ api.on("POST", ["/series", "/series/:id/seasons"], rateLimit("create-series", 20
 api.on("PUT", ["/me/avatar", "/teams/:id/logo", "/events/:id/logo", "/series/:id/logo", "/sponsors/:id/logo"], rateLimit("uploads", 30, HOUR));
 api.on("POST", "/sponsor-applications", rateLimit("sponsor-applications", 10, HOUR, "ip"));
 api.on("POST", "/contact", rateLimit("contact", 5, HOUR, "ip"));
-api.on("POST", "/host-applications", rateLimit("host-applications", 10, HOUR));
+api.on("POST", "/applications", rateLimit("applications", 10, HOUR));
 api.on(["PUT", "POST"], ["/me/game-ids", "/auth/ign", "/auth/username"], rateLimit("ids", 20, HOUR));
 
 api.route("/auth", auth);
@@ -91,6 +92,7 @@ api.route("/", siteMenu);
 api.route("/", sponsors);
 // Footer pages: About, Contact Us and Apply (public; applying needs a login, checked there).
 api.route("/", sitePages);
+api.route("/", apply);
 api.route("/", checkin);
 api.route("/", announcements);
 // Host series (a host's recurring league or tournament and its seasons).

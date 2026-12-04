@@ -19,8 +19,8 @@ We are a home for amateur Call of Duty players who want real competition: league
 - Set up scrims with the Scrim Finder
 - Build your record, trophies and ranking
 
-# Want to run events?
-Apply to host leagues or tournaments from the Apply page, linked at the bottom of every page.
+# Want to get involved?
+Join the staff, host your own events, become a partner, cast matches or sponsor us. See the Apply page, linked at the bottom of every page.
 
 # Questions?
 Send us a message from the Contact Us page and an admin will get back to you.
@@ -44,16 +44,38 @@ CREATE TABLE contact_messages (
 );
 CREATE INDEX contact_messages_created ON contact_messages(created_at);
 
--- Applications to host events ('host': leagues and/or tournaments) or to become a partnered host
--- ('partner'). Logged-in players only, one waiting application of each kind per player. Approve
--- ticks the matching rights on the player (as in the Admin page's Manage panel); either answer
--- notifies the player and removes the application.
-CREATE TABLE host_applications (
+-- Apply page. The site owner turns each kind of application on or off (sponsor applications use the
+-- existing "Become a sponsor" form on the Sponsors page) and makes the Staff roles people can apply for.
+CREATE TABLE apply_options (
+  kind    TEXT PRIMARY KEY CHECK (kind IN ('staff', 'host', 'partner', 'caster', 'sponsor')),
+  enabled INTEGER NOT NULL DEFAULT 1
+);
+INSERT INTO apply_options (kind, enabled) VALUES ('staff', 1), ('host', 1), ('partner', 1), ('caster', 1), ('sponsor', 1);
+
+-- Staff roles the owner creates (e.g. Moderator). A staff member's profile badge shows their role.
+-- "open" = listed on the Apply page's Staff tab for people to apply for.
+CREATE TABLE staff_roles (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  open       INTEGER NOT NULL DEFAULT 1,
+  position   INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+
+-- A player's staff role (badge on their profile) and caster status (Caster badge).
+ALTER TABLE users ADD COLUMN staff_role_id INTEGER REFERENCES staff_roles(id) ON DELETE SET NULL;
+ALTER TABLE users ADD COLUMN is_caster INTEGER NOT NULL DEFAULT 0;
+
+-- Applications from the Apply page (logged-in players only, one waiting application of each kind
+-- per player). Approve gives the player what they asked for (staff role, hosting rights, partner or
+-- caster); either answer notifies the player and removes the application.
+CREATE TABLE applications (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  kind        TEXT NOT NULL CHECK (kind IN ('host', 'partner')),
-  leagues     INTEGER NOT NULL DEFAULT 0,
-  tournaments INTEGER NOT NULL DEFAULT 0,
+  kind        TEXT NOT NULL CHECK (kind IN ('staff', 'host', 'partner', 'caster')),
+  role_id     INTEGER REFERENCES staff_roles(id) ON DELETE CASCADE,  -- staff: the role applied for
+  leagues     INTEGER NOT NULL DEFAULT 0,                             -- host: wants to host leagues
+  tournaments INTEGER NOT NULL DEFAULT 0,                             -- host: wants to host tournaments
   about       TEXT NOT NULL,
   links       TEXT NOT NULL DEFAULT '',
   discord     TEXT NOT NULL DEFAULT '',

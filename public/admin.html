@@ -65,10 +65,12 @@
 
     <div class="card" id="footer-card">
       <h2>Footer pages</h2>
-      <p class="muted">The footer at the bottom of every page links to Contact Us, About and Apply.</p>
+      <p class="muted">The footer at the bottom of every page links to Contact Us, About and Apply. Staff, Host, Partner and Caster applications are answered on the Apply page;
+        the site owner turns application types on or off and makes Staff roles on its Edit tab.</p>
       <div class="row">
         <a class="button small" href="/contact?tab=messages">Contact messages <span class="count" id="contact-count"></span></a>
         <a class="button small secondary" href="/about?tab=edit">Edit About page</a>
+        <a class="button small" href="/apply?tab=applications">Applications <span class="count" id="apply-count"></span></a>
       </div>
     </div>
 
@@ -182,6 +184,29 @@
           ? "Can host leagues and tournaments while a partner."
           : "Hosts leagues and tournaments, with a Partner badge and events listed first.")));
 
+      // Caster badge (from the Apply page, or set here).
+      parts.push(el("div", { class: "row" },
+        el("strong", {}, "Caster:"),
+        el("label", { class: "check", style: "margin:0" },
+          el("input", { type: "checkbox", checked: u.is_caster, onchange: (e) =>
+            act(() => api(`/admin/users/${u.id}/caster`, { method: "POST", body: { is_caster: e.target.checked } }),
+              e.target.checked ? `${u.username} is now a caster.` : `${u.username} is no longer a caster.`) }),
+          "Caster badge on their profile")));
+
+      // Staff role (badge on their profile). Only the owner gives or removes staff roles.
+      if (v.is_owner) {
+        const select = el("select", { "aria-label": `Staff role for ${u.username}`, style: "width:auto" },
+          el("option", { value: "" }, "Not staff"),
+          ...staffRoles.map((r) => el("option", { value: r.id, selected: u.staff_role_id === r.id }, r.name)));
+        select.addEventListener("change", () => {
+          const role = staffRoles.find((r) => String(r.id) === select.value);
+          act(() => api(`/admin/apply-settings/users/${u.id}/staff`, { method: "POST", body: { role_id: role ? role.id : null } }),
+            role ? `${u.username} is now ${role.name}.` : `${u.username} is no longer on the staff.`);
+        });
+        parts.push(el("div", { class: "row" }, el("strong", {}, "Staff:"), select,
+          staffRoles.length ? null : el("span", { class: "muted small" }, el("a", { href: "/apply?tab=edit" }, "Make staff roles"), " on the Apply page first.")));
+      }
+
       // Hosting rights, separately for leagues and tournaments (admins can always host both).
       if (!u.is_admin) {
         parts.push(el("div", { class: "row" },
@@ -293,8 +318,11 @@
           } }, "Remove ban"))));
     }
 
+    let staffRoles = [];
     async function load() {
-      data = await api("/admin/users");
+      const [d, a] = await Promise.all([api("/admin/users"), api("/apply").catch(() => ({ roles: [] }))]);
+      data = d;
+      staffRoles = a.roles || [];
       draw();
       await loadReports();
     }
@@ -431,7 +459,7 @@
     }
     document.getElementById("twitch-repick").addEventListener("click", () => twitchAction("/admin/twitch/repick", "Picked a new featured stream for this week."));
     document.getElementById("twitch-check").addEventListener("click", () => twitchAction("/admin/twitch/check", "Checked Twitch."));
-    getMe().then((me) => { if (me?.user.is_admin) api("/admin/footer-counts").then((n) => { document.getElementById("contact-count").textContent = n.contact ? String(n.contact) : ""; }).catch(() => {}); });
+    getMe().then((me) => { if (me?.user.is_admin) api("/admin/footer-counts").then((n) => { document.getElementById("contact-count").textContent = n.contact ? String(n.contact) : ""; document.getElementById("apply-count").textContent = n.applications ? String(n.applications) : ""; }).catch(() => {}); });
     getMe().then((me) => { if (me?.user.is_admin) api("/admin/twitch").then(drawTwitch).catch((err) => { pageError.textContent = err.message; }); });
   </script>
 </body>

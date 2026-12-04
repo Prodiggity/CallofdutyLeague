@@ -96,7 +96,10 @@
       $("ign").textContent = p.ign ? `In-game: ${p.ign}` : "No in-game name yet";
       $("badges").replaceChildren(...[
         p.twitch_live ? el("a", { class: "pill on-air", href: `https://twitch.tv/${encodeURIComponent(p.socials.twitch)}`, target: "_blank", rel: "noopener noreferrer nofollow", title: "Live on Twitch now" }, "● LIVE") : null,
+        p.staff_role ? el("span", { class: "badge staff", style: "margin-left:0", title: `Site staff: ${p.staff_role}` }, p.staff_role) : null,
         p.partner ? el("span", { class: "badge partner", style: "margin-left:0", title: "Partnered host: runs leagues and tournaments on this site" }, "★ Partner") : null,
+        p.host ? el("span", { class: "badge alt role-badge", style: "margin-left:0", title: "Approved to host leagues or tournaments on this site" }, "Host") : null,
+        p.caster ? el("span", { class: "badge alt role-badge", style: "margin-left:0", title: "Caster on this site" }, "🎙 Caster") : null,
         p.looking_for_team ? el("a", { class: "pill open", href: "/free-agents" }, "Looking for team") : null,
         p.platform ? el("span", { class: "pill" }, p.platform) : null,
         p.play_role ? el("span", { class: "pill" }, p.play_role) : null,

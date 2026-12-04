@@ -123,7 +123,8 @@ profiles.get("/players/:username", async (c) => {
   const p = await db
     .prepare(
       `SELECT id, username, ign, avatar_at, created_at, bio, platform, play_role, twitch, youtube, x_handle, looking_for_team, banned_until, is_partner, twitch_live_at,
-              activision_id, psn_id, xbox_gamertag, battlenet_id, steam_id
+              activision_id, psn_id, xbox_gamertag, battlenet_id, steam_id, is_caster, can_host_leagues, can_host_tournaments,
+              (SELECT name FROM staff_roles r WHERE r.id = users.staff_role_id) AS staff_role
          FROM users WHERE username = ?`,
     )
     .bind(c.req.param("username"))
@@ -131,6 +132,7 @@ profiles.get("/players/:username", async (c) => {
       id: number; username: string; ign: string | null; avatar_at: number | null; created_at: number; bio: string | null;
       platform: string | null; play_role: string | null; twitch: string | null; youtube: string | null; x_handle: string | null;
       looking_for_team: number; banned_until: number | null; is_partner: number; twitch_live_at: number | null;
+      is_caster: number; can_host_leagues: number; can_host_tournaments: number; staff_role: string | null;
     } & Record<GameIdKey, string | null>>();
   if (!p) return fail(c, 404, "Player not found.");
 
@@ -341,6 +343,10 @@ profiles.get("/players/:username", async (c) => {
       game_ids: GAME_ID_KEYS.filter((k) => p[k]).map((k) => ({ key: k, label: GAME_IDS[k].label, value: p[k] })),
       looking_for_team: !!p.looking_for_team,
       partner: !!p.is_partner, // partnered host
+      // Apply page badges: staff role name, Caster, and Host (approved hosts who aren't partners).
+      staff_role: p.staff_role,
+      caster: !!p.is_caster,
+      host: !p.is_partner && (!!p.can_host_leagues || !!p.can_host_tournaments),
       banned: isBanned(p.banned_until), // the reason stays private
     },
     teams,
