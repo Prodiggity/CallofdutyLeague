@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Contact Us · CoD Amateur League</title>
+  <meta name="description" content="Send a message to the CoD Amateur League admins.">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main>
+    <h1>Contact Us</h1>
+    <p class="error" id="page-error" role="alert"></p>
+    <p class="notice" id="page-notice"></p>
+
+    <div class="tabs" id="tabs" role="tablist" hidden>
+      <button class="small secondary active" data-tab="form" role="tab" type="button">Contact us</button>
+      <button class="small secondary" data-tab="messages" role="tab" type="button">Messages <span class="count" id="msg-count"></span></button>
+    </div>
+
+    <section id="tab-form">
+      <div class="card" id="form-card">
+        <p class="muted" style="margin-top:0">Questions, problems, ideas or feedback? Send the site admins a message and we'll reply by email
+          (or Discord, if you add it). For a problem in a match, contact that event's host first from the match page.</p>
+        <form id="contact-form" novalidate>
+          <div class="grid-2">
+            <div class="field">
+              <label for="c-name">Your name</label>
+              <input id="c-name" name="name" maxlength="60" required autocomplete="name">
+            </div>
+            <div class="field">
+              <label for="c-email">Email (so we can reply)</label>
+              <input id="c-email" name="email" type="email" maxlength="254" required autocomplete="email">
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="c-topic">What is it about?</label>
+              <select id="c-topic" name="topic" required><option value="">Choose…</option></select>
+            </div>
+            <div class="field">
+              <label for="c-discord">Discord username (optional)</label>
+              <input id="c-discord" name="discord" maxlength="40">
+            </div>
+          </div>
+          <div class="field">
+            <label for="c-message">Message</label>
+            <textarea id="c-message" name="message" rows="7" maxlength="3000" required></textarea>
+          </div>
+          <button type="submit">Send message</button>
+          <p class="error" role="alert"></p>
+        </form>
+      </div>
+      <div class="card" id="sent-card" hidden>
+        <h2 style="margin-top:0">Message sent</h2>
+        <p>Thanks! The admins will get back to you as soon as they can.</p>
+        <button type="button" class="secondary small" id="send-another">Send another message</button>
+      </div>
+    </section>
+
+    <section id="tab-messages" hidden>
+      <div class="card">
+        <p class="muted small" style="margin-top:0">Messages sent with the Contact Us form. Reply by email (or Discord) yourself, then mark the message handled.
+          Every admin sees the same list and gets a dashboard notification for each new message.</p>
+        <div class="tabs sub" id="msg-tabs">
+          <button class="small secondary active" data-sub="waiting" type="button">Waiting <span class="count" id="waiting-count"></span></button>
+          <button class="small secondary" data-sub="handled" type="button">Handled</button>
+        </div>
+        <ul class="list sponsor-admin" id="msg-list"></ul>
+        <p class="muted" id="msg-empty" hidden></p>
+      </div>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const say = (text) => { $("page-error").textContent = ""; $("page-notice").textContent = text; };
+    const oops = (err) => { $("page-notice").textContent = ""; $("page-error").textContent = err.message; };
+    let me = null;
+    let topics = {};
+    let messages = [];
+    let sub = "waiting";
+
+    handleForm($("contact-form"), async (data) => {
+      await api("/contact", { method: "POST", body: data });
+      $("c-message").value = "";
+      $("c-topic").value = "";
+      $("form-card").hidden = true;
+      $("sent-card").hidden = false;
+    });
+    $("send-another").addEventListener("click", () => {
+      $("sent-card").hidden = true;
+      $("form-card").hidden = false;
+    });
+
+    function drawMessages() {
+      const waiting = messages.filter((m) => !m.handled_at);
+      $("msg-count").textContent = waiting.length ? String(waiting.length) : "";
+      $("waiting-count").textContent = waiting.length ? String(waiting.length) : "";
+      const shown = messages.filter((m) => (sub === "waiting") === !m.handled_at);
+      $("msg-empty").hidden = shown.length > 0;
+      $("msg-empty").textContent = sub === "waiting" ? "No messages waiting." : "No handled messages yet.";
+      $("msg-list").replaceChildren(...shown.map((m) => el("li", { class: `contact-msg${m.handled_at ? " handled" : ""}` },
+        el("div", { class: "info" },
+          el("strong", {}, topics[m.topic] || m.topic), " · ", m.name,
+          el("div", { class: "small muted" },
+            el("a", { href: `mailto:${m.email}` }, m.email),
+            m.discord ? ` · Discord: ${m.discord}` : "",
+            m.username ? [" · Player: ", playerLink(m.username)] : "",
+            ` · ${formatDateTime(m.created_at)}`,
+            m.handled_at ? ` · Handled by ${m.handled_by || "an admin"} ${formatDateTime(m.handled_at)}` : "")),
+        el("div", { class: "row" },
+          el("button", { type: "button", class: "small" + (m.handled_at ? " secondary" : ""), onclick: async () => {
+            try {
+              await api(`/admin/contact-messages/${m.id}/handled`, { method: "POST", body: { handled: !m.handled_at } });
+              await loadMessages();
+              say(m.handled_at ? "Moved back to Waiting." : "Marked handled.");
+            } catch (err) { oops(err); }
+          } }, m.handled_at ? "Move back to waiting" : "Mark handled"),
+          el("button", { type: "button", class: "small danger", onclick: async () => {
+            if (!confirm(`Delete this message from ${m.name}? This can't be undone.`)) return;
+            try {
+              await api(`/admin/contact-messages/${m.id}`, { method: "DELETE" });
+              await loadMessages();
+              say("Message deleted.");
+            } catch (err) { oops(err); }
+          } }, "Delete")),
+        el("p", { class: "app-offer" }, m.message))));
+    }
+
+    async function loadMessages() {
+      const data = await api("/admin/contact-messages");
+      topics = data.topics;
+      messages = data.messages;
+      drawMessages();
+    }
+
+    function showTab(name) {
+      document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+      $("tab-form").hidden = name !== "form";
+      $("tab-messages").hidden = name !== "messages";
+      history.replaceState(null, "", name === "messages" ? "/contact?tab=messages" : "/contact");
+    }
+    $("msg-tabs").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-sub]");
+      if (!b) return;
+      sub = b.dataset.sub;
+      document.querySelectorAll("#msg-tabs button").forEach((x) => x.classList.toggle("active", x === b));
+      drawMessages();
+    });
+
+    (async () => {
+      try {
+        const [m, t] = await Promise.all([getMe(), api("/contact/topics")]);
+        me = m;
+        renderNav(me);
+        topics = t.topics;
+        $("c-topic").append(...Object.entries(topics).map(([k, v]) => el("option", { value: k }, v)));
+        const want = new URLSearchParams(location.search).get("topic");
+        if (want && topics[want]) $("c-topic").value = want;
+        if (me) {
+          $("c-name").value = me.user.username;
+          $("c-email").value = me.user.email || "";
+        }
+        if (me && me.user.is_admin) {
+          $("tabs").hidden = false;
+          $("tabs").addEventListener("click", (e) => { const b = e.target.closest("button[data-tab]"); if (b) showTab(b.dataset.tab); });
+          if (new URLSearchParams(location.search).get("tab") === "messages") showTab("messages");
+          await loadMessages();
+        }
+      } catch (err) {
+        if (!me) renderNav(null);
+        oops(err);
+      }
+    })();
+  </script>
+</body>
+</html>

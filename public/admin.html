@@ -63,6 +63,15 @@
         scrolling sponsor bar under the top menu updates by itself. Applications sent with "Become a sponsor" are on the same page. The bar is hidden while there are no sponsors.</p>
     </div>
 
+    <div class="card" id="footer-card">
+      <h2>Footer pages</h2>
+      <p class="muted">The footer at the bottom of every page links to Contact Us, About and Apply.</p>
+      <div class="row">
+        <a class="button small" href="/contact?tab=messages">Contact messages <span class="count" id="contact-count"></span></a>
+        <a class="button small secondary" href="/about?tab=edit">Edit About page</a>
+      </div>
+    </div>
+
     <div class="card" id="menu-card">
       <h2>League tab in the top menu</h2>
       <p class="muted">Add the site's own league to the top menu for everyone, phone menu included. Pick a league series to always open its series page,
@@ -422,6 +431,7 @@
     }
     document.getElementById("twitch-repick").addEventListener("click", () => twitchAction("/admin/twitch/repick", "Picked a new featured stream for this week."));
     document.getElementById("twitch-check").addEventListener("click", () => twitchAction("/admin/twitch/check", "Checked Twitch."));
+    getMe().then((me) => { if (me?.user.is_admin) api("/admin/footer-counts").then((n) => { document.getElementById("contact-count").textContent = n.contact ? String(n.contact) : ""; }).catch(() => {}); });
     getMe().then((me) => { if (me?.user.is_admin) api("/admin/twitch").then(drawTwitch).catch((err) => { pageError.textContent = err.message; }); });
   </script>
 </body>

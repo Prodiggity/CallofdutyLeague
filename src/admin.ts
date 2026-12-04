@@ -5,6 +5,7 @@ import { ADMIN_RESET_HOURS, PERMANENT_BAN, banLength, isBanned, makeToken } from
 import { emailEnabled } from "./email";
 import { adminSiteMenu } from "./sitemenu";
 import { adminSponsors } from "./sponsors";
+import { adminSitePages } from "./sitepages";
 import { adminTwitch } from "./twitch";
 import type { AppEnv, User } from "./types";
 import { adminRules } from "./rules";
@@ -37,6 +38,8 @@ admin.use("*", async (c, next) => {
 admin.route("/", adminSiteMenu);
 // Sponsors (managed on the Sponsors page).
 admin.route("/", adminSponsors);
+// Footer pages: About text, Contact Us messages and Apply applications.
+admin.route("/", adminSitePages);
 // Twitch: this week's featured stream.
 admin.route("/", adminTwitch);
 
