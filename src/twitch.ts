@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { AppEnv, Env } from "./types";
+import { isBanned } from "./auth";
 import { fail, readJson } from "./util";
 
 // Twitch streams: players add their Twitch name under Settings > Public profile (profiles link to it, with a
@@ -9,6 +10,9 @@ import { fail, readJson } from "./util";
 // Knowing who is live needs the Twitch API, which needs a (free) Twitch app: set the Worker secrets
 // TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET. The cron asks Twitch every 5 minutes which channels are live.
 // Without the keys the featured stream section stays hidden.
+//
+// Admins can instead hand-pick a Twitch channel (a player's, or any channel) on the Admin page; it stays
+// featured until they switch back to random. While it's offline the home page fills in with a live player.
 //
 // When the week's featured streamer is offline, the home page fills in with another player who is live
 // right now (the same one for the rest of the hour), and the featured streamer gets the spot back as soon
@@ -120,6 +124,9 @@ export async function syncTwitch(env: Env, now = Date.now()) {
     const channels = (
       await db.prepare(`SELECT DISTINCT lower(u.twitch) AS login FROM users u WHERE ${ELIGIBLE} LIMIT ${MAX_CHANNELS}`).bind(now).all<{ login: string }>()
     ).results.map((r) => r.login);
+    const state = await db.prepare("SELECT mode, manual_channel FROM twitch_state WHERE id = 1").first<{ mode: string; manual_channel: string | null }>();
+    const manual = state?.mode === "manual" && state.manual_channel ? state.manual_channel.toLowerCase() : null;
+    if (manual && !channels.includes(manual)) channels.push(manual);
     const api = env.TWITCH_API ?? "https://api.twitch.tv";
     let token = await appToken(env, now);
     const live: { login: string; title: string; game: string }[] = [];
@@ -138,6 +145,9 @@ export async function syncTwitch(env: Env, now = Date.now()) {
     const stmts = live.map((s) =>
       db.prepare("UPDATE users SET twitch_live_at = ?, twitch_title = ?, twitch_game = ? WHERE lower(twitch) = ?").bind(now, s.title.slice(0, 200) || null, s.game.slice(0, 80) || null, s.login),
     );
+    const m = manual ? live.find((s) => s.login === manual) : undefined;
+    if (m)
+      stmts.push(db.prepare("UPDATE twitch_state SET manual_live_at = ?, manual_title = ?, manual_game = ? WHERE id = 1").bind(now, m.title.slice(0, 200) || null, m.game.slice(0, 80) || null));
     stmts.push(db.prepare("UPDATE twitch_state SET checked_at = ?, live_count = ?, last_error = NULL WHERE id = 1").bind(now, live.length));
     await db.batch(stmts);
     await pickFeatured(env, now);
@@ -149,16 +159,27 @@ export async function syncTwitch(env: Env, now = Date.now()) {
   }
 }
 
-/** What the home page shows: this week's pick if live, else another live player, else nothing. */
+interface ManualState {
+  mode: string;
+  manual_channel: string | null;
+  manual_user_id: number | null;
+  manual_live_at: number | null;
+  manual_title: string | null;
+  manual_game: string | null;
+}
+
+/**
+ * What the home page shows. Random mode: this week's pick if live, else another live player, else nothing.
+ * Hand-picked mode: the admin's channel if live (or always, when the site
+ * can't tell who is live: no Twitch keys), else another live player, else nothing.
+ */
 export async function homeStream(env: Env, now = Date.now()) {
-  if (!twitchEnabled(env)) return null;
   const db = env.DB;
-  const week = weekStart(now);
-  const featured = await db
-    .prepare(`SELECT ${STREAM_COLS} FROM featured_streams f JOIN users u ON u.id = f.user_id WHERE f.week_start = ?3 AND ${ELIGIBLE}`)
-    .bind(now, null, week)
-    .first<StreamRow>();
-  const out = (s: StreamRow, isFeatured: boolean) => ({
+  const enabled = twitchEnabled(env);
+  const st = await db
+    .prepare("SELECT mode, manual_channel, manual_user_id, manual_live_at, manual_title, manual_game FROM twitch_state WHERE id = 1")
+    .first<ManualState>();
+  const out = (s: StreamRow, isFeatured: boolean, live: boolean | null = true) => ({
     user_id: s.id,
     username: s.username,
     ign: s.ign,
@@ -167,15 +188,52 @@ export async function homeStream(env: Env, now = Date.now()) {
     title: s.twitch_title,
     game: s.twitch_game,
     featured: isFeatured,
+    handpicked: false,
+    live,
   });
-  if (featured && isLive(env, featured.twitch_live_at, now)) return { stream: out(featured, true), featured: null };
+
+  let featured: { name: string; channel: string; handpicked: boolean } | null = null;
+  if (st?.mode === "manual" && st.manual_channel) {
+    // A hand-picked player who has since been banned or switched featuring off isn't shown.
+    const player = st.manual_user_id
+      ? await db.prepare(`SELECT ${STREAM_COLS} FROM users u WHERE u.id = ?2 AND (u.banned_until IS NULL OR u.banned_until <= ?1)`).bind(now, st.manual_user_id).first<StreamRow>()
+      : null;
+    if (!st.manual_user_id || player) {
+      const live = isLive(env, st.manual_live_at, now);
+      if (live !== false) {
+        return {
+          stream: {
+            user_id: player?.id ?? null,
+            username: player?.username ?? null,
+            ign: player?.ign ?? null,
+            avatar_at: player?.avatar_at ?? null,
+            channel: st.manual_channel,
+            title: live ? st.manual_title : null,
+            game: live ? st.manual_game : null,
+            featured: true,
+            handpicked: true,
+            live,
+          },
+          featured: null,
+        };
+      }
+      featured = { name: player?.username ?? st.manual_channel, channel: st.manual_channel, handpicked: true };
+    }
+  } else if (enabled) {
+    const pick = await db
+      .prepare(`SELECT ${STREAM_COLS} FROM featured_streams f JOIN users u ON u.id = f.user_id WHERE f.week_start = ?3 AND ${ELIGIBLE}`)
+      .bind(now, null, weekStart(now))
+      .first<StreamRow>();
+    if (pick && isLive(env, pick.twitch_live_at, now)) return { stream: out(pick, true), featured: null };
+    if (pick) featured = { name: pick.username, channel: pick.twitch, handpicked: false };
+  }
+  if (!enabled) return null;
   // Fill in with someone live now, keeping the same one for the hour so the page doesn't jump around.
   const live = (await db.prepare(`SELECT ${STREAM_COLS} FROM users u WHERE ${LIVE} ORDER BY u.id`).bind(now, now - LIVE_WINDOW).all<StreamRow>()).results
-    .filter((s) => s.id !== featured?.id);
+    .filter((s) => s.twitch.toLowerCase() !== featured?.channel.toLowerCase());
   if (!live.length) return null;
   const hour = Math.floor(now / HOUR);
-  const pick = live[hour % live.length];
-  return { stream: out(pick, false), featured: featured ? { username: featured.username, channel: featured.twitch } : null };
+  return { stream: out(live[hour % live.length], false), featured };
 }
 
 // ---- Public: the home page's stream ----
@@ -194,7 +252,14 @@ async function adminState(env: Env) {
   const now = Date.now();
   const week = weekStart(now);
   const [state, pick, counts] = await Promise.all([
-    db.prepare("SELECT checked_at, live_count, last_error FROM twitch_state WHERE id = 1").first(),
+    db
+      .prepare(
+        `SELECT t.checked_at, t.live_count, t.last_error, t.mode, t.manual_channel, t.manual_live_at, t.manual_set_at,
+                mu.username AS manual_username, sb.username AS manual_set_by
+           FROM twitch_state t LEFT JOIN users mu ON mu.id = t.manual_user_id LEFT JOIN users sb ON sb.id = t.manual_set_by
+          WHERE t.id = 1`,
+      )
+      .first<Record<string, unknown> & { manual_live_at: number | null }>(),
     db
       .prepare(
         `SELECT f.week_start, f.picked_at, u.username, u.twitch, u.twitch_live_at, b.username AS picked_by
@@ -212,7 +277,7 @@ async function adminState(env: Env) {
     enabled: twitchEnabled(env),
     week_start: week,
     next_week: week + 7 * DAY,
-    state,
+    state: state ? { ...state, manual_live: isLive(env, state.manual_live_at, now) } : null,
     pick: pick ? { ...pick, live: isLive(env, pick.twitch_live_at, now) } : null,
     channels: counts?.channels ?? 0,
     live_now: counts?.live ?? 0,
@@ -238,5 +303,51 @@ adminTwitch.post("/twitch/repick", async (c) => {
   await readJson(c);
   const id = await pickFeatured(c.env, Date.now(), { force: true, by: c.get("user")!.id });
   if (!id) return fail(c, 400, "Nobody is live on Twitch right now, so there's no one to pick. Try again later.");
+  return c.json(await adminState(c.env));
+});
+
+const CHANNEL_RE = /^[A-Za-z0-9_]{3,25}$/;
+
+/**
+ * Choose the mode: { mode: "random" } or { mode: "manual", pick }. `pick` is a player's username
+ * (their Twitch name is used) or a Twitch channel name or link.
+ */
+adminTwitch.put("/twitch/mode", async (c) => {
+  const db = c.env.DB;
+  const me = c.get("user")!;
+  const body = await readJson(c);
+  if (body.mode === "random") {
+    await db.prepare("UPDATE twitch_state SET mode = 'random' WHERE id = 1").run();
+    if (twitchEnabled(c.env)) await pickFeatured(c.env).catch(() => null);
+    return c.json(await adminState(c.env));
+  }
+  if (body.mode !== "manual") return fail(c, 400, "Choose Random or Hand-picked.");
+  const raw = String(body.pick ?? "").trim().replace(/^https?:\/\/(www\.)?twitch\.tv\//i, "").replace(/^@/, "").replace(/[/?#].*$/, "");
+  if (!raw) return fail(c, 400, "Type a player's username or a Twitch channel name.");
+  const now = Date.now();
+  type P = { id: number; username: string; twitch: string | null; twitch_embed: number; banned_until: number | null; twitch_live_at: number | null; twitch_title: string | null; twitch_game: string | null };
+  const cols = "id, username, twitch, twitch_embed, banned_until, twitch_live_at, twitch_title, twitch_game";
+  // A player by username first, then a player whose Twitch name it is.
+  let player = await db.prepare(`SELECT ${cols} FROM users WHERE username = ? COLLATE NOCASE`).bind(raw).first<P>();
+  if (player && !player.twitch) {
+    const byChannel = await db.prepare(`SELECT ${cols} FROM users WHERE lower(twitch) = lower(?)`).bind(raw).first<P>();
+    if (!byChannel) return fail(c, 400, `${player.username} hasn't added a Twitch name to their profile.`);
+    player = byChannel;
+  }
+  if (!player) player = await db.prepare(`SELECT ${cols} FROM users WHERE lower(twitch) = lower(?)`).bind(raw).first<P>();
+  const channel = player?.twitch ?? raw;
+  if (!CHANNEL_RE.test(channel)) return fail(c, 400, "Twitch names are 3 to 25 letters, numbers or underscores.");
+  if (player && isBanned(player.banned_until)) return fail(c, 400, `${player.username} is banned, so their stream can't be featured.`);
+  if (player && !player.twitch_embed) return fail(c, 400, `${player.username} has switched off being featured in their settings.`);
+  await db
+    .prepare(
+      `UPDATE twitch_state SET mode = 'manual', manual_channel = ?, manual_user_id = ?,
+         manual_live_at = ?, manual_title = ?, manual_game = ?, manual_set_at = ?, manual_set_by = ? WHERE id = 1`,
+    )
+    .bind(channel, player?.id ?? null, player?.twitch_live_at ?? null, player?.twitch_title ?? null,
+      player?.twitch_game ?? null, now, me.id)
+    .run();
+  // Find out straight away whether a non-player channel is live.
+  if (twitchEnabled(c.env)) await syncTwitch(c.env).catch(() => null);
   return c.json(await adminState(c.env));
 });
