@@ -657,10 +657,12 @@ footer.site p { margin: 0; }
 .perm-hint { display: block; }
 .perm-role .pill button.link { background: none; border: 0; padding: 0 2px; color: var(--muted); cursor: pointer; }
 
-/* Home page side banners: a column beside the content on wide screens, a row under it on phones. */
+/* Home page side banners: a column on the left of the content on wide screens, a row under it on phones. */
 main.has-banners { max-width: 1180px; }
 .home-layout { display: block; }
-main.has-banners .home-layout { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 24px; align-items: start; }
+main.has-banners .home-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); grid-template-areas: "banners main"; gap: 24px; align-items: start; }
+main.has-banners .home-main { grid-area: main; }
+main.has-banners .home-banners { grid-area: banners; }
 .home-banners { display: flex; flex-direction: column; gap: 14px; }
 .home-banner { display: block; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--panel); }
 .home-banner:hover, .home-banner:focus-visible { border-color: var(--accent); }
