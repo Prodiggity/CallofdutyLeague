@@ -378,3 +378,17 @@ function trophyItems(trophies) {
       el("div", { class: "muted" }, el("a", { href: `/event?id=${t.event_id}` }, t.event_name),
         ` · ${EVENT_KIND[t.kind] || t.kind}${t.at ? ` · ${formatDate(t.at)}` : ""}`))));
 }
+
+/**
+ * "Add our bot to your server": fills box with Discord's add-to-server button, or hides it while
+ * the site's bot isn't set up. The bot can DM players who share any server with it.
+ */
+async function botInviteBox(box, text) {
+  let url = null;
+  try { url = (await api("/discord/invite")).url; } catch { /* leave it hidden */ }
+  box.hidden = !url;
+  if (!url) return;
+  box.replaceChildren(
+    el("p", { class: "muted small" }, text),
+    el("a", { class: "button small secondary", href: url, target: "_blank", rel: "noopener" }, "Add our bot to your Discord server"));
+}

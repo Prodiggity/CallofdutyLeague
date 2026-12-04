@@ -38,6 +38,10 @@
     } else {
       parts.push(el("p", { class: "muted small" }, "Connecting Discord accounts isn't switched on for this site yet. Team owners and hosts can still send alerts to a Discord channel from the team page and the event page."));
     }
+    if (d.bot_invite) parts.push(el("div", { class: "bot-invite" },
+      el("h3", {}, "Add our bot to your server"),
+      el("p", { class: "muted small" }, "Run a team or community Discord? Add the site's bot so your members can get their alerts as Discord DMs without joining the site's server. It only sends DMs to players who connect Discord here; it doesn't post in your channels."),
+      el("a", { class: "button small secondary", href: d.bot_invite, target: "_blank", rel: "noopener" }, "Add our bot to your Discord server")));
     body.replaceChildren(...parts);
   }
 

@@ -95,6 +95,7 @@
         <h2>Discord alerts</h2>
         <p class="muted small">Post this event's alerts in your Discord server: check-in opening and closing, the bracket going up, your announcements, and disputed scores or no-shows that need you. You and your event admins are @mentioned if you've connected Discord in Settings.</p>
         <p id="discord-status"></p>
+        <div class="bot-invite" id="bot-invite" hidden></div>
         <form id="discord-form" class="row" novalidate>
           <input name="url" type="url" placeholder="https://discord.com/api/webhooks/..." aria-label="Discord webhook URL" autocomplete="off">
           <button type="submit">Save</button>
@@ -1043,7 +1044,9 @@
         ? el("span", { class: "checkin-done" }, `✓ Alerts are posting to your Discord channel (webhook …${d.id_end}). Paste a new link to change the channel.`)
         : el("span", { class: "muted" }, "Off. Paste a Discord webhook link to turn it on."));
       document.getElementById("discord-actions").hidden = !d.set;
+      if (!botInviteShown) { botInviteShown = true; botInviteBox(document.getElementById("bot-invite"), "Add the site's bot to your community's Discord so players there can get their alerts as Discord DMs (each player turns this on under Settings, Discord tab). It doesn't post in your channels; the webhook below does that."); }
     }
+    let botInviteShown = false;
     function discordAct(fn, done) {
       const err = document.getElementById("discord-error"), note = document.getElementById("discord-notice");
       err.textContent = note.textContent = "";
