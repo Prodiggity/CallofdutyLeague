@@ -611,3 +611,5 @@ a.result-link:hover strong { color: var(--accent); }
 .logo-preview { width: 160px; height: 80px; display: flex; align-items: center; justify-content: center; background: var(--panel-2);
   border: 1px dashed var(--border); border-radius: 8px; color: var(--muted); font-size: 0.8rem; }
 .logo-preview img { max-width: 150px; max-height: 70px; object-fit: contain; }
+.app-offer { white-space: pre-wrap; margin: 6px 0 0; padding: 8px 10px; background: var(--panel-2); border-radius: 6px; font-size: 0.9rem; }
+.sponsor-admin li .info { overflow-wrap: anywhere; }
