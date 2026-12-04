@@ -22,6 +22,7 @@ import { siteMenu } from "./sitemenu";
 import { sponsors } from "./sponsors";
 import { messages } from "./messages";
 import { teams } from "./teams";
+import { TWITCH_CHECK_MINUTES, syncTwitch, twitch, twitchEnabled } from "./twitch";
 import { HOUR, MINUTE, rateLimit } from "./ratelimit";
 import type { AppEnv, Env } from "./types";
 
@@ -89,6 +90,8 @@ api.route("/", checkin);
 api.route("/", announcements);
 // Host series (a host's recurring league or tournament and its seasons).
 api.route("/", series);
+// Home page featured Twitch stream (public).
+api.route("/", twitch);
 // Home page summary, rankings, seasons and site-wide search are public too.
 api.route("/", rankings);
 
@@ -124,7 +127,10 @@ export default {
   fetch: app.fetch,
   // Every minute: no-show reports nobody disputed in time become forfeits (see src/schedule.ts),
   // check-in alerts go out (src/checkin.ts) and waiting Discord alerts are sent (src/discord.ts).
-  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+    // Every 5 minutes: ask Twitch who is live and make this week's featured stream pick (src/twitch.ts).
+    if (twitchEnabled(env) && new Date(controller.scheduledTime).getUTCMinutes() % TWITCH_CHECK_MINUTES === 0)
+      ctx.waitUntil(syncTwitch(env).catch((e) => console.error("twitch", e?.stack ?? e)));
     ctx.waitUntil(
       (async () => {
         await expireNoShows(env).catch((e) => console.error("cron", e?.stack ?? e));

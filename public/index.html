@@ -34,6 +34,22 @@
     </div>
     <p class="error" id="page-error" role="alert"></p>
 
+    <div class="card" id="stream-card" hidden>
+      <div class="featured-stream">
+        <div id="stream-player"></div>
+        <div class="stream-info">
+          <p class="muted small" id="stream-kicker" style="margin:0 0 4px"></p>
+          <h2 id="stream-heading"></h2>
+          <div class="who" id="stream-who"></div>
+          <p class="stream-title" id="stream-title"></p>
+          <p class="muted small" id="stream-game"></p>
+          <p class="muted small" id="stream-note"></p>
+          <div class="row"><a class="button small" id="stream-watch" target="_blank" rel="noopener noreferrer nofollow">Watch on Twitch</a>
+            <a class="button small secondary" id="stream-profile">Profile</a></div>
+        </div>
+      </div>
+    </div>
+
     <div class="tabs" id="tabs" role="tablist">
       <button class="small secondary" data-tab="upcoming" role="tab" type="button">Open for sign-ups <span class="count"></span></button>
       <button class="small secondary" data-tab="live" role="tab" type="button">Live now <span class="count"></span></button>
@@ -156,7 +172,28 @@
         el("span", { class: "muted small board-stat" }, `${r.wins}-${r.losses}`, r.firsts ? ` · 🏆${r.firsts}` : ""));
     }
 
+    // Featured stream: this week's pick while they're live, otherwise another player who's live now.
+    async function loadStream() {
+      const d = await api("/featured-stream");
+      const s = d.stream;
+      $("stream-card").hidden = !s;
+      if (!s) return;
+      $("stream-player").replaceChildren(twitchPlayer(s.channel, { autoplay: true }));
+      $("stream-kicker").replaceChildren(el("span", { class: "pill on-air" }, "● LIVE"));
+      $("stream-heading").textContent = s.featured ? "⭐ Featured stream of the week" : "Streaming now";
+      const profile = `/player?u=${encodeURIComponent(s.username)}`;
+      $("stream-who").replaceChildren(picture("user", s.user_id, s.avatar_at, s.username, 36),
+        el("div", {}, el("a", { href: profile }, el("strong", {}, s.username)), s.ign ? el("div", { class: "muted small" }, s.ign) : null));
+      $("stream-title").textContent = s.title || "";
+      $("stream-game").textContent = s.game ? `Playing ${s.game}` : "";
+      $("stream-note").textContent = s.featured ? "Picked at random from players live on Twitch. A new pick every Monday."
+        : d.featured ? `This week's featured streamer, ${d.featured.username}, is offline, so here's another player who's live.` : "";
+      $("stream-watch").href = `https://twitch.tv/${encodeURIComponent(s.channel)}`;
+      $("stream-profile").href = profile;
+    }
+
     async function load() {
+      loadStream().catch(() => { /* the stream is extra: never break the home page */ });
       const [me, d] = await Promise.all([getMe(), api("/home")]);
       renderNav(me);
       data = d;

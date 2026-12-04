@@ -1,0 +1,242 @@
+import { Hono } from "hono";
+import type { AppEnv, Env } from "./types";
+import { fail, readJson } from "./util";
+
+// Twitch streams: players add their Twitch name under Settings > Public profile, and (unless they switch it
+// off) their profile shows their Twitch player. Each week the home page features one stream, picked at
+// random from players who are live on Twitch at the time.
+//
+// Knowing who is live needs the Twitch API, which needs a (free) Twitch app: set the Worker secrets
+// TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET. The cron asks Twitch every 5 minutes which channels are live.
+// Without the keys, profiles still show the player, and the featured stream section stays hidden.
+//
+// When the week's featured streamer is offline, the home page fills in with another player who is live
+// right now (the same one for the rest of the hour), and the featured streamer gets the spot back as soon
+// as they go live again. When nobody is live, the section is hidden.
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+/** How often the cron asks Twitch who is live. */
+export const TWITCH_CHECK_MINUTES = 5;
+/** A channel counts as live if Twitch said so within this long (two missed checks and it's offline). */
+const LIVE_WINDOW = (TWITCH_CHECK_MINUTES * 2 + 2) * MINUTE;
+/** At most this many channels are checked per run (100 per request). */
+const MAX_CHANNELS = 2000;
+
+export function twitchEnabled(env: Env) {
+  return !!(env.TWITCH_CLIENT_ID && env.TWITCH_CLIENT_SECRET);
+}
+
+/** Monday 00:00 UTC of the week `now` is in. */
+export function weekStart(now: number) {
+  const d = new Date(now);
+  const sinceMonday = (d.getUTCDay() + 6) % 7;
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - sinceMonday * DAY;
+}
+
+/** Whether a player counts as live now (null when the Twitch keys aren't set, so nobody can know). */
+export function isLive(env: Env, liveAt: number | null | undefined, now = Date.now()) {
+  if (!twitchEnabled(env)) return null;
+  return !!liveAt && liveAt >= now - LIVE_WINDOW;
+}
+
+/** Players who may be shown: a Twitch name, the player switched on in Settings, and not banned. */
+const ELIGIBLE = `u.twitch IS NOT NULL AND u.twitch_embed = 1 AND (u.banned_until IS NULL OR u.banned_until <= ?1)`;
+const LIVE = `${ELIGIBLE} AND u.twitch_live_at >= ?2`;
+
+interface StreamRow {
+  id: number;
+  username: string;
+  ign: string | null;
+  avatar_at: number | null;
+  twitch: string;
+  twitch_title: string | null;
+  twitch_game: string | null;
+  twitch_live_at: number | null;
+}
+const STREAM_COLS = "u.id, u.username, u.ign, u.avatar_at, u.twitch, u.twitch_title, u.twitch_game, u.twitch_live_at";
+
+function randomIndex(n: number) {
+  const a = new Uint32Array(1);
+  crypto.getRandomValues(a);
+  return a[0] % n;
+}
+
+async function liveIds(db: D1Database, now: number) {
+  return (await db.prepare(`SELECT u.id FROM users u WHERE ${LIVE} ORDER BY u.id`).bind(now, now - LIVE_WINDOW).all<{ id: number }>()).results.map((r) => r.id);
+}
+
+/**
+ * Pick this week's featured stream at random from the players live right now.
+ * Unless `force`, keeps a pick that's already made (and still allowed). Returns the picked user id, or null when nobody is live.
+ */
+export async function pickFeatured(env: Env, now = Date.now(), opts: { force?: boolean; by?: number | null } = {}) {
+  const db = env.DB;
+  const week = weekStart(now);
+  if (!opts.force) {
+    const cur = await db
+      .prepare(`SELECT f.user_id FROM featured_streams f JOIN users u ON u.id = f.user_id WHERE f.week_start = ?3 AND ${ELIGIBLE}`)
+      .bind(now, null, week)
+      .first<{ user_id: number }>();
+    if (cur) return cur.user_id;
+  }
+  const ids = await liveIds(db, now);
+  if (!ids.length) return null;
+  const id = ids[randomIndex(ids.length)];
+  await db
+    .prepare(
+      `INSERT INTO featured_streams (week_start, user_id, picked_at, picked_by) VALUES (?, ?, ?, ?)
+       ON CONFLICT(week_start) DO UPDATE SET user_id = excluded.user_id, picked_at = excluded.picked_at, picked_by = excluded.picked_by`,
+    )
+    .bind(week, id, now, opts.by ?? null)
+    .run();
+  return id;
+}
+
+/** A Twitch app access token (client credentials), kept in D1 until it nearly expires. */
+async function appToken(env: Env, now: number, fresh = false) {
+  const db = env.DB;
+  if (!fresh) {
+    const row = await db.prepare("SELECT token, token_expires_at FROM twitch_state WHERE id = 1").first<{ token: string | null; token_expires_at: number | null }>();
+    if (row?.token && (row.token_expires_at ?? 0) > now + HOUR) return row.token;
+  }
+  const body = new URLSearchParams({ client_id: env.TWITCH_CLIENT_ID!, client_secret: env.TWITCH_CLIENT_SECRET!, grant_type: "client_credentials" });
+  const res = await fetch(`${env.TWITCH_AUTH_API ?? "https://id.twitch.tv"}/oauth2/token`, { method: "POST", body });
+  if (!res.ok) throw new Error(`Twitch refused the app keys (${res.status}). Check TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET.`);
+  const j = (await res.json()) as { access_token: string; expires_in: number };
+  await db.prepare("UPDATE twitch_state SET token = ?, token_expires_at = ? WHERE id = 1").bind(j.access_token, now + j.expires_in * 1000).run();
+  return j.access_token;
+}
+
+/**
+ * Ask Twitch which players' channels are live, record it, and make this week's pick if there isn't one yet.
+ * Runs from the cron every few minutes, and from the Admin page's "Check Twitch now".
+ */
+export async function syncTwitch(env: Env, now = Date.now()) {
+  if (!twitchEnabled(env)) return { enabled: false as const };
+  const db = env.DB;
+  try {
+    const channels = (
+      await db.prepare(`SELECT DISTINCT lower(u.twitch) AS login FROM users u WHERE ${ELIGIBLE} LIMIT ${MAX_CHANNELS}`).bind(now).all<{ login: string }>()
+    ).results.map((r) => r.login);
+    const api = env.TWITCH_API ?? "https://api.twitch.tv";
+    let token = await appToken(env, now);
+    const live: { login: string; title: string; game: string }[] = [];
+    for (let i = 0; i < channels.length; i += 100) {
+      const qs = channels.slice(i, i + 100).map((l) => `user_login=${encodeURIComponent(l)}`).join("&");
+      const get = (t: string) => fetch(`${api}/helix/streams?type=live&first=100&${qs}`, { headers: { "Client-Id": env.TWITCH_CLIENT_ID!, Authorization: `Bearer ${t}` } });
+      let res = await get(token);
+      if (res.status === 401) {
+        token = await appToken(env, now, true);
+        res = await get(token);
+      }
+      if (!res.ok) throw new Error(`Twitch answered ${res.status} when checking who is live.`);
+      const j = (await res.json()) as { data: { user_login: string; title?: string; game_name?: string; type?: string }[] };
+      for (const s of j.data ?? []) if (!s.type || s.type === "live") live.push({ login: s.user_login.toLowerCase(), title: s.title ?? "", game: s.game_name ?? "" });
+    }
+    const stmts = live.map((s) =>
+      db.prepare("UPDATE users SET twitch_live_at = ?, twitch_title = ?, twitch_game = ? WHERE lower(twitch) = ?").bind(now, s.title.slice(0, 200) || null, s.game.slice(0, 80) || null, s.login),
+    );
+    stmts.push(db.prepare("UPDATE twitch_state SET checked_at = ?, live_count = ?, last_error = NULL WHERE id = 1").bind(now, live.length));
+    await db.batch(stmts);
+    await pickFeatured(env, now);
+    return { enabled: true as const, checked: channels.length, live: live.length };
+  } catch (e) {
+    const msg = String((e as Error)?.message ?? e).slice(0, 300);
+    await db.prepare("UPDATE twitch_state SET last_error = ? WHERE id = 1").bind(msg).run();
+    throw e;
+  }
+}
+
+/** What the home page shows: this week's pick if live, else another live player, else nothing. */
+export async function homeStream(env: Env, now = Date.now()) {
+  if (!twitchEnabled(env)) return null;
+  const db = env.DB;
+  const week = weekStart(now);
+  const featured = await db
+    .prepare(`SELECT ${STREAM_COLS} FROM featured_streams f JOIN users u ON u.id = f.user_id WHERE f.week_start = ?3 AND ${ELIGIBLE}`)
+    .bind(now, null, week)
+    .first<StreamRow>();
+  const out = (s: StreamRow, isFeatured: boolean) => ({
+    user_id: s.id,
+    username: s.username,
+    ign: s.ign,
+    avatar_at: s.avatar_at,
+    channel: s.twitch,
+    title: s.twitch_title,
+    game: s.twitch_game,
+    featured: isFeatured,
+  });
+  if (featured && isLive(env, featured.twitch_live_at, now)) return { stream: out(featured, true), featured: null };
+  // Fill in with someone live now, keeping the same one for the hour so the page doesn't jump around.
+  const live = (await db.prepare(`SELECT ${STREAM_COLS} FROM users u WHERE ${LIVE} ORDER BY u.id`).bind(now, now - LIVE_WINDOW).all<StreamRow>()).results
+    .filter((s) => s.id !== featured?.id);
+  if (!live.length) return null;
+  const hour = Math.floor(now / HOUR);
+  const pick = live[hour % live.length];
+  return { stream: out(pick, false), featured: featured ? { username: featured.username, channel: featured.twitch } : null };
+}
+
+// ---- Public: the home page's stream ----
+export const twitch = new Hono<AppEnv>();
+
+twitch.get("/featured-stream", async (c) => {
+  c.header("Cache-Control", "no-store");
+  return c.json({ enabled: twitchEnabled(c.env), ...((await homeStream(c.env)) ?? { stream: null, featured: null }) });
+});
+
+// ---- Admin page: Twitch status, this week's pick, pick again ----
+export const adminTwitch = new Hono<AppEnv>();
+
+async function adminState(env: Env) {
+  const db = env.DB;
+  const now = Date.now();
+  const week = weekStart(now);
+  const [state, pick, counts] = await Promise.all([
+    db.prepare("SELECT checked_at, live_count, last_error FROM twitch_state WHERE id = 1").first(),
+    db
+      .prepare(
+        `SELECT f.week_start, f.picked_at, u.username, u.twitch, u.twitch_live_at, b.username AS picked_by
+           FROM featured_streams f LEFT JOIN users u ON u.id = f.user_id LEFT JOIN users b ON b.id = f.picked_by
+          WHERE f.week_start = ?`,
+      )
+      .bind(week)
+      .first<{ week_start: number; picked_at: number; username: string | null; twitch: string | null; twitch_live_at: number | null; picked_by: string | null }>(),
+    db
+      .prepare(`SELECT COUNT(*) AS channels, SUM(CASE WHEN u.twitch_live_at >= ?2 THEN 1 ELSE 0 END) AS live FROM users u WHERE ${ELIGIBLE}`)
+      .bind(now, now - LIVE_WINDOW)
+      .first<{ channels: number; live: number | null }>(),
+  ]);
+  return {
+    enabled: twitchEnabled(env),
+    week_start: week,
+    next_week: week + 7 * DAY,
+    state,
+    pick: pick ? { ...pick, live: isLive(env, pick.twitch_live_at, now) } : null,
+    channels: counts?.channels ?? 0,
+    live_now: counts?.live ?? 0,
+  };
+}
+
+adminTwitch.get("/twitch", async (c) => c.json(await adminState(c.env)));
+
+/** Ask Twitch now instead of waiting for the next 5-minute check. */
+adminTwitch.post("/twitch/check", async (c) => {
+  if (!twitchEnabled(c.env)) return fail(c, 400, "Add the Twitch app keys first (see the steps on this card).");
+  try {
+    await syncTwitch(c.env);
+  } catch (e) {
+    return fail(c, 502, String((e as Error)?.message ?? e));
+  }
+  return c.json(await adminState(c.env));
+});
+
+/** Pick this week's featured stream again, at random from who is live now. */
+adminTwitch.post("/twitch/repick", async (c) => {
+  if (!twitchEnabled(c.env)) return fail(c, 400, "Add the Twitch app keys first (see the steps on this card).");
+  await readJson(c);
+  const id = await pickFeatured(c.env, Date.now(), { force: true, by: c.get("user")!.id });
+  if (!id) return fail(c, 400, "Nobody is live on Twitch right now, so there's no one to pick. Try again later.");
+  return c.json(await adminState(c.env));
+});

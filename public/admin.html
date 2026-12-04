@@ -84,6 +84,29 @@
       </form>
     </div>
 
+    <div class="card" id="twitch-card">
+      <h2>Featured Twitch stream</h2>
+      <p class="muted">Each week (from Monday 00:00 UTC) the home page features one player's stream, picked at random from players who are live on Twitch.
+        While that player is offline the home page shows another player who is live, and when nobody is live the section is hidden.
+        Players add their Twitch name under Settings &gt; Public profile; banned players and players who switch their stream off are never shown.</p>
+      <div id="twitch-status"></div>
+      <div class="row" id="twitch-actions" hidden>
+        <button type="button" class="small" id="twitch-repick">Pick again at random</button>
+        <button type="button" class="small secondary" id="twitch-check">Check Twitch now</button>
+      </div>
+      <div id="twitch-setup" hidden>
+        <p><strong>Not switched on yet.</strong> The site needs a free Twitch app to see who is live:</p>
+        <ol class="muted small">
+          <li>Go to <a href="https://dev.twitch.tv/console/apps" target="_blank" rel="noopener noreferrer">dev.twitch.tv/console/apps</a>, log in with Twitch and click <strong>Register Your Application</strong>.</li>
+          <li>Name: anything (e.g. "CoD Amateur League"). OAuth Redirect URL: <code>http://localhost</code>. Category: Website Integration. Client type: Confidential. Click Create.</li>
+          <li>Click <strong>Manage</strong>, copy the <strong>Client ID</strong>, then click <strong>New Secret</strong> and copy the secret.</li>
+          <li>In Cloudflare, open Workers &amp; Pages &gt; cod-amateur-league &gt; Settings &gt; Variables and Secrets, and add two secrets: <code>TWITCH_CLIENT_ID</code> and <code>TWITCH_CLIENT_SECRET</code>.</li>
+        </ol>
+        <p class="muted small">Twitch players already show on profiles without this.</p>
+      </div>
+      <p class="error" role="alert" id="twitch-error"></p>
+    </div>
+
     <div class="card">
       <h2>Banned emails</h2>
       <p class="muted">These email addresses can't be used to sign up. Remove one to undo the ban.</p>
@@ -372,6 +395,35 @@
       } catch (err) { box.textContent = err.message; }
     });
     getMe().then((me) => { if (me?.user.is_admin) loadSiteMenu().catch((err) => { pageError.textContent = err.message; }); });
+    // ---- Featured Twitch stream ----
+    function drawTwitch(t) {
+      document.getElementById("twitch-setup").hidden = t.enabled;
+      document.getElementById("twitch-actions").hidden = !t.enabled;
+      const lines = [];
+      if (t.enabled) {
+        const p = t.pick;
+        lines.push(el("p", {}, "This week: ", p && p.username
+          ? [el("a", { href: `/player?u=${encodeURIComponent(p.username)}` }, el("strong", {}, p.username)), p.live ? " (live now)" : " (offline now)",
+            el("span", { class: "muted small" }, ` · picked ${formatDateTime(p.picked_at)}${p.picked_by ? ` by ${p.picked_by}` : " at random"}`)]
+          : el("span", { class: "muted" }, "nobody yet. The site picks as soon as a player is live.")));
+        lines.push(el("p", { class: "muted small" }, `${t.channels} player${t.channels === 1 ? "" : "s"} with a Twitch name, ${t.live_now} live now. `,
+          t.state?.checked_at ? `Last checked ${formatDateTime(t.state.checked_at)} (every 5 minutes).` : "Not checked yet.",
+          ` Next weekly pick: ${formatDateTime(t.next_week)}.`));
+        if (t.state?.last_error) lines.push(el("p", { class: "error" }, `Last check failed: ${t.state.last_error}`));
+      }
+      document.getElementById("twitch-status").replaceChildren(...lines);
+    }
+    async function twitchAction(path, notice) {
+      const box = document.getElementById("twitch-error");
+      box.textContent = "";
+      try {
+        drawTwitch(await api(path, { method: "POST", body: {} }));
+        pageNotice.textContent = notice;
+      } catch (err) { box.textContent = err.message; }
+    }
+    document.getElementById("twitch-repick").addEventListener("click", () => twitchAction("/admin/twitch/repick", "Picked a new featured stream for this week."));
+    document.getElementById("twitch-check").addEventListener("click", () => twitchAction("/admin/twitch/check", "Checked Twitch."));
+    getMe().then((me) => { if (me?.user.is_admin) api("/admin/twitch").then(drawTwitch).catch((err) => { pageError.textContent = err.message; }); });
   </script>
 </body>
 </html>

@@ -17,6 +17,12 @@ export interface Env {
   RESEND_API_KEY?: string;
   BREVO_API_KEY?: string;
   EMAIL_FROM?: string;
+  /** Twitch app keys (optional, set as secrets): needed to know who is live for the home page's featured stream. */
+  TWITCH_CLIENT_ID?: string;
+  TWITCH_CLIENT_SECRET?: string;
+  /** Where Twitch's APIs live. Only changed for local testing. */
+  TWITCH_API?: string;
+  TWITCH_AUTH_API?: string;
   /** Local testing only: "1" prints emails to the console instead of sending them. */
   EMAIL_DEV_LOG?: string;
 }

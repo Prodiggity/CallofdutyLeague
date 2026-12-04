@@ -5,6 +5,7 @@ import { ADMIN_RESET_HOURS, PERMANENT_BAN, banLength, isBanned, makeToken } from
 import { emailEnabled } from "./email";
 import { adminSiteMenu } from "./sitemenu";
 import { adminSponsors } from "./sponsors";
+import { adminTwitch } from "./twitch";
 import type { AppEnv, User } from "./types";
 import { adminRules } from "./rules";
 import { fail, readJson } from "./util";
@@ -36,6 +37,8 @@ admin.use("*", async (c, next) => {
 admin.route("/", adminSiteMenu);
 // Sponsors (managed on the Sponsors page).
 admin.route("/", adminSponsors);
+// Twitch: this week's featured stream.
+admin.route("/", adminTwitch);
 
 function canManageAdmins(user: User) {
   return user.is_owner || ADMINS_MANAGED_BY === "admins";

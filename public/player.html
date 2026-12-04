@@ -28,6 +28,11 @@
       <div class="profile-actions" id="actions"></div>
     </div>
 
+    <div class="card" id="twitch-card" hidden>
+      <div class="card-head"><h2 id="twitch-head">Twitch</h2><a class="small" id="twitch-link" target="_blank" rel="noopener noreferrer nofollow">Watch on Twitch →</a></div>
+      <div id="twitch-player"></div>
+    </div>
+
     <div class="card" id="bio-card" hidden>
       <p id="bio" class="bio"></p>
     </div>
@@ -95,6 +100,7 @@
       $("name").textContent = p.username;
       $("ign").textContent = p.ign ? `In-game: ${p.ign}` : "No in-game name yet";
       $("badges").replaceChildren(...[
+        p.twitch_live ? el("a", { class: "pill on-air", href: "#twitch-card", title: "Live on Twitch now" }, "● LIVE") : null,
         p.partner ? el("span", { class: "badge partner", style: "margin-left:0", title: "Partnered host: runs leagues and tournaments on this site" }, "★ Partner") : null,
         p.looking_for_team ? el("a", { class: "pill open", href: "/free-agents" }, "Looking for team") : null,
         p.platform ? el("span", { class: "pill" }, p.platform) : null,
@@ -128,6 +134,15 @@
         } }, "Invite to team")));
       }
       $("actions").replaceChildren(...actions);
+
+      // Their Twitch player (only drawn once, so a re-render doesn't restart the stream).
+      $("twitch-card").hidden = !p.twitch_embed;
+      if (p.twitch_embed && $("twitch-player").dataset.channel !== p.socials.twitch) {
+        $("twitch-player").dataset.channel = p.socials.twitch;
+        $("twitch-player").replaceChildren(twitchPlayer(p.socials.twitch));
+        $("twitch-link").href = `https://twitch.tv/${encodeURIComponent(p.socials.twitch)}`;
+      }
+      $("twitch-head").textContent = p.twitch_live ? "Live on Twitch" : "Twitch";
 
       $("bio-card").hidden = !p.bio;
       $("bio").textContent = p.bio || "";
