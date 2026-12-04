@@ -83,6 +83,12 @@ function renderNav(me) {
   if (!nav) return;
   nav.replaceChildren();
   const here = location.pathname;
+  lastNavMe = me;
+  const tab = siteTab();
+  if (tab) {
+    // The site's own league (picked on the Admin page) comes first, so it's easy to find.
+    nav.append(el("a", { href: tab.href, class: "nav-league", ...(here + location.search === tab.href ? { "aria-current": "page" } : {}) }, tab.label));
+  }
   nav.append(
     el("a", { href: "/leagues", ...(here === "/leagues" ? { "aria-current": "page" } : {}) }, "Leagues"),
     el("a", { href: "/tournaments", ...(here === "/tournaments" ? { "aria-current": "page" } : {}) }, "Tournaments"),
@@ -109,6 +115,24 @@ function renderNav(me) {
   } else {
     nav.append(el("a", { href: "/login" }, "Log in"), el("a", { class: "button small", href: "/signup" }, "Sign up"));
   }
+}
+
+/** The site's own league tab ({ label, href } or null). The last answer is kept for this browser tab so the
+ *  menu draws straight away; it's checked once per page and the menu is redrawn if it changed. */
+let lastNavMe = null;
+let siteTabChecked = false;
+function siteTab() {
+  let tab = null;
+  try { tab = JSON.parse(sessionStorage.getItem("siteTab") || "null"); } catch { /* storage blocked */ }
+  if (!siteTabChecked) {
+    siteTabChecked = true;
+    api("/site-menu").then(({ tab: fresh }) => {
+      const json = JSON.stringify(fresh || null);
+      try { sessionStorage.setItem("siteTab", json); } catch { /* storage blocked */ }
+      if (json !== JSON.stringify(tab)) renderNav(lastNavMe);
+    }).catch(() => { /* keep the menu as it is */ });
+  }
+  return tab && typeof tab.href === "string" && tab.href.startsWith("/") ? tab : null;
 }
 
 /** The number next to your username: unread notifications, unread messages, and team invites and friend requests waiting for an answer. */
