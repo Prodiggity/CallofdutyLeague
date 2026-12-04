@@ -171,6 +171,7 @@
         <h2>Discord alerts</h2>
         <p class="muted small">Post your team's alerts in your own Discord channel: next match ready, match times proposed and agreed, no-show reports, forfeits and tournament check-in. Teammates who connect Discord in Settings get @mentioned when it's their match.</p>
         <p id="discord-status"></p>
+        <div class="bot-invite" id="bot-invite" hidden></div>
         <form id="discord-form" class="row" novalidate>
           <input name="url" type="url" placeholder="https://discord.com/api/webhooks/..." aria-label="Discord webhook URL" autocomplete="off">
           <button type="submit">Save</button>
@@ -416,6 +417,7 @@
             ? el("span", { class: "checkin-done" }, `✓ Alerts are posting to your Discord channel (webhook …${d.id_end}). Paste a new link to change the channel.`)
             : el("span", { class: "muted" }, "Off. Paste a Discord webhook link to turn it on."));
           $("discord-actions").hidden = !d.set;
+          botInviteBox($("bot-invite"), "Add the site's bot to your team's Discord so your teammates can get their alerts as Discord DMs (each player turns this on under Settings, Discord tab). It doesn't post in your channels; the webhook below does that.");
           $("no-pending").hidden = pending_invites.length > 0;
           $("pending").replaceChildren(
             ...pending_invites.map((inv) =>

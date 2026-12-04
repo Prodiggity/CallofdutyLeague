@@ -296,6 +296,19 @@ export async function flushDiscord(env: Env, fromRequest?: string) {
 
 const linkConfigured = (env: Env) => !!(env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET);
 
+/**
+ * Discord's "add this bot to a server" link for the site's bot, or null until the bot is set up.
+ * A bot can only DM people it shares a server with, so when a team or community adds it to their
+ * own server, their members get DMs without joining the site's server. Permissions: View Channels
+ * (1024) + Send Messages (2048). Discord makes the bot public or not (Bot page, Public Bot).
+ */
+export function botInviteUrl(env: Env) {
+  if (!env.DISCORD_CLIENT_ID || !env.DISCORD_BOT_TOKEN) return null;
+  return `https://discord.com/oauth2/authorize?${new URLSearchParams({ client_id: env.DISCORD_CLIENT_ID, scope: "bot", permissions: "3072" })}`;
+}
+
+discord.get("/discord/invite", (c) => c.json({ url: botInviteUrl(c.env) }));
+
 discord.get("/discord/me", async (c) => {
   const user = c.get("user")!;
   const row = await c.env.DB.prepare("SELECT discord_id, discord_name, discord_dm, discord_msg FROM users WHERE id = ?")
@@ -307,6 +320,7 @@ discord.get("/discord/me", async (c) => {
     linked: row?.discord_id ? { name: row.discord_name } : null,
     dm: !!row?.discord_dm,
     msg: !!row?.discord_msg,
+    bot_invite: botInviteUrl(c.env),
   });
 });
 

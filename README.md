@@ -120,6 +120,8 @@ Team and event channel webhooks work with no setup. To let players connect Disco
 3. For DMs: **Bot** page, press **Reset Token** and copy the token. A bot can only DM people it shares a server with, so make (or use) a Discord server for the site and invite the bot to it: **OAuth2 > URL Generator**, tick `bot`, open the link and pick the server. Then in Discord turn on Developer Mode (User Settings > Advanced), right-click the server and **Copy Server ID**.
 4. In Cloudflare: Workers & Pages > cod-amateur-league > Settings > Variables and Secrets, add these as **Secrets**: `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, and for DMs `DISCORD_BOT_TOKEN` and `DISCORD_GUILD_ID` (the server ID). With the server ID set, connecting Discord also adds the player to that server so DMs reach them.
 
+**Other servers:** once `DISCORD_CLIENT_ID` and `DISCORD_BOT_TOKEN` are set, Settings > Discord, the team Manage tab and the event's Discord box show an "Add our bot to your Discord server" button (Discord's add-to-server page, View Channels + Send Messages). A bot can DM anyone it shares a server with, so members of those servers get DMs without joining the site's server. For other people to add it, turn on **Public Bot** on the app's Bot page.
+
 Optional `SITE_URL` (e.g. a custom domain) sets the address used in links in Discord messages; otherwise the address the site was last visited on is used.
 
 ## Running it on your own computer

@@ -557,3 +557,6 @@ a.result-link:hover strong { color: var(--accent); }
 .announcement-head h2, .announcement-head h3 { margin: 0; overflow-wrap: anywhere; }
 .announcement-body { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 0; }
 .announce-latest { border-color: var(--accent); }
+.bot-invite { margin: 10px 0 12px; padding: 10px 12px; border: 1px dashed var(--border); border-radius: 8px; }
+.bot-invite h3 { margin: 0 0 4px; font-size: 1rem; }
+.bot-invite p { margin: 0 0 8px; }
