@@ -179,17 +179,21 @@
       $("stream-card").hidden = !s;
       if (!s) return;
       $("stream-player").replaceChildren(twitchPlayer(s.channel, { autoplay: true }));
-      $("stream-kicker").replaceChildren(el("span", { class: "pill on-air" }, "● LIVE"));
-      $("stream-heading").textContent = s.featured ? "⭐ Featured stream of the week" : "Streaming now";
-      const profile = `/player?u=${encodeURIComponent(s.username)}`;
-      $("stream-who").replaceChildren(picture("user", s.user_id, s.avatar_at, s.username, 36),
-        el("div", {}, el("a", { href: profile }, el("strong", {}, s.username)), s.ign ? el("div", { class: "muted small" }, s.ign) : null));
+      $("stream-kicker").replaceChildren(s.live === false ? el("span", { class: "pill" }, "Offline") : s.live ? el("span", { class: "pill on-air" }, "● LIVE") : "");
+      $("stream-heading").textContent = s.handpicked ? "⭐ Featured stream" : s.featured ? "⭐ Featured stream of the week" : "Streaming now";
+      const profile = s.username ? `/player?u=${encodeURIComponent(s.username)}` : null;
+      $("stream-who").replaceChildren(
+        s.username ? picture("user", s.user_id, s.avatar_at, s.username, 36) : "",
+        el("div", {}, profile ? el("a", { href: profile }, el("strong", {}, s.username)) : el("strong", {}, s.channel),
+          s.username ? el("div", { class: "muted small" }, s.ign || "") : el("div", { class: "muted small" }, `twitch.tv/${s.channel}`)));
       $("stream-title").textContent = s.title || "";
       $("stream-game").textContent = s.game ? `Playing ${s.game}` : "";
-      $("stream-note").textContent = s.featured ? "Picked at random from players live on Twitch. A new pick every Monday."
-        : d.featured ? `This week's featured streamer, ${d.featured.username}, is offline, so here's another player who's live.` : "";
+      $("stream-note").textContent = s.handpicked ? "Picked by the site admins."
+        : s.featured ? "Picked at random from players live on Twitch. A new pick every Monday."
+        : d.featured ? `${d.featured.handpicked ? "The featured stream" : "This week's featured stream"}, ${d.featured.name}, is offline, so here's another player who's live.` : "";
       $("stream-watch").href = `https://twitch.tv/${encodeURIComponent(s.channel)}`;
-      $("stream-profile").href = profile;
+      $("stream-profile").hidden = !profile;
+      if (profile) $("stream-profile").href = profile;
     }
 
     async function load() {

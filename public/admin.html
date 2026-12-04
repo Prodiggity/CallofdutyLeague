@@ -105,9 +105,18 @@
 
     <div class="card" id="twitch-card" hidden>
       <h2>Featured Twitch stream</h2>
-      <p class="muted">Each week (from Monday 00:00 UTC) the home page features one player's stream, picked at random from players who are live on Twitch.
-        While that player is offline the home page shows another player who is live, and when nobody is live the section is hidden.
+      <p class="muted"><strong>Random:</strong> each week (from Monday 00:00 UTC) the site picks one player's stream at random from players who are live on Twitch.
+        <strong>Hand-picked:</strong> you choose the stream (a player or any Twitch channel) and it stays until you switch back to random.
+        Either way, while the featured stream is offline the home page shows another player who is live, and when nobody is live the section is hidden.
         Players add their Twitch name under Settings &gt; Public profile; banned players and players who untick "feature my Twitch stream" are never shown.</p>
+      <div class="tabs" id="twitch-mode" role="tablist">
+        <button class="small secondary" type="button" data-mode="random" role="tab">Random each week</button>
+        <button class="small secondary" type="button" data-mode="manual" role="tab">Hand-pick a stream</button>
+      </div>
+      <form id="twitch-pick-form" class="row" novalidate hidden>
+        <input id="twitch-pick" maxlength="80" placeholder="Player username or Twitch channel" autocomplete="off" aria-label="Player username or Twitch channel" style="flex:1;min-width:200px">
+        <button type="submit" class="small">Feature this stream</button>
+      </form>
       <div id="twitch-status"></div>
       <div class="row" id="twitch-actions" hidden>
         <button type="button" class="small" id="twitch-repick">Pick again at random</button>
@@ -524,31 +533,72 @@
       } catch (err) { box.textContent = err.message; }
     });
     // ---- Featured Twitch stream ----
+    let twitchView = null; // "random" or "manual" tab shown
+    let twitchData = null;
     function drawTwitch(t) {
+      twitchData = t;
+      const mode = t.state?.mode === "manual" ? "manual" : "random";
+      const view = twitchView || mode;
+      document.querySelectorAll("#twitch-mode button").forEach((b) => {
+        const on = b.dataset.mode === view;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-selected", String(on));
+      });
       document.getElementById("twitch-setup").hidden = t.enabled;
+      document.getElementById("twitch-pick-form").hidden = view !== "manual";
       document.getElementById("twitch-actions").hidden = !t.enabled;
+      document.getElementById("twitch-repick").hidden = view !== "random";
       const lines = [];
-      if (t.enabled) {
+      const liveText = (live) => (live === null ? "" : live ? " (live now)" : " (offline now)");
+      if (view === "random" && mode === "manual")
+        lines.push(el("p", {}, el("button", { type: "button", class: "small", onclick: () => twitchAction("/admin/twitch/mode", "Back to a random pick each week.", "PUT", { mode: "random" }) }, "Switch to random"),
+          el("span", { class: "muted small" }, " Your hand-picked stream is featured now.")));
+      if (mode === "manual" && view === "manual") {
+        const st = t.state;
+        const name = st.manual_username
+          ? el("a", { href: `/player?u=${encodeURIComponent(st.manual_username)}` }, el("strong", {}, st.manual_username))
+          : el("a", { href: `https://twitch.tv/${encodeURIComponent(st.manual_channel)}`, target: "_blank", rel: "noopener noreferrer" }, el("strong", {}, st.manual_channel));
+        lines.push(el("p", {}, "Featured now (hand-picked): ", name, st.manual_username ? el("span", { class: "muted" }, ` (twitch.tv/${st.manual_channel})`) : null,
+          liveText(st.manual_live), el("span", { class: "muted small" }, ` · set ${formatDateTime(st.manual_set_at)}${st.manual_set_by ? ` by ${st.manual_set_by}` : ""}`)));
+      } else if (mode === "random" && t.enabled) {
         const p = t.pick;
         lines.push(el("p", {}, "This week: ", p && p.username
-          ? [el("a", { href: `/player?u=${encodeURIComponent(p.username)}` }, el("strong", {}, p.username)), p.live ? " (live now)" : " (offline now)",
+          ? [el("a", { href: `/player?u=${encodeURIComponent(p.username)}` }, el("strong", {}, p.username)), liveText(p.live),
             el("span", { class: "muted small" }, ` · picked ${formatDateTime(p.picked_at)}${p.picked_by ? ` by ${p.picked_by}` : " at random"}`)]
           : el("span", { class: "muted" }, "nobody yet. The site picks as soon as a player is live.")));
+      }
+      if (t.enabled) {
         lines.push(el("p", { class: "muted small" }, `${t.channels} player${t.channels === 1 ? "" : "s"} with a Twitch name, ${t.live_now} live now. `,
           t.state?.checked_at ? `Last checked ${formatDateTime(t.state.checked_at)} (every 5 minutes).` : "Not checked yet.",
-          ` Next weekly pick: ${formatDateTime(t.next_week)}.`));
+          mode === "random" ? ` Next weekly pick: ${formatDateTime(t.next_week)}.` : ""));
         if (t.state?.last_error) lines.push(el("p", { class: "error" }, `Last check failed: ${t.state.last_error}`));
+      } else if (mode === "manual") {
+        lines.push(el("p", { class: "muted small" }, "Without the Twitch keys the site can't tell if it's live, so it's always shown."));
       }
       document.getElementById("twitch-status").replaceChildren(...lines);
     }
-    async function twitchAction(path, notice) {
+    async function twitchAction(path, notice, method = "POST", body = {}) {
       const box = document.getElementById("twitch-error");
       box.textContent = "";
       try {
-        drawTwitch(await api(path, { method: "POST", body: {} }));
+        const t = await api(path, { method, body });
+        twitchView = null;
+        drawTwitch(t);
         pageNotice.textContent = notice;
       } catch (err) { box.textContent = err.message; }
     }
+    document.getElementById("twitch-mode").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-mode]");
+      if (!b || !twitchData) return;
+      twitchView = b.dataset.mode;
+      drawTwitch(twitchData);
+    });
+    document.getElementById("twitch-pick-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const pick = document.getElementById("twitch-pick").value;
+      twitchAction("/admin/twitch/mode", "Hand-picked stream saved. It's featured on the home page whenever it's live.", "PUT", { mode: "manual", pick })
+        .then(() => { if (!document.getElementById("twitch-error").textContent) document.getElementById("twitch-pick").value = ""; });
+    });
     document.getElementById("twitch-repick").addEventListener("click", () => twitchAction("/admin/twitch/repick", "Picked a new featured stream for this week."));
     document.getElementById("twitch-check").addEventListener("click", () => twitchAction("/admin/twitch/check", "Checked Twitch."));
 
