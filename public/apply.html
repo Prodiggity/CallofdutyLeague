@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Apply · CoD Amateur League</title>
+  <meta name="description" content="Apply to join the staff, host events, become a partner, cast matches or sponsor CoD Amateur League.">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main>
+    <h1>Apply</h1>
+    <p class="muted">Want to help run the league? Pick what you'd like to apply for. The admins look over every application and you'll get a notification on your dashboard with the answer.</p>
+    <p class="error" id="page-error" role="alert"></p>
+    <p class="notice" id="page-notice"></p>
+    <div class="tabs" id="tabs" role="tablist"></div>
+    <section id="panel"></section>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const say = (text) => { $("page-error").textContent = ""; $("page-notice").textContent = text; };
+    const oops = (err) => { $("page-notice").textContent = ""; $("page-error").textContent = err.message; };
+
+    // The application types, in tab order. "badge" is what approval puts on the player's profile.
+    const KINDS = {
+      staff: {
+        label: "Staff",
+        intro: "Help run the site day to day. Pick the staff role you'd like. If you're accepted, your profile shows that role as a badge.",
+        about: "Why would you be good in this role? Any experience moderating or running communities?",
+      },
+      host: {
+        label: "Host",
+        intro: "Run your own leagues and tournaments on the site. If you're accepted, you can create events and your profile shows a Host badge.",
+        about: "What events would you like to run, and have you run any before?",
+      },
+      partner: {
+        label: "Partner",
+        intro: "For established communities and organisations. Partnered hosts can run leagues and tournaments, get a ★ Partner badge, and their events are listed first.",
+        about: "Tell us about you and your community: who you are, how many players, and what you run.",
+      },
+      caster: {
+        label: "Caster",
+        intro: "Cast or stream matches from our leagues and tournaments. If you're accepted, your profile shows a Caster badge.",
+        about: "Tell us about your casting or streaming experience.",
+        linksHelp: "Links to your channel or past casts (optional)",
+      },
+      sponsor: {
+        label: "Sponsor",
+        intro: "Support the league with prizes, gear, discount codes or paid promotion. Sponsors are shown on the Sponsors page and in the sponsor bar at the top of the site.",
+      },
+    };
+
+    let me = null;
+    let data = null;
+    let apps = [];
+    let tab = new URLSearchParams(location.search).get("tab") || "";
+    let appKind = "all";
+
+    const isAdmin = () => !!(me && me.user.is_admin);
+    const isOwner = () => !!(me && me.user.is_owner);
+    const shownKinds = () => Object.keys(KINDS).filter((k) => data.options[k] || isAdmin());
+
+    function drawTabs() {
+      const tabs = shownKinds().map((k) => [k, KINDS[k].label + (data.options[k] ? "" : " (off)")]);
+      if (isAdmin()) tabs.push(["applications", "Applications"]);
+      if (isOwner()) tabs.push(["edit", "Edit"]);
+      if (!tabs.some(([k]) => k === tab)) tab = tabs.length ? tabs[0][0] : "";
+      $("tabs").replaceChildren(...tabs.map(([k, label]) => el("button", {
+        type: "button", role: "tab", class: `small secondary${k === tab ? " active" : ""}`,
+        onclick: () => { tab = k; history.replaceState(null, "", `/apply?tab=${k}`); draw(); },
+      }, label, k === "applications" ? el("span", { class: "count" }, apps.length ? String(apps.length) : "") : null)));
+    }
+
+    function draw() {
+      drawTabs();
+      const panel = $("panel");
+      if (!tab) {
+        panel.replaceChildren(el("div", { class: "card" }, el("p", { class: "muted", style: "margin:0" }, "We aren't taking applications right now. Check back later.")));
+        return;
+      }
+      if (tab === "applications") return panel.replaceChildren(applicationsPanel());
+      if (tab === "edit") return panel.replaceChildren(editPanel());
+      panel.replaceChildren(applyPanel(tab));
+    }
+
+    // ---- Apply forms ----
+    function applyPanel(kind) {
+      const k = KINDS[kind];
+      const card = el("div", { class: "card" }, el("h2", { style: "margin-top:0" }, `Apply: ${k.label}`), el("p", { class: "muted" }, k.intro));
+      if (!data.options[kind]) card.append(el("p", { class: "notice" }, "This application type is switched off, so only admins can see this tab."));
+      if (kind === "sponsor") {
+        card.append(el("a", { class: "button", href: "/sponsors?apply=1" }, "Apply to sponsor"),
+          el("p", { class: "muted small" }, "Opens the sponsor form on the Sponsors page. You don't need an account to apply."));
+        return card;
+      }
+      if (!me) {
+        card.append(el("p", {}, el("a", { href: `/login?next=${encodeURIComponent(`/apply?tab=${kind}`)}` }, "Log in"), " or ",
+          el("a", { href: "/signup" }, "make an account"), " to apply."));
+        return card;
+      }
+      const st = data.me;
+      const waiting = data.mine.find((a) => a.kind === kind);
+      if (waiting) {
+        card.append(el("p", {}, el("strong", {}, "Your application is waiting for an answer"),
+          ` (sent ${formatDateTime(waiting.created_at)}${waiting.role ? `, for ${waiting.role}` : ""}).`),
+          el("button", { type: "button", class: "small secondary", onclick: async () => {
+            if (!confirm("Take back your application?")) return;
+            try { await api(`/applications/mine/${kind}`, { method: "DELETE" }); await reload(); say("Application taken back."); } catch (err) { oops(err); }
+          } }, "Take back application"));
+        return card;
+      }
+      if (st.banned) { card.append(el("p", { class: "muted" }, "Banned players can't apply.")); return card; }
+      const already =
+        kind === "partner" && st.partner ? "You're already a partnered host."
+        : kind === "caster" && st.caster ? "You're already a caster."
+        : kind === "host" && st.host_leagues && st.host_tournaments ? "You can already host leagues and tournaments."
+        : null;
+      if (already) { card.append(el("p", { class: "muted" }, already)); return card; }
+      const roles = data.roles.filter((r) => r.open !== false);
+      if (kind === "staff" && !roles.length) {
+        card.append(el("p", { class: "muted" }, "There are no open staff roles right now. Check back later."));
+        return card;
+      }
+      if (kind === "staff" && st.staff_role) card.append(el("p", { class: "small" }, `You're currently ${st.staff_role}. You can apply for a different role.`));
+
+      const form = el("form", { novalidate: true });
+      if (kind === "staff") {
+        form.append(el("div", { class: "field" }, el("label", { for: "f-role" }, "Role"),
+          el("select", { id: "f-role", name: "role_id", required: true }, el("option", { value: "" }, "Choose a role…"),
+            ...roles.map((r) => el("option", { value: r.id }, r.name)))));
+      }
+      if (kind === "host") {
+        form.append(el("div", { class: "field" }, el("label", {}, "What would you like to host?"),
+          el("div", { class: "row" },
+            el("label", { class: "check", style: "margin:0" }, el("input", { type: "checkbox", name: "leagues", disabled: st.host_leagues }), st.host_leagues ? "Leagues (you already can)" : "Leagues"),
+            el("label", { class: "check", style: "margin:0" }, el("input", { type: "checkbox", name: "tournaments", disabled: st.host_tournaments }), st.host_tournaments ? "Tournaments (you already can)" : "Tournaments"))));
+      }
+      form.append(
+        el("div", { class: "field" }, el("label", { for: "f-about" }, k.about), el("textarea", { id: "f-about", name: "about", rows: 6, maxlength: 2000, required: true })),
+        el("div", { class: "grid-2" },
+          el("div", { class: "field" }, el("label", { for: "f-links" }, k.linksHelp || "Links (optional): Twitch, YouTube, X, website…"), el("input", { id: "f-links", name: "links", maxlength: 500 })),
+          el("div", { class: "field" }, el("label", { for: "f-discord" }, "Discord username (optional)"), el("input", { id: "f-discord", name: "discord", maxlength: 40 }))),
+        el("button", { type: "submit" }, "Send application"),
+        el("p", { class: "error", role: "alert" }));
+      handleForm(form, async (f) => {
+        await api("/applications", { method: "POST", body: {
+          kind, about: f.about, links: f.links, discord: f.discord,
+          role_id: f.role_id ? Number(f.role_id) : undefined,
+          leagues: f.leagues === "on", tournaments: f.tournaments === "on",
+        } });
+        await reload();
+        say("Application sent! You'll get a notification on your dashboard when the admins answer.");
+      });
+      card.append(form);
+      return card;
+    }
+
+    // ---- Applications (admins) ----
+    function applicationsPanel() {
+      const counts = Object.fromEntries(["staff", "host", "partner", "caster"].map((k) => [k, apps.filter((a) => a.kind === k).length]));
+      const sub = el("div", { class: "tabs sub" },
+        ...[["all", "All", apps.length], ...["staff", "host", "partner", "caster"].map((k) => [k, KINDS[k].label, counts[k]])].map(([k, label, n]) =>
+          el("button", { type: "button", class: `small secondary${appKind === k ? " active" : ""}`, onclick: () => { appKind = k; draw(); } },
+            label, el("span", { class: "count" }, n ? String(n) : ""))));
+      const shown = apps.filter((a) => appKind === "all" || a.kind === appKind);
+      const what = (a) =>
+        a.kind === "staff" ? `Staff: ${a.role || "(role removed)"}`
+        : a.kind === "host" ? `Host: ${[a.leagues && "Leagues", a.tournaments && "Tournaments"].filter(Boolean).join(" and ")}`
+        : a.kind === "partner" ? "Partnered host" : "Caster";
+      const list = el("ul", { class: "list sponsor-admin" }, ...shown.map((a) => el("li", {},
+        el("div", { class: "info" },
+          el("strong", {}, what(a)), " · ", playerLink(a.username), a.ign ? el("span", { class: "muted" }, ` (${a.ign})`) : "",
+          el("div", { class: "small muted" },
+            `Sent ${formatDateTime(a.created_at)}`,
+            a.discord ? ` · Discord: ${a.discord}` : "",
+            a.event_count ? ` · Has run ${a.event_count} event${a.event_count === 1 ? "" : "s"}` : "",
+            a.current_role ? ` · Currently ${a.current_role}` : "",
+            a.banned ? " · Banned right now" : ""),
+          a.links ? el("div", { class: "small" }, "Links: ", a.links) : null),
+        el("div", { class: "row" },
+          a.kind === "staff" && !isOwner()
+            ? el("span", { class: "muted small" }, "Only the site owner answers staff applications.")
+            : [
+              el("button", { type: "button", class: "small", onclick: async () => {
+                try { await api(`/admin/applications/${a.id}/approve`, { method: "POST", body: {} }); await reload(); say(`${a.username} approved.`); } catch (err) { oops(err); }
+              } }, "Approve"),
+              el("button", { type: "button", class: "small danger", onclick: async () => {
+                const note = prompt(`Decline ${a.username}'s application? You can add a short note for them (optional).`, "");
+                if (note === null) return;
+                try { await api(`/admin/applications/${a.id}/decline`, { method: "POST", body: { note } }); await reload(); say(`${a.username}'s application declined.`); } catch (err) { oops(err); }
+              } }, "Decline"),
+            ]),
+        el("p", { class: "app-offer" }, a.about))));
+      return el("div", { class: "card" },
+        el("p", { class: "muted small", style: "margin-top:0" }, "Approve gives the player what they applied for and puts the badge on their profile. Either answer sends them a notification. You can also change badges later in a player's Manage panel on the Admin page."),
+        sub, shown.length ? list : el("p", { class: "muted" }, "No applications waiting."));
+    }
+
+    // ---- Edit (site owner) ----
+    function editPanel() {
+      const optCard = el("div", { class: "card" },
+        el("h2", { style: "margin-top:0" }, "Application types"),
+        el("p", { class: "muted small" }, "Switched-off types are hidden from players and can't be sent. Waiting applications stay on the Applications tab."),
+        el("ul", { class: "list" }, ...Object.keys(KINDS).map((k) => el("li", {},
+          el("label", { class: "check", style: "margin:0" },
+            el("input", { type: "checkbox", checked: data.options[k], onchange: async (e) => {
+              try {
+                await api("/admin/apply-settings/options", { method: "PUT", body: { kind: k, enabled: e.target.checked } });
+                await reload();
+                say(`${KINDS[k].label} applications switched ${e.target.checked ? "on" : "off"}.`);
+              } catch (err) { e.target.checked = !e.target.checked; oops(err); }
+            } }),
+            el("strong", {}, KINDS[k].label), el("span", { class: "muted small" }, ` · ${data.options[k] ? "On" : "Off"}`))))));
+
+      const roles = data.roles;
+      const move = async (i, by) => {
+        const ids = roles.map((r) => r.id);
+        const [id] = ids.splice(i, 1);
+        ids.splice(i + by, 0, id);
+        try { await api("/admin/apply-settings/roles-order", { method: "PUT", body: { ids } }); await reload(); } catch (err) { oops(err); }
+      };
+      const addForm = el("form", { class: "row", novalidate: true, style: "align-items:flex-start" },
+        el("input", { name: "name", maxlength: 30, placeholder: "New role, e.g. Moderator", "aria-label": "New staff role name", style: "flex:1 1 220px" }),
+        el("button", { type: "submit" }, "Add role"),
+        el("p", { class: "error", role: "alert", style: "flex-basis:100%" }));
+      handleForm(addForm, async (f) => {
+        await api("/admin/apply-settings/roles", { method: "POST", body: { name: f.name } });
+        await reload();
+        say(`${f.name.trim()} added.`);
+      });
+      const roleCard = el("div", { class: "card" },
+        el("h2", { style: "margin-top:0" }, "Staff roles"),
+        el("p", { class: "muted small" }, "The roles players can apply for on the Staff tab. Each role is also the badge staff get on their profile. Untick \"Open\" to stop taking applications for a role while keeping it for your current staff. Give or remove roles yourself in a player's Manage panel on the Admin page."),
+        roles.length ? el("ul", { class: "list sponsor-admin" }, ...roles.map((r, i) => {
+          const li = el("li", {},
+            el("div", { class: "info" }, el("span", { class: "badge staff", style: "margin-left:0" }, r.name),
+              el("span", { class: "muted small" }, ` ${r.members} on staff`)),
+            el("div", { class: "row" },
+              el("label", { class: "check", style: "margin:0" },
+                el("input", { type: "checkbox", checked: r.open, onchange: async (e) => {
+                  try { await api(`/admin/apply-settings/roles/${r.id}`, { method: "PUT", body: { open: e.target.checked } }); await reload(); }
+                  catch (err) { e.target.checked = !e.target.checked; oops(err); }
+                } }), "Open"),
+              el("button", { type: "button", class: "small secondary", "aria-label": `Move ${r.name} up`, disabled: i === 0, onclick: () => move(i, -1) }, "↑"),
+              el("button", { type: "button", class: "small secondary", "aria-label": `Move ${r.name} down`, disabled: i === roles.length - 1, onclick: () => move(i, 1) }, "↓"),
+              el("button", { type: "button", class: "small secondary", onclick: async () => {
+                const name = prompt("New name for this role:", r.name);
+                if (!name || name.trim() === r.name) return;
+                try { await api(`/admin/apply-settings/roles/${r.id}`, { method: "PUT", body: { name } }); await reload(); say("Role renamed."); } catch (err) { oops(err); }
+              } }, "Rename"),
+              el("button", { type: "button", class: "small danger", onclick: async () => {
+                if (!confirm(`Remove the ${r.name} role? ${r.members ? `${r.members} staff member${r.members === 1 ? "" : "s"} lose the badge, and w` : "W"}aiting applications for it are removed.`)) return;
+                try { await api(`/admin/apply-settings/roles/${r.id}`, { method: "DELETE" }); await reload(); say(`${r.name} removed.`); } catch (err) { oops(err); }
+              } }, "Remove")));
+          return li;
+        })) : el("p", { class: "muted" }, "No staff roles yet. Add one below."),
+        addForm);
+      return el("div", {}, optCard, roleCard);
+    }
+
+    async function reload() {
+      data = await api("/apply");
+      if (isAdmin()) apps = (await api("/admin/applications")).applications;
+      draw();
+    }
+
+    (async () => {
+      try {
+        me = await getMe();
+        renderNav(me);
+        await reload();
+      } catch (err) {
+        if (!me) renderNav(null);
+        oops(err);
+      }
+    })();
+  </script>
+</body>
+</html>

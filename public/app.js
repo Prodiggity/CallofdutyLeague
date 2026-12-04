@@ -1,5 +1,8 @@
 // Shared helpers for every page.
 
+/** The site's name, used in the footer. (The name in each page's top bar and <title> is in that page's HTML.) */
+const SITE_NAME = "CoD Amateur League";
+
 /** Call the site's API. Throws an Error with a friendly message if the request fails. */
 async function api(path, { method = "GET", body } = {}) {
   const res = await fetch(`/api${path}`, {
@@ -117,6 +120,18 @@ function renderNav(me) {
     nav.append(el("a", { href: "/login" }, "Log in"), el("a", { class: "button small", href: "/signup" }, "Sign up"));
   }
   sponsorBar();
+  siteFooter();
+}
+
+/** The footer at the bottom of every page (added once, by renderNav). */
+function siteFooter() {
+  if (document.querySelector("footer.site")) return;
+  const here = location.pathname;
+  const link = (href, text) => el("a", { href, ...(here === href ? { "aria-current": "page" } : {}) }, text);
+  document.body.append(el("footer", { class: "site" },
+    el("div", { class: "footer-inner" },
+      el("nav", { "aria-label": "Site" }, link("/contact", "Contact Us"), link("/about", "About"), link("/apply", "Apply")),
+      el("p", { class: "small muted" }, `© ${new Date().getFullYear()} ${SITE_NAME}. Not affiliated with Activision or the Call of Duty League.`))));
 }
 
 /**

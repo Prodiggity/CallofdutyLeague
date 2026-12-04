@@ -622,3 +622,29 @@ a.result-link:hover strong { color: var(--accent); }
 .featured-stream .stream-info h2 { margin: 0 0 6px; }
 .featured-stream .stream-title { margin: 8px 0; font-weight: 600; overflow-wrap: anywhere; }
 @media (max-width: 760px) { .featured-stream { grid-template-columns: 1fr; } }
+
+/* ---- Footer on every page (added by renderNav in app.js) ---- */
+body { min-height: 100vh; display: flex; flex-direction: column; }
+body > main { flex: 1 0 auto; width: 100%; }
+footer.site { border-top: 1px solid var(--border); background: var(--panel); margin-top: 24px; }
+footer.site .footer-inner { max-width: 1100px; margin: 0 auto; padding: 20px 16px; display: flex; align-items: center;
+  justify-content: space-between; gap: 8px 24px; flex-wrap: wrap; }
+footer.site nav { display: flex; gap: 20px; flex-wrap: wrap; }
+footer.site nav a { color: var(--text); text-decoration: none; font-weight: 600; }
+footer.site nav a:hover, footer.site nav a[aria-current="page"] { color: var(--accent); }
+footer.site p { margin: 0; }
+@media (max-width: 600px) {
+  footer.site .footer-inner { flex-direction: column; align-items: flex-start; }
+}
+.page-text { max-width: 720px; }
+.page-text .rules-h:first-child { margin-top: 0; }
+.contact-msg.handled { opacity: 0.7; }
+.contact-msg .app-offer { flex-basis: 100%; }
+.count:empty { display: none; }
+.button:not(.secondary) .count { background: var(--accent-ink); color: var(--accent); }
+.tabs button.active .count { background: var(--accent-ink); color: var(--accent); }
+#msg-tabs { margin-top: 12px; }
+.badge.staff { background: var(--accent); color: var(--accent-ink); white-space: nowrap; vertical-align: middle; }
+.badge.role-badge { white-space: nowrap; vertical-align: middle; }
+.sponsor-admin li > .app-offer { flex-basis: 100%; }
+#panel .tabs.sub { margin-top: 12px; }

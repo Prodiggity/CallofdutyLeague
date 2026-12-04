@@ -348,6 +348,8 @@
         $("tabs").addEventListener("click", (e) => { const b = e.target.closest("button[data-tab]"); if (b) showTab(b.dataset.tab); });
         if (new URLSearchParams(location.search).get("tab") === "manage") showTab("manage");
       }
+      // Linked from the Apply page's Sponsor tab: open the form straight away.
+      if (new URLSearchParams(location.search).get("apply") === "1") $("apply-open").click();
       try { await Promise.all([load(), me && me.user.is_admin ? loadApps() : null]); } catch (err) { oops(err); }
     })();
   </script>
