@@ -11,6 +11,9 @@ import { adminTwitch } from "./twitch";
 import type { AppEnv, User } from "./types";
 import { adminRules } from "./rules";
 import { fail, readJson } from "./util";
+import { PLAYER_PERMS, can, canAny, decodePerms, hasAdminAccess, type Perm } from "./perms";
+import { adminPermissions } from "./permissions";
+import { staffTargetCheck, target } from "./admintarget";
 
 // Admin-only tools. Admins can see every player, approve hosts, ban and delete players, and ban emails.
 // The owner (the site's first admin) can't be banned, deleted or demoted by anyone.
@@ -22,16 +25,39 @@ const ADMINS_MANAGED_BY: "owner" | "admins" = "owner";
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DAY = 24 * 60 * 60 * 1000;
 
-interface Target {
-  id: number;
-  username: string;
-  email: string;
-  is_admin: number;
-  is_owner: number;
+/**
+ * Which permission each admin route needs (see perms.ts). Full admins pass every check, staff only
+ * what their Staff role allows, and anything not listed here stays full admins only.
+ */
+function routeNeeds(method: string, path: string): Perm[] | "owner" | "admin" {
+  const p = path.replace(/^\/api\/admin/, "").replace(/\/+$/, "") || "/";
+  if (p === "/users" && method === "GET") return PLAYER_PERMS;
+  if (/^\/users\/\d+\/host$/.test(p)) return ["hosting"];
+  if (/^\/users\/\d+\/partner$/.test(p)) return ["partners"];
+  if (/^\/users\/\d+\/caster$/.test(p)) return ["casters"];
+  if (/^\/users\/\d+\/ban$/.test(p)) return ["ban", "permaban"]; // the handler checks which one
+  if (/^\/users\/\d+$/.test(p) && method === "DELETE") return ["delete_users"];
+  if (/^\/users\/\d+\/reset-link$/.test(p)) return ["reset_links"];
+  if (/^\/users\/\d+\/admin$/.test(p) || p.startsWith("/apply-settings") || p.startsWith("/permissions")) return "owner";
+  if (p.startsWith("/banned-emails")) return ["email_bans"];
+  if (p.startsWith("/reports")) return ["reports"];
+  if (p === "/rules") return ["rules"];
+  if (p === "/site-menu") return ["site_menu"];
+  if (p.startsWith("/sponsors") || p.startsWith("/sponsor-applications")) return ["sponsors"];
+  if (p === "/footer-counts") return ["contact", "applications"];
+  if (p === "/pages/about") return ["about"];
+  if (p.startsWith("/contact-messages")) return ["contact"];
+  if (p.startsWith("/applications")) return ["applications"];
+  if (p.startsWith("/twitch")) return ["twitch"];
+  return "admin";
 }
 
 admin.use("*", async (c, next) => {
-  if (!c.get("user")?.is_admin) return fail(c, 403, "Admins only.");
+  const user = c.get("user");
+  if (!hasAdminAccess(user)) return fail(c, 403, "Admins only.");
+  const needs = routeNeeds(c.req.method, c.req.path);
+  const ok = needs === "owner" ? user!.is_owner : needs === "admin" ? user!.is_admin : canAny(user, needs);
+  if (!ok) return fail(c, 403, needs === "owner" ? "Only the site owner can do that." : "Your staff role doesn't allow that.");
   await next();
 });
 
@@ -45,21 +71,11 @@ admin.route("/", adminSitePages);
 admin.route("/", adminApply);
 // Twitch: this week's featured stream.
 admin.route("/", adminTwitch);
+// Permissions tab: which admin powers each Staff role has (owner only).
+admin.route("/", adminPermissions);
 
 function canManageAdmins(user: User) {
   return user.is_owner || ADMINS_MANAGED_BY === "admins";
-}
-
-/** Loads the player in the URL and stops admins acting on the owner or themselves. */
-async function target(c: Context<AppEnv>, action: string): Promise<Target | Response> {
-  const id = Number(c.req.param("id"));
-  const t = Number.isInteger(id)
-    ? await c.env.DB.prepare("SELECT id, username, email, is_admin, is_owner FROM users WHERE id = ?").bind(id).first<Target>()
-    : null;
-  if (!t) return fail(c, 404, "Player not found.");
-  if (t.is_owner) return fail(c, 403, `The site owner can't be ${action}.`);
-  if (t.id === c.get("user")!.id) return fail(c, 400, `You can't do that to your own account.`);
-  return t;
 }
 
 admin.get("/users", async (c) => {
@@ -67,19 +83,23 @@ admin.get("/users", async (c) => {
   const [rows, emails] = await Promise.all([
     db
       .prepare(
-        `SELECT u.id, u.username, u.email, u.created_at, u.can_host_leagues, u.can_host_tournaments, u.is_partner, u.is_caster, u.staff_role_id, u.is_admin, u.is_owner, u.banned_until, u.ban_reason, u.email_verified_at, u.activision_id,
+        `SELECT u.id, u.username, u.email, u.created_at, u.can_host_leagues, u.can_host_tournaments, u.is_partner, u.is_caster, u.staff_role_id, r.permissions, u.is_admin, u.is_owner, u.banned_until, u.ban_reason, u.email_verified_at, u.activision_id,
                 (SELECT COUNT(*) FROM team_members m WHERE m.user_id = u.id) AS team_count,
                 (SELECT COUNT(*) FROM events e WHERE e.organizer_id = u.id) AS event_count
-           FROM users u
+           FROM users u LEFT JOIN staff_roles r ON r.id = u.staff_role_id
           ORDER BY u.created_at DESC`,
       )
-      .all<{ id: number; can_host_leagues: number; can_host_tournaments: number; is_partner: number; is_caster: number; is_admin: number; is_owner: number; banned_until: number | null; email_verified_at: number | null }>(),
+      .all<{ id: number; can_host_leagues: number; can_host_tournaments: number; is_partner: number; is_caster: number; is_admin: number; is_owner: number; permissions: string | null; banned_until: number | null; email_verified_at: number | null }>(),
     db.prepare("SELECT email, reason, banned_by, created_at FROM banned_emails ORDER BY created_at DESC").all(),
   ]);
   const user = c.get("user")!;
+  const seeEmails = can(user, "email_bans");
   return c.json({
     users: rows.results.map((u) => ({
       ...u,
+      // Staff without "Ban emails" don't see players' email addresses.
+      email: seeEmails ? (u as { email?: string }).email : null,
+      has_admin_powers: !!u.is_admin || decodePerms(u.permissions).length > 0,
       can_host_leagues: !!u.can_host_leagues,
       can_host_tournaments: !!u.can_host_tournaments,
       is_partner: !!u.is_partner,
@@ -91,12 +111,14 @@ admin.get("/users", async (c) => {
       email_verified: !!u.email_verified_at,
     })),
     email_enabled: emailEnabled(c.env),
-    banned_emails: emails.results,
-    viewer: { id: user.id, is_owner: user.is_owner, can_manage_admins: canManageAdmins(user) },
+    banned_emails: seeEmails ? emails.results : [],
+    viewer: { id: user.id, is_owner: user.is_owner, is_admin: user.is_admin, can_manage_admins: canManageAdmins(user) },
   });
 });
 
 admin.post("/users/:id/host", async (c) => {
+  const blocked = await staffTargetCheck(c);
+  if (blocked) return blocked;
   const id = Number(c.req.param("id"));
   const body = await readJson(c);
   // Separate rights for leagues and tournaments: { kind: "league" | "tournament", allow: boolean }.
@@ -113,6 +135,8 @@ admin.post("/users/:id/host", async (c) => {
 // events and series are badged and listed first. The "Can host" checkboxes are kept as they were,
 // so taking partner status away leaves whatever hosting rights were ticked separately.
 admin.post("/users/:id/partner", async (c) => {
+  const blocked = await staffTargetCheck(c);
+  if (blocked) return blocked;
   const id = Number(c.req.param("id"));
   const partner = (await readJson(c)).is_partner === true;
   const db = c.env.DB;
@@ -153,6 +177,9 @@ admin.post("/users/:id/ban", async (c) => {
   if (t.is_admin && !canManageAdmins(c.get("user")!)) return fail(c, 403, "Only the site owner can ban another admin.");
   const body = await readJson(c);
   const reason = String(body.reason ?? "").trim().slice(0, 200);
+  const me = c.get("user")!;
+  if (body.days === "permanent" && !can(me, "permaban")) return fail(c, 403, "Your staff role can't ban players permanently.");
+  if (body.days !== "permanent" && !can(me, "ban")) return fail(c, 403, "Your staff role can only ban players permanently.");
   let until: number;
   if (body.days === "permanent") until = PERMANENT_BAN;
   else {
@@ -177,6 +204,10 @@ admin.delete("/users/:id/ban", async (c) => {
   const t = await target(c, "changed");
   if (t instanceof Response) return t;
   const db = c.env.DB;
+  const cur = await db.prepare("SELECT banned_until FROM users WHERE id = ?").bind(t.id).first<{ banned_until: number | null }>();
+  const permanent = (cur?.banned_until ?? 0) >= PERMANENT_BAN;
+  if (!can(c.get("user")!, permanent ? "permaban" : "ban"))
+    return fail(c, 403, permanent ? "Your staff role can't lift permanent bans." : "Your staff role can't lift timed bans.");
   const r = await db.prepare("UPDATE users SET banned_until = NULL, ban_reason = NULL WHERE id = ? AND banned_until > ?").bind(t.id, Date.now()).run();
   if (r.meta.changes)
     await db
@@ -193,6 +224,7 @@ admin.delete("/users/:id", async (c) => {
   if (t instanceof Response) return t;
   if (t.is_admin && !canManageAdmins(me)) return fail(c, 403, "Only the site owner can delete another admin.");
   const banEmail = c.req.query("ban_email") === "1";
+  if (banEmail && !can(me, "email_bans")) return fail(c, 403, "Your staff role can't ban emails.");
   const db = c.env.DB;
 
   const problem = await deleteAccount(db, t, me.id);

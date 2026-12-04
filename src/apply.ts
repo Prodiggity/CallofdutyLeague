@@ -1,5 +1,7 @@
 import { Hono } from "hono";
 import { isBanned } from "./auth";
+import { staffTargetCheck } from "./admintarget";
+import { notifyStaff } from "./perms";
 import { notifyAdmins } from "./sitepages";
 import type { AppEnv } from "./types";
 import { fail, readJson } from "./util";
@@ -154,7 +156,10 @@ apply.post("/applications", async (c) => {
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .bind(me.id, kind, roleId, leagues ? 1 : 0, tournaments ? 1 : 0, about, links, discord, now),
-      notifyAdmins(db, `${me.username} applied to ${what}.`, `/apply?tab=applications`, now),
+      // Staff applications are answered by the owner, so only admins hear about them; the rest also go to staff who answer applications.
+      kind === "staff"
+        ? notifyAdmins(db, `${me.username} applied to ${what}.`, `/apply?tab=applications`, now)
+        : notifyStaff(db, "applications", `${me.username} applied to ${what}.`, `/apply?tab=applications`, now),
     ]);
   } catch (e) {
     if (String(e).includes("UNIQUE")) return fail(c, 409, "You already have an application like this waiting for an answer.");
@@ -253,6 +258,8 @@ adminApply.post("/applications/:id{[0-9]+}/decline", async (c) => {
 
 /** Caster badge on or off (Admin page, Manage panel). */
 adminApply.post("/users/:id{[0-9]+}/caster", async (c) => {
+  const blocked = await staffTargetCheck(c);
+  if (blocked) return blocked;
   const on = (await readJson(c)).is_caster === true;
   const id = Number(c.req.param("id"));
   const db = c.env.DB;

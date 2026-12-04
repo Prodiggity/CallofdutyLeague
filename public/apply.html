@@ -61,7 +61,7 @@
     let tab = new URLSearchParams(location.search).get("tab") || "";
     let appKind = "all";
 
-    const isAdmin = () => !!(me && me.user.is_admin);
+    const isAdmin = () => canDo(me, "applications");
     const isOwner = () => !!(me && me.user.is_owner);
     const shownKinds = () => Object.keys(KINDS).filter((k) => data.options[k] || isAdmin());
 

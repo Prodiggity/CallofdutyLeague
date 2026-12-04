@@ -648,3 +648,11 @@ footer.site p { margin: 0; }
 .badge.role-badge { white-space: nowrap; vertical-align: middle; }
 .sponsor-admin li > .app-offer { flex-basis: 100%; }
 #panel .tabs.sub { margin-top: 12px; }
+
+/* Admin page, Permissions tab */
+.perm-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 24px; margin: 8px 0 12px; }
+.perm-group h3 { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 0 0 6px; }
+.perm-group label.perm { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 8px; color: inherit; }
+.perm-group label.perm input { width: auto; margin-top: 3px; }
+.perm-hint { display: block; }
+.perm-role .pill button.link { background: none; border: 0; padding: 0 2px; color: var(--muted); cursor: pointer; }

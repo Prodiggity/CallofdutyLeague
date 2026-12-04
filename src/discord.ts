@@ -1,3 +1,4 @@
+import { can } from "./perms";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { randomToken } from "./crypto";
@@ -449,7 +450,7 @@ async function webhookTarget(c: Context<AppEnv>, kind: "team" | "event") {
     .bind(id)
     .first<{ id: number; name: string; organizer_id: number; discord_webhook: string | null }>();
   if (!e) return fail(c, 404, "Event not found.");
-  if (e.organizer_id !== user.id && !user.is_admin) return fail(c, 403, "Only the host can set up the event's Discord alerts.");
+  if (e.organizer_id !== user.id && !can(user, "events")) return fail(c, 403, "Only the host can set up the event's Discord alerts.");
   return { id: e.id, name: e.name, hook: e.discord_webhook };
 }
 

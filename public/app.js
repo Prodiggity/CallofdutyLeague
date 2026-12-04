@@ -55,6 +55,11 @@ function handleForm(form, onSubmit) {
 }
 
 /** Returns the logged-in user's data, or null when logged out. */
+/** True if the logged-in player has this admin permission (full admins have them all; staff what their role allows). */
+function canDo(me, perm) {
+  return !!(me && me.user && Array.isArray(me.user.perms) && me.user.perms.includes(perm));
+}
+
 async function getMe() {
   try {
     return await api("/me");
@@ -104,7 +109,7 @@ function renderNav(me) {
   );
   if (me) {
     nav.append(
-      ...(me.user.is_admin ? [el("a", { href: "/admin" }, "Admin")] : []),
+      ...(me.user.admin_access ? [el("a", { href: "/admin" }, "Admin")] : []),
       // Your own username opens your dashboard (where your inbox is); see unreadTotal for the count.
       el("a", { href: "/dashboard", class: "me-link", ...(location.pathname === "/dashboard" ? { "aria-current": "page" } : {}) },
         unreadTotal(me) ? `${me.user.username} (${unreadTotal(me) > 99 ? "99+" : unreadTotal(me)})` : me.user.username),

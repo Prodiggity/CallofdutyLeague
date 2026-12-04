@@ -1,3 +1,4 @@
+import { can } from "./perms";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { bannedMessage, isBanned, requireUser } from "./auth";
@@ -122,7 +123,7 @@ async function hostEventId(c: Context<AppEnv>) {
     ? await c.env.DB.prepare("SELECT id, organizer_id FROM events WHERE id = ?").bind(id).first<{ id: number; organizer_id: number }>()
     : null;
   if (!event) return fail(c, 404, "Event not found.");
-  if (event.organizer_id !== user.id && !user.is_admin) return fail(c, 403, "Only the host can change this logo.");
+  if (event.organizer_id !== user.id && !can(user, "events")) return fail(c, 403, "Only the host can change this logo.");
   if (!user.is_admin && isBanned(user.banned_until)) return fail(c, 403, bannedMessage(user));
   return event.id;
 }
@@ -143,7 +144,7 @@ async function hostSeriesId(c: Context<AppEnv>) {
     ? await c.env.DB.prepare("SELECT id, host_id FROM series WHERE id = ?").bind(id).first<{ id: number; host_id: number }>()
     : null;
   if (!s) return fail(c, 404, "Series not found.");
-  if (s.host_id !== user.id && !user.is_admin) return fail(c, 403, "Only the series host can change its logo.");
+  if (s.host_id !== user.id && !can(user, "events")) return fail(c, 403, "Only the series host can change its logo.");
   if (!user.is_admin && isBanned(user.banned_until)) return fail(c, 403, bannedMessage(user));
   return s.id;
 }
@@ -158,7 +159,7 @@ images.delete("/series/:id/logo", requireUser, async (c) => {
 
 // ---- Sponsor logo (site admins only). Sponsor logos keep their shape (wide logos aren't cropped). ----
 async function sponsorId(c: Context<AppEnv>) {
-  if (!c.get("user")!.is_admin) return fail(c, 403, "Admins only.");
+  if (!can(c.get("user"), "sponsors")) return fail(c, 403, "Admins only.");
   const id = Number(c.req.param("id"));
   const s = Number.isInteger(id) ? await c.env.DB.prepare("SELECT id FROM sponsors WHERE id = ?").bind(id).first<{ id: number }>() : null;
   if (!s) return fail(c, 404, "Sponsor not found.");

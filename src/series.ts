@@ -1,3 +1,4 @@
+import { can } from "./perms";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { bannedMessage, isBanned, requireUser, verificationProblem } from "./auth";
@@ -35,7 +36,7 @@ function canHost(user: User, kind: Kind) {
 
 /** The series host or a site admin. */
 function canManageSeries(user: User | null, s: SeriesRow) {
-  return !!user && (s.host_id === user.id || user.is_admin);
+  return !!user && (s.host_id === user.id || can(user, "events"));
 }
 
 function idParam(c: Context<AppEnv>, name: string): number | null {
@@ -133,7 +134,7 @@ series.get("/series", async (c) => {
     .bind(kind === "league" || kind === "tournament" ? kind : null)
     .all<{ host_id: number; partner: number }>();
   const list = rows.results.map((r) => ({ ...r, partner: !!r.partner }));
-  return c.json({ series: list, my_series: user ? list.filter((r) => r.host_id === user.id || user.is_admin) : [] });
+  return c.json({ series: list, my_series: user ? list.filter((r) => r.host_id === user.id || can(user, "events")) : [] });
 });
 
 // ---- One series and all its seasons (anyone) ----

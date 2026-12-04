@@ -1,3 +1,4 @@
+import { notifyStaff } from "./perms";
 import { Hono } from "hono";
 import { banLength, isBanned } from "./auth";
 import { messageAlert } from "./discord";
@@ -341,10 +342,7 @@ messages.post("/messages/:id/report", async (c) => {
     .bind(msg.id, user.id, reason, Date.now())
     .run();
   if (!r.meta.changes) return fail(c, 409, "You've already reported this message.");
-  await db
-    .prepare("INSERT INTO notifications (user_id, message, link, created_at) SELECT id, ?, '/admin#reports', ? FROM users WHERE is_admin = 1")
-    .bind(`${user.username} reported a message. Check Reported messages on the Admin page.`, Date.now())
-    .run();
+  await notifyStaff(db, "reports", `${user.username} reported a message. Check Reported messages on the Admin page.`, "/admin?tab=reports", Date.now()).run();
   return c.json({ ok: true }, 201);
 });
 
