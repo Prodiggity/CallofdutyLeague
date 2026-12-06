@@ -5,6 +5,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { announcements } from "./announcements";
 import { auth, loadUser, requireUser } from "./auth";
 import { admin } from "./admin";
+import { calendar } from "./calendar";
 import { casts } from "./casts";
 import { checkin, checkinTick } from "./checkin";
 import { discord, flushDiscord } from "./discord";
@@ -112,6 +113,8 @@ api.route("/", series);
 api.route("/", twitch);
 // Streamer and caster hub (/watch) and casts of matches and events (public lists; changes need a login, checked there).
 api.route("/", casts);
+// My Schedule (needs a login, checked there) and its calendar feed (public, the address holds a private key).
+api.route("/", calendar);
 // Home page summary, rankings, seasons and site-wide search are public too.
 api.route("/", rankings);
 
