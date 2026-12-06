@@ -169,26 +169,17 @@
 
       <div class="card" id="discord-card">
         <h2>Discord alerts</h2>
-        <p class="muted small">Post your team's alerts in your own Discord channel: next match ready, match times proposed and agreed, no-show reports, forfeits and tournament check-in. Teammates who connect Discord in Settings get @mentioned when it's their match.</p>
-        <p id="discord-status"></p>
-        <div class="bot-invite" id="bot-invite" hidden></div>
+        <p class="muted small">Post team alerts in your Discord. Teammates who connect Discord get @mentioned.</p>
+        <div class="row" id="discord-row"><span id="discord-status"></span>
+          <span id="discord-actions" hidden><button type="button" class="small secondary" id="discord-test">Test</button>
+          <button type="button" class="small secondary" id="discord-remove">Turn off</button></span></div>
         <div class="discord-picker" id="discord-picker"></div>
-        <h3 class="webhook-title">Or paste a webhook link</h3>
+        <details class="howto"><summary>Use a webhook instead</summary>
         <form id="discord-form" class="row" novalidate>
           <input name="url" type="url" placeholder="https://discord.com/api/webhooks/..." aria-label="Discord webhook URL" autocomplete="off">
           <button type="submit">Save</button>
         </form>
-        <div class="row" id="discord-actions" hidden>
-          <button type="button" class="small secondary" id="discord-test">Send a test alert</button>
-          <button type="button" class="small secondary" id="discord-remove">Turn off</button>
-        </div>
-        <details class="howto"><summary>How do I get a webhook link?</summary>
-          <ol class="small">
-            <li>In Discord, open your team's server and right-click the channel for alerts (or press the gear next to it).</li>
-            <li>Choose <strong>Edit Channel</strong>, then <strong>Integrations</strong>, then <strong>Webhooks</strong>.</li>
-            <li>Press <strong>New Webhook</strong>, then <strong>Copy Webhook URL</strong>, and paste it here.</li>
-          </ol>
-          <p class="muted small">You need the Manage Webhooks permission in that server. Keep the link private: anyone with it can post in the channel.</p>
+          <p class="muted small">In Discord: channel settings, Integrations, Webhooks, New Webhook, Copy Webhook URL. Keep it private.</p>
         </details>
         <p class="error" id="discord-error" role="alert"></p>
         <p class="notice" id="discord-notice"></p>
@@ -415,9 +406,8 @@
           renderLineup();
           $("share-link").value = `${location.origin}/join?code=${data.team.join_code}`;
           const d = data.team.discord || { set: false };
-          $("discord-status").replaceChildren(discordTargetText(d, "Off. Pick a channel below (or paste a webhook link) to turn it on."));
+          $("discord-status").replaceChildren(discordTargetText(d, "Off"));
           $("discord-actions").hidden = !d.set;
-          botInviteBox($("bot-invite"), "Add the site's bot to your team's Discord. Then pick a channel below for team alerts, and teammates who connect Discord get their own alerts as DMs.");
           if (!discordPickerShown) {
             discordPickerShown = true;
             discordChannelPicker($("discord-picker"), { onPick: (pick) => discordAct(() => api(`/teams/${encodeURIComponent(teamId)}/discord`, { method: "PUT", body: pick }), "Saved. The bot posted a welcome message in the channel.") });

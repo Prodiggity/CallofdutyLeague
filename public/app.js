@@ -519,8 +519,8 @@ function pager({ total, page, per, storeKey, onChange }) {
 function discordTargetText(d, offText = "Off.") {
   if (!d || !d.set) return el("span", { class: "muted" }, offText);
   return el("span", { class: "checkin-done" }, d.kind === "channel"
-    ? `✓ Alerts post in ${d.label || "your channel"} through the site's bot.`
-    : `✓ Alerts post through a Discord webhook (…${d.id_end}).`);
+    ? `✓ Posting in ${d.label || "your channel"}`
+    : `✓ Posting through a webhook (…${d.id_end})`);
 }
 
 /**
@@ -531,20 +531,15 @@ async function discordChannelPicker(box, { onPick, button = "Use this channel" }
   let d;
   try { d = await api("/discord/servers"); } catch { box.replaceChildren(); return; }
   if (!d.bot_ready) { box.replaceChildren(); return; }
-  const parts = [el("h3", {}, "Pick a channel")];
+  const invite = d.bot_invite ? el("a", { href: d.bot_invite, target: "_blank", rel: "noopener" }, "Add our bot") : null;
+  const parts = [];
   if (!d.linked) {
-    parts.push(el("p", { class: "muted small" }, "Connect your Discord account in ", el("a", { href: "/settings#discord" }, "Settings, Discord tab"),
-      ", then pick a channel in any server you manage that has our bot."));
+    parts.push(el("p", { class: "muted small" }, el("a", { href: "/settings#discord" }, "Connect Discord"), " to pick a channel.", invite ? " · " : null, invite));
   } else if (d.needs_reconnect) {
-    parts.push(el("p", { class: "muted small" }, "Reconnect Discord once so the site can see which servers you manage."),
-      el("a", { class: "button small secondary", href: "/api/discord/link" }, "Reconnect Discord"));
+    parts.push(el("p", { class: "muted small" }, el("a", { href: "/api/discord/link" }, "Reconnect Discord"), " to see your servers."));
   } else if (!d.servers.length) {
-    parts.push(el("p", { class: "muted small" }, d.managed_without_bot
-      ? "None of the servers you manage have our bot yet. Add it, then come back and reload this page."
-      : "You don't manage any Discord servers (you need the Manage Server permission). Reconnect Discord if that changed."),
-      el("div", { class: "row" },
-        d.bot_invite ? el("a", { class: "button small", href: d.bot_invite, target: "_blank", rel: "noopener" }, "Add our bot to a server") : null,
-        el("a", { class: "button small secondary", href: "/api/discord/link" }, "Reconnect Discord")));
+    parts.push(el("p", { class: "muted small" }, d.managed_without_bot ? "Our bot isn't in your servers yet. " : "You don't manage any servers. ",
+      invite, invite ? " · " : null, el("a", { href: "/api/discord/link" }, "Reconnect")));
   } else {
     const server = el("select", { "aria-label": "Discord server" }, el("option", { value: "" }, "Choose a server…"), ...d.servers.map((g) => el("option", { value: g.id }, g.name)));
     const channel = el("select", { "aria-label": "Channel", disabled: true }, el("option", { value: "" }, "Choose a channel…"));
@@ -567,9 +562,8 @@ async function discordChannelPicker(box, { onPick, button = "Use this channel" }
       go.disabled = true;
       try { await onPick({ guild_id: server.value, channel_id: channel.value }); } catch (e) { err.textContent = e.message; } finally { go.disabled = !channel.value; }
     });
-    parts.push(el("p", { class: "muted small" }, "Servers you manage that have our bot. The bot posts a welcome message to check it can post there."),
-      el("div", { class: "row discord-pick" }, server, channel, go), err,
-      d.bot_invite ? el("p", { class: "muted small" }, "Server not listed? ", el("a", { href: d.bot_invite, target: "_blank", rel: "noopener" }, "Add our bot to it"), ", then reload.") : null);
+    parts.push(el("div", { class: "row discord-pick" }, server, channel, go), err,
+      invite ? el("p", { class: "muted small" }, "Server missing? ", invite, ", then reload.") : null);
   }
   box.replaceChildren(...parts);
 }
