@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>8s · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main class="wide">
+    <div class="page-head">
+      <h1>8s</h1>
+      <button type="button" class="secondary small" onclick="showRules()">CDL Rules</button>
+    </div>
+    <p class="muted">Pickup 4v4s. Join the queue, and when 8 players are in, it pops. Teams are balanced by 8s rating, you play a private match on the CDL modes and maps, and your 8s rating goes up or down.
+      8s stats are separate from league and tournament records.</p>
+    <p class="error" id="page-error" role="alert"></p>
+    <p class="notice" id="page-notice"></p>
+
+    <div class="tabs event-tabs" id="tabs" role="tablist" aria-label="8s sections"></div>
+
+    <section data-panel="queue" hidden>
+      <div class="card pop-card" id="active-card" hidden></div>
+      <div class="card">
+        <div class="q-head">
+          <div>
+            <div class="q-count" id="q-count"></div>
+            <div class="muted small" id="q-sub"></div>
+          </div>
+          <div class="muted small" id="my-rating"></div>
+        </div>
+        <div class="q-slots" id="q-slots"></div>
+        <div class="q-actions" id="q-actions"></div>
+        <p class="muted small" id="q-note"></p>
+      </div>
+    </section>
+
+    <section data-panel="matches" hidden>
+      <div class="card">
+        <h2>Live now</h2>
+        <div class="table-wrap"><table><thead><tr><th>Match</th><th>Stage</th><th>Avg rating</th><th>Started</th></tr></thead><tbody id="live"></tbody></table></div>
+        <p class="muted" id="no-live" hidden>No 8s matches being played right now.</p>
+      </div>
+      <div class="card">
+        <h2>Recent matches</h2>
+        <div class="table-wrap"><table><thead><tr><th>Match</th><th>Result</th><th>Finished</th></tr></thead><tbody id="recent"></tbody></table></div>
+        <p class="muted" id="no-recent" hidden>No 8s matches finished yet.</p>
+      </div>
+    </section>
+
+    <section data-panel="leaderboard" hidden>
+      <div class="card">
+        <h2>8s leaderboard</h2>
+        <p class="muted small">Top 100 by 8s rating. Everyone starts at <span id="start-rating"></span>. Only 8s matches count here.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>#</th><th>Player</th><th>Rating</th><th>W-L</th><th>Win %</th><th>Maps</th></tr></thead>
+          <tbody id="board"></tbody>
+        </table></div>
+        <p class="muted" id="no-board" hidden>Nobody has finished an 8s match yet.</p>
+      </div>
+    </section>
+
+    <section data-panel="how" hidden>
+      <div class="card">
+        <h2>How 8s works</h2>
+        <ol class="how-list" id="how"></ol>
+      </div>
+      <div class="card">
+        <h2>Penalties</h2>
+        <ul id="penalty-rules"></ul>
+      </div>
+    </section>
+
+    <section data-panel="manage" hidden>
+      <div class="card">
+        <h2>Queue settings</h2>
+        <form id="settings-form" novalidate>
+          <label class="check"><input type="checkbox" id="s-open"> Queue is open</label>
+          <div class="field">
+            <label for="s-bo">Matches are best of</label>
+            <select id="s-bo"></select>
+          </div>
+          <button type="submit">Save</button>
+          <p class="muted small">Closing the queue removes everyone waiting in it. Matches already popped carry on. Best of applies to the next pop.</p>
+          <p class="error" role="alert"></p>
+        </form>
+      </div>
+      <div class="card">
+        <h2>8s Discord channel</h2>
+        <p class="muted small">Paste a Discord webhook for your 8s channel. Pops post there and @mention the 8 players who linked Discord, plus teams and results. Players also get pop DMs from the bot either way.</p>
+        <div id="hook"></div>
+      </div>
+      <div class="card">
+        <h2>Disputed matches</h2>
+        <ul class="list" id="disputes"></ul>
+        <p class="muted" id="no-disputes" hidden>No disputes right now.</p>
+      </div>
+      <div class="card">
+        <h2>Penalties (last 7 days)</h2>
+        <div class="table-wrap"><table><thead><tr><th>Player</th><th>Penalty</th><th>Cooldown until</th><th>Rating</th><th></th></tr></thead><tbody id="penalties"></tbody></table></div>
+        <p class="muted" id="no-penalties" hidden>No penalties in the last 7 days.</p>
+      </div>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let me = null;
+    let data = null;
+    let board = null;
+    let tab = location.hash.slice(1) || "queue";
+    let skew = 0;
+    let lastActive = undefined;
+    const nowMs = () => Date.now() + skew;
+    const when = (ms) => new Date(ms).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    const mins = (ms) => (ms >= 3600000 ? `${ms / 3600000} hour${ms === 3600000 ? "" : "s"}` : `${ms / 60000} minutes`);
+    const STAGE = { ready_check: "Ready check", playing: "Playing" };
+
+    function countdown(ms) {
+      const span = el("strong", { "data-deadline": String(ms) });
+      tickOne(span);
+      return span;
+    }
+    function tickOne(span) {
+      const left = Number(span.dataset.deadline) - nowMs();
+      if (left <= 0) { span.textContent = "0:00"; return; }
+      const h = Math.floor(left / 3600000), mi = Math.floor((left % 3600000) / 60000), se = Math.floor((left % 60000) / 1000);
+      span.textContent = h ? `${h}h ${String(mi).padStart(2, "0")}m` : `${mi}:${String(se).padStart(2, "0")}`;
+    }
+    setInterval(() => document.querySelectorAll("[data-deadline]").forEach(tickOne), 1000);
+
+    async function act(fn, msg) {
+      $("page-error").textContent = $("page-notice").textContent = "";
+      try { const r = await fn(); if (msg) $("page-notice").textContent = msg; await load(); return r; } catch (err) { $("page-error").textContent = err.message; await load().catch(() => {}); }
+    }
+
+    // ---- Tabs ----
+    function tabList() {
+      return [["queue", "Queue"], ["matches", "Matches"], ["leaderboard", "Leaderboard"], ["how", "How it works"], ...(data && data.can_manage ? [["manage", "Manage"]] : [])];
+    }
+    function showTab(t) {
+      const list = tabList();
+      if (!list.some(([k]) => k === t)) t = "queue";
+      tab = t;
+      $("tabs").replaceChildren(...list.map(([k, label]) => el("button", {
+        type: "button", role: "tab", class: "small secondary" + (k === t ? " active" : ""), "aria-selected": String(k === t),
+        onclick: () => { history.replaceState(null, "", `#${k}`); showTab(k); },
+      }, label, k === "manage" && data.live.some((m) => m.disputed) ? el("span", { class: "count" }, String(data.live.filter((m) => m.disputed).length)) : null)));
+      document.querySelectorAll("[data-panel]").forEach((p) => { p.hidden = p.dataset.panel !== t; });
+      if (t === "leaderboard") loadBoard();
+      if (t === "manage") loadManage();
+    }
+
+    // ---- Queue ----
+    function drawQueue() {
+      const d = data;
+      const q = d.queue;
+      $("q-count").replaceChildren(String(q.length), el("small", {}, ` / ${d.size} in queue`));
+      $("q-sub").textContent = !d.settings.open ? "The queue is closed right now." : q.length ? `Pops at ${d.size}. Best of ${d.settings.best_of}, CDL modes and maps.` : `Be the first in. Best of ${d.settings.best_of}, CDL modes and maps.`;
+      const slots = [];
+      for (let i = 0; i < d.size; i++) {
+        const p = q[i];
+        slots.push(p
+          ? el("div", { class: `q-slot filled${d.me && p.id === me.user.id ? " me" : ""}` }, picture("user", p.id, p.avatar_at, p.username, 40),
+            el("span", { class: "q-name" }, playerLink(p.username)), el("span", { class: "q-rating" }, String(p.rating)))
+          : el("div", { class: "q-slot" }, "Open"));
+      }
+      // More than 8 waiting (two pops at once is rare): list the rest.
+      $("q-slots").replaceChildren(...slots);
+      const acts = [];
+      const notes = [];
+      if (!d.me) {
+        acts.push(el("a", { class: "button big", href: `/login?next=${encodeURIComponent("/8s")}` }, "Log in to queue"));
+      } else if (d.me.active_match) {
+        acts.push(el("a", { class: "button big", href: `/8s-match?id=${d.me.active_match.id}` }, "Go to your match"));
+      } else if (d.me.in_queue) {
+        acts.push(el("button", { type: "button", class: "big danger", onclick: () => act(() => api("/8s/queue", { method: "DELETE" }), "You left the queue.") }, "Leave queue"));
+        acts.push(el("button", { type: "button", class: "secondary", onclick: () => act(() => api("/8s/queue", { method: "POST", body: {} }), "Your queue time was reset.") }, "Stay in queue"));
+        notes.push(`You're #${d.me.position} in line. Your spot runs out in `, countdown(d.me.expires_at), ` unless you press Stay in queue. Keep this page open, or connect Discord in Settings to get a DM when it pops.`);
+      } else if (d.me.problem) {
+        acts.push(el("button", { type: "button", class: "big", disabled: true }, "Join queue"));
+        notes.push(el("span", { class: "error" }, d.me.problem));
+        if (d.me.cooldown_until) notes.push(" You can queue again in ", countdown(d.me.cooldown_until), ".");
+        if (/Activision/.test(d.me.problem)) notes.push(" ", el("a", { href: "/settings#game-ids" }, "Add it in Settings"));
+      } else {
+        acts.push(el("button", { type: "button", class: "big", onclick: async () => {
+          const r = await act(() => api("/8s/queue", { method: "POST", body: {} }), "You're in the queue.");
+          if (r && r.match_id) location.href = `/8s-match?id=${r.match_id}`;
+        } }, "Join queue"));
+        notes.push(`When it pops you'll have ${mins(d.rules.ready_ms)} to ready up.`);
+      }
+      $("q-actions").replaceChildren(...acts);
+      $("q-note").replaceChildren(...notes);
+      $("my-rating").replaceChildren(...(d.me ? ["Your 8s rating: ", el("strong", {}, String(d.me.rating)), ` · ${d.me.wins}-${d.me.losses}`] : []));
+
+      const card = $("active-card");
+      const a = d.me && d.me.active_match;
+      card.hidden = !a;
+      if (a) card.replaceChildren(
+        el("h2", {}, a.status === "ready_check" ? "Your queue popped!" : `You're in 8s match #${a.id}`),
+        el("p", {}, a.status === "ready_check" ? "Ready up now or you'll get a dodge penalty." : "Head to the match page for teams, the map veto, scores and chat."),
+        el("a", { class: "button", href: `/8s-match?id=${a.id}` }, a.status === "ready_check" ? "Ready up" : "Open the match"));
+    }
+
+    // ---- Matches ----
+    function drawMatches() {
+      $("no-live").hidden = data.live.length > 0;
+      $("live").replaceChildren(...data.live.map((m) => el("tr", {},
+        el("td", {}, el("a", { href: `/8s-match?id=${m.id}` }, `Match #${m.id}`), el("span", { class: "muted small" }, ` · Bo${m.best_of}`)),
+        el("td", {}, STAGE[m.status], m.disputed ? el("span", { class: "pill banned" }, "Disputed") : m.report_at ? el("span", { class: "pill pending" }, "Score reported") : null),
+        el("td", {}, String(m.avg_rating)),
+        el("td", {}, when(m.started_at || m.created_at)))));
+      $("no-recent").hidden = data.recent.length > 0;
+      $("recent").replaceChildren(...data.recent.map((m) => el("tr", {},
+        el("td", {}, el("a", { href: `/8s-match?id=${m.id}` }, `Match #${m.id}`)),
+        el("td", {}, m.status === "completed" ? `Team ${m.winner} won ${Math.max(m.score_a, m.score_b)}-${Math.min(m.score_a, m.score_b)}` : el("span", { class: "muted" }, `Cancelled: ${m.cancel_reason || ""}`)),
+        el("td", {}, when(m.finished_at)))));
+    }
+
+    // ---- Leaderboard ----
+    async function loadBoard() {
+      try { board = await api("/8s/leaderboard"); } catch (err) { $("page-error").textContent = err.message; return; }
+      $("no-board").hidden = board.players.length > 0;
+      $("board").replaceChildren(...board.players.map((p, i) => {
+        const games = p.wins + p.losses;
+        return el("tr", { class: me && me.user.id === p.id ? "lb-me" : "" },
+          el("td", {}, String(i + 1)),
+          el("td", {}, el("div", { class: "who" }, picture("user", p.id, p.avatar_at, p.username, 28), playerLink(p.username))),
+          el("td", {}, el("strong", {}, String(p.rating))),
+          el("td", {}, `${p.wins}-${p.losses}`),
+          el("td", {}, games ? `${Math.round((p.wins / games) * 100)}%` : "–"),
+          el("td", {}, `${p.maps_won}-${p.maps_lost}`));
+      }));
+    }
+
+    // ---- How it works ----
+    function drawHow() {
+      const r = data.rules;
+      $("start-rating").textContent = String(r.start_rating);
+      $("how").replaceChildren(...[
+        "You need an account with an Activision ID (Settings, Game IDs). Banned players can't queue.",
+        `Press Join queue. Your spot lasts ${mins(r.queue_ms)}; press Stay in queue to keep it.`,
+        `When 8 players are in, the queue pops. Everyone gets a notification (and a Discord DM if you linked Discord in Settings) and has ${mins(r.ready_ms)} to ready up.`,
+        "Once all 8 are ready, the site splits you into the two teams of 4 with the closest average 8s rating. Team A and Team B are drawn at random. There's no captain draft.",
+        "One player is picked at random to host the private match. Anyone can take over hosting from the match page.",
+        "Teams do the CDL map veto on the match page (any player on the team can make the pick), then play the series on the CDL rules.",
+        `Any player reports the map scores. Anyone on the other team confirms them. If nobody answers within ${mins(r.confirm_ms)}, the report counts. Different scores go to staff to settle.`,
+        "Your 8s rating moves by the result, based on both teams' average ratings (new players move faster for their first 10 games).",
+        `A match with no score reported ${mins(r.stale_ms)} after the teams were set is cancelled with no rating change.`,
+      ].map((t) => el("li", {}, t)));
+      const cd = r.cooldowns_ms.map(mins);
+      $("penalty-rules").replaceChildren(...[
+        "Dodge: missing or declining a ready check. The players who did ready go back to the front of the queue.",
+        `Leaving a match after the teams are set cancels it and costs ${r.abandon_loss} rating.`,
+        `No-show: ${mins(r.noshow_after_ms)} after the teams are set, players can vote that someone never showed. ${r.noshow_votes} votes cancel the match and cost that player ${r.abandon_loss} rating.`,
+        `Each penalty is a queue cooldown: ${cd[0]} for the first in 7 days, then ${cd[1]}, ${cd[2]}, and ${cd[3]} from the fourth on.`,
+      ].map((t) => el("li", {}, t)));
+    }
+
+    // ---- Manage (staff who run 8s) ----
+    let manage = null;
+    async function loadManage() {
+      try { manage = await api("/8s/manage"); } catch (err) { $("page-error").textContent = err.message; return; }
+      $("s-open").checked = manage.settings.open;
+      $("s-bo").replaceChildren(...manage.best_ofs.map((b) => el("option", { value: b, selected: b === manage.settings.best_of }, `Best of ${b}`)));
+      const h = manage.webhook;
+      const input = el("input", { type: "url", placeholder: "https://discord.com/api/webhooks/…", "aria-label": "Discord webhook URL" });
+      $("hook").replaceChildren(
+        h.set ? el("p", {}, el("span", { class: "pill open", style: "margin-left:0" }, "On"), ` Posting to webhook …${h.id_end}`) : el("p", { class: "muted" }, "No 8s channel yet."),
+        el("div", { class: "row" }, input,
+          el("button", { type: "button", onclick: () => act(() => api("/8s/webhook", { method: "PUT", body: { url: input.value } }), "8s channel saved. A welcome message was posted there.").then(loadManage) }, h.set ? "Replace" : "Save"),
+          h.set ? el("button", { type: "button", class: "secondary", onclick: () => act(() => api("/8s/webhook", { method: "DELETE" }), "8s channel removed.").then(loadManage) }, "Remove") : null));
+      $("no-disputes").hidden = manage.disputes.length > 0;
+      $("disputes").replaceChildren(...manage.disputes.map((m) => el("li", {}, el("a", { href: `/8s-match?id=${m.id}#scores` }, `Match #${m.id}`), el("span", { class: "muted" }, ` · reported ${when(m.report_at)}`))));
+      const KIND = { dodge: "Dodge (ready check)", left: "Left a match", noshow: "No-show" };
+      $("no-penalties").hidden = manage.penalties.length > 0;
+      $("penalties").replaceChildren(...manage.penalties.map((p) => el("tr", {},
+        el("td", {}, playerLink(p.username)),
+        el("td", {}, KIND[p.kind], p.match_id ? el("a", { class: "small", href: `/8s-match?id=${p.match_id}` }, ` #${p.match_id}`) : null),
+        el("td", {}, p.cooldown_until > nowMs() ? when(p.cooldown_until) : el("span", { class: "muted" }, "Over")),
+        el("td", {}, p.rating_loss ? `-${p.rating_loss}` : "–"),
+        el("td", {}, el("button", { type: "button", class: "small secondary", onclick: () => {
+          if (confirm(`Clear ${p.username}'s penalty? Their cooldown ends and any rating loss is given back.`))
+            act(() => api(`/8s/penalties/${p.id}`, { method: "DELETE" }), "Penalty cleared.").then(loadManage);
+        } }, "Clear")))));
+    }
+    $("settings-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const err = e.target.querySelector(".error");
+      err.textContent = "";
+      try {
+        await api("/8s/settings", { method: "PUT", body: { open: $("s-open").checked, best_of: Number($("s-bo").value) } });
+        $("page-notice").textContent = "8s settings saved.";
+        await load();
+        await loadManage();
+      } catch (x) { err.textContent = x.message; }
+    });
+
+    // ---- Loading and polling ----
+    async function load() {
+      data = await api("/8s/state");
+      skew = data.server_time - Date.now();
+      const active = data.me && data.me.active_match;
+      // The queue popped while this page was open: beep and go to the ready check.
+      if (lastActive === null && active && active.status === "ready_check") {
+        try {
+          const ctx = new AudioContext();
+          const o = ctx.createOscillator(); const g = ctx.createGain();
+          o.connect(g); g.connect(ctx.destination); o.frequency.value = 880; g.gain.value = 0.15;
+          o.start(); o.stop(ctx.currentTime + 0.35);
+        } catch { /* no sound */ }
+        location.href = `/8s-match?id=${active.id}`;
+        return;
+      }
+      lastActive = active ? active : null;
+      document.title = data.me && data.me.in_queue ? `(${data.queue.length}/${data.size}) 8s · CoD Amateur League` : "8s · CoD Amateur League";
+      drawQueue();
+      drawMatches();
+      drawHow();
+    }
+
+    (async () => {
+      me = await getMe();
+      renderNav(me);
+      try { await load(); } catch (err) { $("page-error").textContent = err.message; return; }
+      showTab(tab);
+      // The site has no live updates: check every 4 seconds while the page is showing (every 20 when it's in the background).
+      let ticks = 0;
+      setInterval(() => {
+        ticks++;
+        if (document.hidden && ticks % 5) return;
+        load().catch(() => {});
+      }, 4000);
+    })();
+  </script>
+</body>
+</html>

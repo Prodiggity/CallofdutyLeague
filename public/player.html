@@ -66,6 +66,19 @@
       </div>
       <p class="muted" id="no-recent" hidden>No matches played yet.</p>
     </div>
+
+    <!-- 8s pickup games: their own rating and record, kept apart from the league and tournament record above. -->
+    <div class="card" id="eights-card" hidden>
+      <div class="card-head"><h2>8s</h2><a class="small" href="/8s#leaderboard">8s leaderboard</a></div>
+      <p class="muted small">Pickup games. Separate from the league and tournament record.</p>
+      <div class="stats" id="eights-stats"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Result</th><th>Rating</th><th>Date</th></tr></thead>
+          <tbody id="eights-recent"></tbody>
+        </table>
+      </div>
+    </div>
   </main>
   <script src="/app.js"></script>
   <script>
@@ -175,6 +188,27 @@
         el("td", {}, formatDate(m.at)))));
     }
 
+    /** The 8s card: rating, rank and record from 8s pickup games only. Hidden for players who haven't played 8s. */
+    async function renderEights() {
+      let d;
+      try { d = await api(`/8s/players/${encodeURIComponent(username)}`); } catch { return; }
+      $("eights-card").hidden = !d.player;
+      if (!d.player) return;
+      const p = d.player;
+      const games = p.wins + p.losses;
+      const stat = (v, label) => el("div", { class: "stat" }, el("span", { class: "stat-value" }, v), el("span", { class: "stat-label" }, label));
+      $("eights-stats").replaceChildren(
+        stat(String(p.rating), "8s rating"),
+        stat(p.rank ? `#${p.rank}` : "–", "8s rank"),
+        stat(`${p.wins}-${p.losses}`, "8s record"),
+        stat(games ? `${Math.round((p.wins / games) * 100)}%` : "–", "8s win rate"),
+        stat(`${p.maps_won}-${p.maps_lost}`, "8s maps"));
+      $("eights-recent").replaceChildren(...d.recent.map((m) => el("tr", {},
+        el("td", {}, el("span", { class: m.won ? "result win" : "result loss" }, m.won ? "W" : "L"), " ", el("a", { href: `/8s-match?id=${m.id}` }, m.score)),
+        el("td", {}, m.rating_change === null ? "–" : el("span", { class: m.rating_change > 0 ? "rating-up" : "rating-down" }, `${m.rating_change > 0 ? "+" : ""}${m.rating_change}`)),
+        el("td", {}, formatDate(m.at)))));
+    }
+
     /** Add friend / Request sent / Accept / Friends, depending on where you stand with this player. */
     function friendActions(p, f) {
       const run = (fn, notice) => async () => {
@@ -200,7 +234,7 @@
       return []; // blocked either way: no friend button
     }
 
-    render();
+    render().then(renderEights);
   </script>
 </body>
 </html>

@@ -694,3 +694,33 @@ main.has-banners .home-banners { grid-area: banners; }
 .banner-preview img { max-width: 110px; max-height: 150px; object-fit: contain; }
 .banner-admin .thumb { width: 48px; height: 72px; }
 .banner-admin .thumb img { max-width: 44px; max-height: 68px; }
+
+/* ---- 8s pickup games (8s.html, 8s-match.html) ---- */
+.q-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+.q-count { font-size: 2.4rem; font-weight: 800; line-height: 1; }
+.q-count small { font-size: 1rem; color: var(--muted); font-weight: 600; }
+.q-slots { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 8px; margin: 16px 0 6px; }
+.q-slot { border: 1px dashed var(--border); border-radius: var(--radius); padding: 10px 4px; min-height: 92px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; font-size: 0.8rem; color: var(--muted); }
+.q-slot.filled { border-style: solid; border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); background: var(--panel-2); color: var(--text); }
+.q-slot.me { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.q-slot.ready { border-color: var(--ok); }
+.q-slot .q-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.q-slot .q-rating { color: var(--muted); font-size: 0.75rem; }
+.q-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+.q-actions .big { font-size: 1.05rem; padding: 10px 22px; }
+.pop-card { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
+.pop-card h2 { margin-top: 0; }
+.teams-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.team-col h3 span { font-size: 0.85rem; font-weight: 500; }
+.team-col h3 { margin: 12px 0 8px; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.team-col ul { list-style: none; margin: 0; padding: 0; }
+.team-col li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); flex-wrap: wrap; }
+.team-col li .who-text { flex: 1 1 auto; min-width: 0; }
+.team-col li .who-text .muted { font-size: 0.8rem; }
+.rating-up { color: var(--ok); font-weight: 700; }
+.rating-down { color: var(--danger); font-weight: 700; }
+.lb-me td { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+@media (max-width: 760px) {
+  .q-slots { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .teams-2 { grid-template-columns: 1fr; }
+}

@@ -121,7 +121,7 @@ function embed(message: string, link: string, origin: string) {
   return {
     color: COLOR,
     description: message,
-    ...(url ? { url, title: link.startsWith("/match") ? "Open the match" : link.startsWith("/event") ? "Open the event" : link.startsWith("/team") ? "Open the team" : link.startsWith("/inbox") ? "Open the chat" : "Open on the site" } : {}),
+    ...(url ? { url, title: link.startsWith("/match") || link.startsWith("/8s-match") ? "Open the match" : link.startsWith("/event") ? "Open the event" : link.startsWith("/team") ? "Open the team" : link.startsWith("/inbox") ? "Open the chat" : "Open on the site" } : {}),
     footer: { text: BRAND },
   };
 }
@@ -201,7 +201,7 @@ async function officialMentions(db: D1Database, eventId: number) {
   return r.results.map((x) => x.discord_id);
 }
 
-type OutboxRow = { id: number; kind: "team" | "event" | "user"; target_id: number; event_id: number | null; message: string; link: string; mention: number; created_at: number; tries: number };
+type OutboxRow = { id: number; kind: "team" | "event" | "user" | "eights"; target_id: number; event_id: number | null; message: string; link: string; mention: number; created_at: number; tries: number };
 
 async function flushOutbox(env: Env, origin: string) {
   const db = env.DB;
@@ -225,6 +225,15 @@ async function flushOutbox(env: Env, origin: string) {
         .first<{ id: number; discord_id: string; discord_channel: string | null }>();
       if (!u) continue;
       sent = await sendDm(env, u, row.message, row.link, origin);
+    } else if (row.kind === "eights") {
+      // The 8s channel (src/eights.ts). event_id holds the 8s match id; pops @mention its linked players.
+      const hook = await db.prepare("SELECT value AS h FROM app_state WHERE key = 'eights_webhook'").first<{ h: string }>();
+      if (!hook?.h) continue;
+      const mentions = !row.mention || !row.event_id ? [] : (await db
+        .prepare("SELECT u.discord_id FROM eights_match_players p JOIN users u ON u.id = p.user_id WHERE p.match_id = ? AND u.discord_id IS NOT NULL")
+        .bind(row.event_id).all<{ discord_id: string }>()).results.map((x) => x.discord_id);
+      sent = await sendWebhook(env, hook.h, row.message, row.link, origin, mentions);
+      if (!sent.ok && sent.gone) await db.prepare("DELETE FROM app_state WHERE key = 'eights_webhook' AND value = ?").bind(hook.h).run();
     } else {
       const table = row.kind === "team" ? "teams" : "events";
       const hook = await db.prepare(`SELECT discord_webhook AS h FROM ${table} WHERE id = ?`).bind(row.target_id).first<{ h: string | null }>();
