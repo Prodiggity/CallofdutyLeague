@@ -8,6 +8,7 @@ import { admin } from "./admin";
 import { casts } from "./casts";
 import { checkin, checkinTick } from "./checkin";
 import { discord, flushDiscord } from "./discord";
+import { achievements } from "./achievements";
 import { eights, eightsTick } from "./eights";
 import { events } from "./events";
 import { friends } from "./friends";
@@ -89,6 +90,7 @@ api.route("/", matches);
 api.route("/", schedule);
 api.route("/", images);
 api.route("/", profiles);
+api.route("/", achievements);
 api.route("/", scrims);
 api.route("/", rules);
 // The site's own league tab in the top menu (public).

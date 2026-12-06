@@ -1,3 +1,4 @@
+import { maybeCheckSelf } from "./achievements";
 import { PERM_KEYS, hasAdminAccess } from "./perms";
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -79,6 +80,7 @@ async function addMember(c: Context<AppEnv>, teamId: number, userId: number) {
 teams.get("/me", async (c) => {
   const user = c.get("user")!;
   const db = c.env.DB;
+  await maybeCheckSelf(c, user.id);
   const [myTeams, invites] = await Promise.all([
     db
       .prepare(

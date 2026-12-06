@@ -766,3 +766,20 @@ main.has-banners .home-banners { grid-area: banners; }
 .watch-banner .pill { margin-left: 0; }
 .watch-banner .grow { flex: 1 1 220px; min-width: 0; }
 .twitch-frame.off { display: flex; align-items: center; justify-content: center; color: #fff; }
+/* Achievements (player profiles) */
+#ach-filter { margin-top: 10px; }
+.ach-strip { display: flex; flex-wrap: wrap; gap: 8px; }
+.ach-mini { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel-2); font-size: 0.85rem; }
+.ach-group h3 { margin: 18px 0 8px; font-size: 0.95rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.ach-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.ach { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel-2); }
+.ach.earned { border-color: rgba(242, 169, 0, 0.55); box-shadow: inset 0 0 0 1px rgba(242, 169, 0, 0.15); }
+.ach.locked .ach-icon { filter: grayscale(1); opacity: 0.45; }
+.ach.locked strong { color: var(--muted); }
+.ach-icon { font-size: 1.6rem; line-height: 1; flex: 0 0 auto; }
+.ach-mini .ach-icon { font-size: 1rem; }
+.ach-body { min-width: 0; flex: 1 1 auto; }
+.ach-meta { margin-top: 6px; font-size: 0.8rem; color: var(--accent); }
+.ach.locked .ach-meta { color: var(--muted); }
+.ach-bar { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; margin-bottom: 4px; }
+.ach-bar span { display: block; height: 100%; background: var(--accent); }
