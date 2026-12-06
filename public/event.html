@@ -330,7 +330,11 @@
       const bits = [];
       if (cast && cast.casters) bits.push(el("a", { class: "pill live", href: `/match?id=${m.id}#watch`, style: "text-decoration:none" }, "🎙 Being cast"));
       const plays = (data.viewer.member_team_ids || []).some((id) => id === m.team1_id || id === m.team2_id);
-      if (cast && !cast.casters) {
+      // Casters only see a match once it has a date and time (tournament matches: once both teams are known).
+      const timed = data.event.kind === "tournament" || !!m.sched_at || !!(cast && cast.starts_at);
+      if (cast && !cast.casters && !timed) {
+        if (v.can_manage) bits.push(el("span", { class: "pill pending", title: "Shows on the Watch page once the match has a date and time" }, "🎙 Caster wanted (needs a time)"));
+      } else if (cast && !cast.casters) {
         // The match asked for a caster: any caster can accept it.
         bits.push(el("a", { class: "pill pending", href: `/match?id=${m.id}#watch`, style: "text-decoration:none" }, "🎙 Caster wanted"));
         if (v.caster && !v.banned && !plays)
@@ -338,7 +342,7 @@
             await api(`/casts/${cast.cast_id}/claim`, { method: "POST", body: {} });
             alertBox("You're casting this match. The host and both teams have been told. Set your stream and time on the match page.");
           }) }, "✅ Accept"));
-      } else if (castsData.casters_allowed && v.caster && !v.can_manage && !v.banned && !plays && (!cast || cast.casters < castsData.max_casters)) {
+      } else if (timed && castsData.casters_allowed && v.caster && !v.can_manage && !v.banned && !plays && (!cast || cast.casters < castsData.max_casters)) {
         const req = castsData.my_requests.find((r) => r.match_id === m.id);
         const onCast = cast && castsData.casts.some((k) => k.id === cast.cast_id && k.casters.some((x) => x.id === v.id));
         if (!onCast) bits.push(castRequestButton(req, () => requestCast({ match_id: m.id }), withdrawCastRequest));

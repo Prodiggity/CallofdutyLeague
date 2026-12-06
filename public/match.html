@@ -165,7 +165,7 @@
         list.push(["time", isLeague() ? "Match time" : "Ready & no-show"]);
       list.push(["veto", "Map veto"], ["scores", "Scores"]);
       if (!isSolo()) list.push(["lineups", "Lineups"]);
-      if (castData && (castData.cast || castData.viewer.can_manage || castData.viewer.can_request || castData.viewer.can_want_caster || castData.my_request || castData.requests.length))
+      if (castData && (castData.cast || castData.viewer.can_manage || castData.viewer.can_request || castData.viewer.can_want_caster || (castData.viewer.needs_time && castData.viewer.caster && castData.casters_allowed) || castData.my_request || castData.requests.length))
         list.push(["watch", castData.cast ? "Watch live" : castData.requests.length ? `Cast (${castData.requests.length})` : "Cast"]);
       if (data.viewer.can_chat && data.match.team1_id && data.match.team2_id && !data.match.is_bye) list.push(["chat", "Chat"]);
       return list;
@@ -818,6 +818,8 @@
               catch (err) { castNote(err.message, true); }
             },
             (r) => { if (confirm("Withdraw your request to cast?")) castAct(() => api(`/cast-requests/${r.id}`, { method: "DELETE" }), "Request withdrawn."); })));
+      } else if (v.needs_time && v.caster && !v.can_manage && !v.on_cast && !v.plays_in_match && castData.casters_allowed) {
+        requestBox = el("p", { class: "muted" }, "🕒 Casting opens once this match has a date and time. You'll be able to request it then.");
       } else if (castData.open && v.caster && !v.can_manage && !v.on_cast && !v.plays_in_match && !castData.casters_allowed) {
         requestBox = el("p", { class: "muted small" }, "The host hasn't allowed casters to request to cast this event's matches.");
       }

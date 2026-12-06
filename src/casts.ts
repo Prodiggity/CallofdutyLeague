@@ -263,6 +263,16 @@ async function leadsIn(db: D1Database, userId: number, m: Pick<MatchRow, "team1_
   return !!r;
 }
 
+/**
+ * Casters only see a match once it has a date and time: a league match once the teams agree on one (or the
+ * host typed a cast time), a tournament match (one-day events) once both teams are known.
+ */
+function hasTime(event: Pick<EventRow, "kind">, m: Pick<MatchRow, "sched_at" | "team1_id" | "team2_id">, castStart: number | null = null) {
+  if (event.kind === "tournament") return !!m.team1_id && !!m.team2_id;
+  return m.sched_at !== null || castStart !== null;
+}
+const NO_TIME = "This match doesn't have a date and time yet. Casting opens once the teams agree on one.";
+
 class CastError extends Error {
   constructor(public status: 400 | 401 | 403 | 404 | 409, message: string) {
     super(message);
@@ -427,6 +437,8 @@ casts.get("/watch", async (c) => {
       .all<{ user_id: number; n: number }>(),
     user ? casterInfo(db, user.id) : null,
   ]);
+  // A match asking for a caster only shows once it has a date and time.
+  for (let i = list.length - 1; i >= 0; i--) if (list[i].needs_caster && list[i].match && list[i].event.kind === "league" && list[i].starts_at === null) list.splice(i, 1);
   list.sort(byTime);
   const done = new Map(castCounts.results.map((r) => [r.user_id, r.n]));
   const upcoming = new Map<number, number>();
@@ -471,7 +483,7 @@ casts.get("/watch", async (c) => {
              AND NOT EXISTS (SELECT 1 FROM casts k WHERE k.match_id = m.id)
              AND NOT EXISTS (SELECT 1 FROM team_members tm WHERE tm.user_id = ?1 AND tm.team_id IN (m.team1_id, m.team2_id))
              AND COALESCE(t1.solo_user_id, 0) != ?1 AND COALESCE(t2.solo_user_id, 0) != ?1
-             AND (m.sched_at IS NULL OR m.sched_at > ?2)
+             AND (m.sched_at > ?2 OR (m.sched_at IS NULL AND e.kind = 'tournament'))
            ORDER BY m.sched_at IS NULL, m.sched_at, e.id, m.round, m.slot LIMIT 40`,
         )
         .bind(user.id, now - 2 * HOUR)
@@ -522,6 +534,7 @@ casts.get("/matches/:id/cast", wrap(async (c) => {
   const myRequest = user && caster ? (await myRequests(db, user.id, event.id)).find((r) => r.match_id === match.id) ?? null : null;
   const roomLeft = (cast?.casters.length ?? 0) < MAX_CASTERS;
   const leads = user && !isBanned(user.banned_until) ? await leadsIn(db, user.id, match) : false;
+  const timed = hasTime(event, match, rows[0]?.starts_at ?? null);
   return c.json({
     cast,
     open,
@@ -534,11 +547,13 @@ casts.get("/matches/:id/cast", wrap(async (c) => {
       caster,
       on_cast: mine,
       // Casters accept a match that asked for a caster straight away; hosts with the badge can always put themselves on.
-      can_claim: open && caster && !playing && !mine && !isBanned(user!.banned_until) && (manage ? roomLeft : !!cast && cast.needs_caster),
+      can_claim: open && caster && !playing && !mine && !isBanned(user!.banned_until) && (manage ? roomLeft : !!cast && cast.needs_caster && timed),
       // Either team's owner, captain or coach can ask for a caster ("Casters allowed" events).
-      can_want_caster: open && !cast && leads && !manage && !!event.casters_allowed && !!match.team1_id && !!match.team2_id,
+      can_want_caster: open && !cast && leads && !manage && !!event.casters_allowed && timed,
+      // Casting opens once the match has a date and time.
+      needs_time: open && !timed,
       wanted_by_me: !!user && !!cast && cast.needs_caster && rows[0]?.created_by === user.id,
-      can_request: open && caster && !manage && !!event.casters_allowed && !playing && !mine && roomLeft &&
+      can_request: open && caster && !manage && !!event.casters_allowed && timed && !playing && !mine && roomLeft &&
         !isBanned(user!.banned_until) && (!myRequest || myRequest.status === "approved"),
       plays_in_match: playing,
       twitch: info?.twitch ?? null,
@@ -561,13 +576,13 @@ casts.get("/events/:id/casts", wrap(async (c) => {
   const matchCasts = (
     await db
       .prepare(
-        `SELECT c.match_id, c.id AS cast_id,
+        `SELECT c.match_id, c.id AS cast_id, c.starts_at,
                 (SELECT COUNT(*) FROM cast_casters cc JOIN users u ON u.id = cc.user_id
                   WHERE cc.cast_id = c.id AND (u.banned_until IS NULL OR u.banned_until <= ?2)) AS casters
            FROM casts c WHERE c.event_id = ?1 AND c.match_id IS NOT NULL`,
       )
       .bind(event.id, now)
-      .all<{ match_id: number; cast_id: number; casters: number }>()
+      .all<{ match_id: number; cast_id: number; starts_at: number | null; casters: number }>()
   ).results;
   return c.json({
     casts: list,
@@ -623,7 +638,10 @@ casts.post("/casts", wrap(async (c) => {
     throw new CastError(403, caster
       ? event.casters_allowed ? "Use \"Request to cast\": the host approves casters for this event." : "The host hasn't allowed casters to ask to cast this event."
       : "Only the host and event admins can set up casts.");
-  if (teamAsk && (!match!.team1_id || !match!.team2_id)) throw new CastError(409, "Both teams in this match aren't known yet.");
+  if (teamAsk && !hasTime(event, match!)) throw new CastError(409, NO_TIME);
+  // Asking for a caster (no caster named) needs the match to have a date and time, so casters can plan.
+  if (match && !body.caster && body.claim !== true && !hasTime(event, match, time))
+    throw new CastError(400, "Pick a start time to ask for a caster, or wait until the teams agree on a match time.");
   const title = String(body.title ?? "").trim().slice(0, 80);
   if (!match && !title) throw new CastError(400, "Give the cast a name, like \"Grand final day\".");
   if (!match && time === null) throw new CastError(400, "Pick when the cast starts.");
@@ -699,6 +717,7 @@ casts.post("/casts/:id/claim", wrap(async (c) => {
   const count = await liveCasterCount(db, cast.id, now);
   // A cast asking for a caster ("Caster wanted") can be accepted by any caster. Joining a cast that already
   // has one is a request the host approves (see /cast-requests), unless you run the event.
+  if (match && count === 0 && !(await canManage(c, user, event)) && !hasTime(event, match, cast.starts_at)) throw new CastError(409, NO_TIME);
   if (count > 0 && !(await canManage(c, user, event)))
     throw new CastError(409, event.casters_allowed ? "Someone accepted this first. Use \"Request to cast\" to ask the host to join as a co-caster." : "Someone accepted this first.");
   if (count >= MAX_CASTERS) throw new CastError(409, `This cast already has ${MAX_CASTERS} casters.`);
@@ -925,7 +944,7 @@ casts.post("/cast-requests", wrap(async (c) => {
     event = await getEvent(c, match.event_id);
     if (!event) throw new CastError(404, "Event not found.");
     checkMatchOpen(event, match);
-    if (!match.team1_id || !match.team2_id) throw new CastError(409, "Both teams in this match aren't known yet. Ask once they are.");
+    if (!hasTime(event, match)) throw new CastError(409, NO_TIME);
     if (await playsIn(db, user.id, match)) throw new CastError(400, "You're playing in this match, so you can't cast it.");
     cast = await db.prepare("SELECT id, title FROM casts WHERE match_id = ?").bind(match.id).first<{ id: number; title: string | null }>();
   } else {
