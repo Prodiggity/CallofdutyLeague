@@ -143,6 +143,7 @@ function renderNav(me) {
       link("/dashboard", count ? `Dashboard (${countText})` : "Dashboard"),
       el("a", { href: `/player?u=${encodeURIComponent(u.username)}`,
         ...(here === "/player" && new URLSearchParams(location.search).get("u")?.toLowerCase() === u.username.toLowerCase() ? { "aria-current": "page" } : {}) }, "Profile"),
+      link("/my-schedule", "My Schedule", ["/my-schedule"], { title: "Your matches, events, scrims and casts on one calendar" }),
       link("/friends", me.friend_requests ? `Friends (${me.friend_requests})` : "Friends"),
       link("/settings", "Settings"),
       u.admin_access ? link("/admin", "Admin") : null,

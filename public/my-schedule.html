@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>My Schedule · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main class="wide">
+    <div class="page-head">
+      <h1>My Schedule</h1>
+    </div>
+    <p class="muted" id="intro">Your matches, events, scrims and casts in one place. Times are in your time zone (<span id="tz-name"></span>).</p>
+    <p class="error" id="page-error" role="alert"></p>
+    <p class="notice" id="page-notice" role="status"></p>
+
+    <div class="tabs" id="cal-tabs" role="tablist" aria-label="Schedule views">
+      <button class="small secondary" data-tab="month" role="tab" type="button">Month</button>
+      <button class="small secondary" data-tab="list" role="tab" type="button">List <span class="count" id="n-upcoming"></span></button>
+      <button class="small secondary" data-tab="sync" role="tab" type="button">Add to my calendar</button>
+    </div>
+
+    <div class="tabs sub cal-filter" id="cal-filter" role="group" aria-label="Show">
+      <span class="muted small">Show:</span>
+    </div>
+
+    <section data-panel="month">
+      <div class="card cal-card">
+        <div class="cal-head">
+          <button type="button" class="small secondary" id="prev-month" aria-label="Previous month">&larr;</button>
+          <h2 id="month-title" aria-live="polite"></h2>
+          <button type="button" class="small secondary" id="next-month" aria-label="Next month">&rarr;</button>
+          <button type="button" class="small secondary" id="today-btn">Today</button>
+        </div>
+        <div class="cal-grid" id="cal-grid" role="grid" aria-labelledby="month-title"></div>
+      </div>
+      <div class="card" id="day-card">
+        <h2 id="day-title"></h2>
+        <ul class="list cal-items" id="day-items"></ul>
+        <p class="muted" id="day-empty" hidden>Nothing on this day.</p>
+      </div>
+    </section>
+
+    <section data-panel="list">
+      <div class="tabs sub" id="list-tabs" role="tablist" aria-label="Upcoming or past">
+        <button class="small secondary" data-list="upcoming" role="tab" type="button">Upcoming</button>
+        <button class="small secondary" data-list="past" role="tab" type="button">Past</button>
+      </div>
+      <div class="card" id="needs-time-card" hidden>
+        <h2>Matches that need a time</h2>
+        <p class="muted small">Agree a day and time with the other team on the match page, inside the match's week.</p>
+        <ul class="list cal-items" id="needs-time"></ul>
+      </div>
+      <div id="list-days"></div>
+      <p class="muted" id="list-empty" hidden></p>
+    </section>
+
+    <section data-panel="sync">
+      <div class="card">
+        <h2>Add your schedule to Google Calendar</h2>
+        <p class="muted">Turn on your calendar feed and subscribe to it from Google Calendar, Apple Calendar or Outlook. New matches, agreed times, scrims and casts then show up there by themselves. (Calendar apps check for changes every few hours, so a brand-new time can take a while to appear.)</p>
+        <div id="feed-off">
+          <button type="button" id="feed-on">Turn on my calendar feed</button>
+        </div>
+        <div id="feed-on-box" hidden>
+          <div class="row cal-links">
+            <a class="button" id="gcal-sub" target="_blank" rel="noopener">Add to Google Calendar</a>
+            <a class="button secondary" id="webcal-sub">Apple Calendar / Outlook</a>
+            <a class="button secondary" id="ics-download" download="cod-amateur-league.ics">Download .ics</a>
+          </div>
+          <label class="field" for="feed-url">Your private calendar address
+            <span class="row cal-copy">
+              <input id="feed-url" readonly>
+              <button type="button" class="small secondary" id="copy-url">Copy</button>
+            </span>
+          </label>
+          <p class="muted small">Keep this address to yourself: anyone who has it can see your schedule. If it gets out, make a new one and the old address stops working (you'll need to subscribe again).</p>
+          <div class="row">
+            <button type="button" class="small secondary" id="feed-reset">Make a new address</button>
+            <button type="button" class="small secondary" id="feed-off-btn">Turn off the feed</button>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>How to subscribe</h2>
+        <ul class="muted small cal-help">
+          <li><strong>Google Calendar:</strong> press "Add to Google Calendar" and confirm. Or in Google Calendar on a computer, go to Other calendars &gt; + &gt; From URL and paste your address. It then shows on your phone too.</li>
+          <li><strong>iPhone, iPad or Mac:</strong> press "Apple Calendar / Outlook" and choose Subscribe.</li>
+          <li><strong>Outlook:</strong> Add calendar &gt; Subscribe from web, and paste your address.</li>
+          <li>Each item on the List tab also has its own "Add to Google Calendar" link if you'd rather add things one at a time.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    $("tz-name").textContent = timeZone.replace(/_/g, " ");
+    let data = null;
+    const DAY = 86400000;
+
+    // What each kind of item is called and which "Show" filter it belongs to.
+    const KINDS = {
+      match: { label: "Match", group: "matches" },
+      needs_time: { label: "Needs a time", group: "matches" },
+      match_ready: { label: "Ready now", group: "matches" },
+      event_start: { label: "Event", group: "events" },
+      checkin: { label: "Check-in", group: "events" },
+      hosting: { label: "Hosting", group: "events" },
+      scrim: { label: "Scrim", group: "scrims" },
+      cast: { label: "Cast", group: "casts" },
+    };
+    const GROUPS = { all: "Everything", matches: "Matches", events: "Events", scrims: "Scrims", casts: "Casts" };
+    let group = localStorage.getItem("schedule-filter") || "all";
+    if (!GROUPS[group]) group = "all";
+    const shown = () => data.items.filter((i) => group === "all" || KINDS[i.kind]?.group === group);
+
+    // ---- Dates (always in the viewer's own time zone) ----
+    const dayKey = (d) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+    const startOfDay = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d; };
+    const timeText = (ms) => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    const dayText = (d) => d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", ...(d.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}) });
+    const shortDay = (ms) => new Date(ms).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+
+    /** Days an item shows on: its start day, or every day of a match week still waiting for a time. */
+    function daysOf(i) {
+      if (i.kind !== "needs_time") return [dayKey(new Date(i.start))];
+      const out = [];
+      for (let d = startOfDay(i.start); d.getTime() < i.end; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) out.push(dayKey(d));
+      return out;
+    }
+
+    /** "Add to Google Calendar" link for one item. */
+    function googleLink(i) {
+      const t = (ms) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+      const q = new URLSearchParams({ action: "TEMPLATE", text: i.title, dates: `${t(i.start)}/${t(i.end)}`,
+        details: [i.detail, i.team ? `Team: ${i.team}` : "", location.origin + i.link].filter(Boolean).join("\n") });
+      return `https://calendar.google.com/calendar/render?${q}`;
+    }
+
+    function whenText(i, withDay) {
+      if (i.kind === "needs_time") return `${shortDay(i.start)} – ${shortDay(i.end - 1)}`;
+      if (i.kind === "checkin") return `${withDay ? shortDay(i.start) + ", " : ""}${timeText(i.start)} – ${timeText(i.end)}`;
+      return (withDay ? shortDay(i.start) + ", " : "") + timeText(i.start);
+    }
+
+    /** One item row (day panel and List tab). */
+    function itemRow(i, { withDay = false, gcal = false } = {}) {
+      const res = i.result ? el("span", { class: `pill ${i.result.won ? "open" : "banned"}` }, `${i.result.won ? "W" : "L"} ${i.result.score}`) : null;
+      return el("li", { class: `cal-item k-${i.kind}` },
+        el("div", { class: "cal-when" }, whenText(i, withDay)),
+        el("div", { class: "cal-what" },
+          el("span", { class: `cal-kind k-${i.kind}` }, KINDS[i.kind]?.label || i.kind), " ",
+          el("a", { href: i.link }, el("strong", {}, i.title)), res,
+          el("div", { class: "muted small" }, i.detail, i.team ? ` · ${i.team}` : ""),
+          gcal && i.kind !== "needs_time" && i.end > Date.now()
+            ? el("a", { class: "small cal-gcal", href: googleLink(i), target: "_blank", rel: "noopener" }, "Add to Google Calendar") : null));
+    }
+
+    // ---- Month tab ----
+    let month = new Date(); month.setDate(1); month.setHours(0, 0, 0, 0);
+    let picked = dayKey(new Date());
+
+    function drawMonth() {
+      $("month-title").textContent = month.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+      const byDay = new Map();
+      for (const i of shown()) for (const k of daysOf(i)) { if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(i); }
+      const grid = $("cal-grid");
+      grid.replaceChildren();
+      // Week day names, starting on the viewer's usual first day (Sunday unless their locale says Monday).
+      const firstDay = (() => { try { return new Intl.Locale(navigator.language).weekInfo?.firstDay % 7 || 0; } catch { return 0; } })();
+      const row = el("div", { class: "cal-row cal-dow", role: "row" });
+      for (let n = 0; n < 7; n++) {
+        const d = new Date(2026, 10, 1 + ((firstDay + n) % 7)); // Nov 1 2026 is a Sunday
+        row.append(el("div", { role: "columnheader", "aria-label": d.toLocaleDateString(undefined, { weekday: "long" }) },
+          d.toLocaleDateString(undefined, { weekday: "short" })));
+      }
+      grid.append(row);
+      const start = new Date(month);
+      start.setDate(1 - ((month.getDay() - firstDay + 7) % 7));
+      const today = dayKey(new Date());
+      for (let w = 0; w < 6; w++) {
+        const week = el("div", { class: "cal-row", role: "row" });
+        for (let n = 0; n < 7; n++) {
+          const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + w * 7 + n);
+          const k = dayKey(d);
+          const list = byDay.get(k) || [];
+          const cell = el("button", {
+            type: "button", role: "gridcell",
+            class: `cal-day${d.getMonth() !== month.getMonth() ? " other" : ""}${k === today ? " today" : ""}${k === picked ? " picked" : ""}`,
+            "aria-label": `${dayText(d)}${list.length ? `, ${list.length} item${list.length === 1 ? "" : "s"}` : ""}`,
+            "aria-pressed": String(k === picked),
+            onclick: () => { picked = k; drawMonth(); },
+          }, el("span", { class: "cal-num" }, String(d.getDate())));
+          // A match week still waiting for a time only gets a chip on its first and last day (the day panel lists it every day).
+          const chipList = list.filter((i) => i.kind !== "needs_time" || [daysOf(i)[0], daysOf(i).at(-1)].includes(k));
+          const chips = el("span", { class: "cal-chips" });
+          for (const i of chipList.slice(0, 3)) {
+            const lastDay = i.kind === "needs_time" && daysOf(i)[0] !== k;
+            chips.append(el("span", { class: `cal-chip k-${i.kind}`, title: `${whenText(i, false)} ${i.title}` },
+              i.kind === "needs_time" ? "" : el("b", {}, timeText(i.start).replace(/:00/, "").replace(/\s/g, "").toLowerCase()), " ",
+              i.kind === "needs_time" ? (lastDay ? `Last day: ${i.title.replace(/ \(agree a time\)$/, "")}` : i.title.replace(/\(agree a time\)$/, "(pick a time)")) : i.title));
+          }
+          if (chipList.length > 3) chips.append(el("span", { class: "cal-more" }, `+${chipList.length - 3} more`));
+          // Phones: coloured dots instead of the text.
+          const dots = el("span", { class: "cal-dots", "aria-hidden": "true" }, ...chipList.slice(0, 4).map((i) => el("i", { class: `k-${i.kind}` })));
+          cell.append(chips, dots);
+          week.append(cell);
+        }
+        grid.append(week);
+        if (new Date(start.getFullYear(), start.getMonth(), start.getDate() + (w + 1) * 7).getMonth() !== month.getMonth() && w >= 3) break;
+      }
+      // The picked day's items under the grid.
+      const [y, m, dd] = picked.split("-").map(Number);
+      $("day-title").textContent = dayText(new Date(y, m - 1, dd));
+      const items = byDay.get(picked) || [];
+      $("day-items").replaceChildren(...items.map((i) => itemRow(i, { gcal: true })));
+      $("day-empty").hidden = items.length > 0;
+    }
+    $("prev-month").addEventListener("click", () => { month = new Date(month.getFullYear(), month.getMonth() - 1, 1); drawMonth(); });
+    $("next-month").addEventListener("click", () => { month = new Date(month.getFullYear(), month.getMonth() + 1, 1); drawMonth(); });
+    $("today-btn").addEventListener("click", () => { month = new Date(); month.setDate(1); month.setHours(0, 0, 0, 0); picked = dayKey(new Date()); drawMonth(); });
+
+    // ---- List tab ----
+    let listView = "upcoming";
+    function drawList() {
+      for (const b of document.querySelectorAll("#list-tabs button")) {
+        b.classList.toggle("active", b.dataset.list === listView);
+        b.setAttribute("aria-selected", b.dataset.list === listView);
+      }
+      const now = Date.now();
+      const all = shown();
+      const needs = all.filter((i) => i.kind === "needs_time" && i.end > now);
+      $("needs-time-card").hidden = listView !== "upcoming" || !needs.length;
+      $("needs-time").replaceChildren(...needs.map((i) => itemRow(i)));
+      let list = all.filter((i) => i.kind !== "needs_time" && (listView === "upcoming" ? i.end > now : i.end <= now));
+      if (listView === "past") list = list.reverse();
+      const days = [];
+      for (const i of list) {
+        const k = dayKey(new Date(i.start));
+        if (!days.length || days[days.length - 1].k !== k) days.push({ k, d: startOfDay(i.start), items: [] });
+        days[days.length - 1].items.push(i);
+      }
+      const todayK = dayKey(new Date());
+      const tomorrowK = dayKey(new Date(Date.now() + DAY));
+      $("list-days").replaceChildren(...days.map((g) => el("div", { class: "card cal-list-day" },
+        el("h2", {}, g.k === todayK ? `Today · ${dayText(g.d)}` : g.k === tomorrowK ? `Tomorrow · ${dayText(g.d)}` : dayText(g.d)),
+        el("ul", { class: "list cal-items" }, ...g.items.map((i) => itemRow(i, { gcal: listView === "upcoming" }))))));
+      $("list-empty").hidden = days.length > 0 || (listView === "upcoming" && needs.length > 0);
+      $("list-empty").replaceChildren(...(listView === "upcoming"
+        ? ["Nothing coming up. Sign your team up for a ", el("a", { href: "/leagues" }, "league"), " or ", el("a", { href: "/tournaments" }, "tournament"),
+          ", or find a game in the ", el("a", { href: "/scrims" }, "Scrim Finder"), "."]
+        : ["Nothing here yet."]));
+    }
+    for (const b of document.querySelectorAll("#list-tabs button")) b.addEventListener("click", () => { listView = b.dataset.list; drawList(); });
+
+    // ---- Add to my calendar tab ----
+    function drawFeed() {
+      const f = data.feed;
+      $("feed-off").hidden = !!f;
+      $("feed-on-box").hidden = !f;
+      if (!f) return;
+      const webcal = f.url.replace(/^https?:/, "webcal:");
+      $("feed-url").value = f.url;
+      $("gcal-sub").href = `https://calendar.google.com/calendar/render?cid=${encodeURIComponent(webcal)}`;
+      $("webcal-sub").href = webcal;
+      $("ics-download").href = f.url;
+    }
+    async function feed(action, notice) {
+      $("page-error").textContent = $("page-notice").textContent = "";
+      try {
+        const r = await api("/my-schedule/feed", { method: "POST", body: { action } });
+        data.feed = r.feed;
+        drawFeed();
+        $("page-notice").textContent = notice;
+      } catch (err) { $("page-error").textContent = err.message; }
+    }
+    $("feed-on").addEventListener("click", () => feed("on", "Your calendar feed is on. Now add it to your calendar app below."));
+    $("feed-reset").addEventListener("click", () => feed("reset", "New address made. The old one no longer works, so subscribe again with this one."));
+    $("feed-off-btn").addEventListener("click", () => feed("off", "Calendar feed turned off. Calendars subscribed to it will stop updating."));
+    $("copy-url").addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText($("feed-url").value); $("copy-url").textContent = "Copied"; }
+      catch { $("feed-url").select(); }
+      setTimeout(() => ($("copy-url").textContent = "Copy"), 2000);
+    });
+
+    // ---- Tabs (linkable: /my-schedule#list) and the Show filter ----
+    const TABS = ["month", "list", "sync"];
+    function showTab(name) {
+      for (const b of document.querySelectorAll("#cal-tabs button")) {
+        b.classList.toggle("active", b.dataset.tab === name);
+        b.setAttribute("aria-selected", b.dataset.tab === name);
+      }
+      for (const p of document.querySelectorAll("[data-panel]")) p.hidden = p.dataset.panel !== name;
+      $("cal-filter").hidden = name === "sync";
+    }
+    function go(name) { showTab(name); history.replaceState(null, "", `#${name}`); }
+    for (const b of document.querySelectorAll("#cal-tabs button")) b.addEventListener("click", () => go(b.dataset.tab));
+
+    function drawFilter() {
+      const box = $("cal-filter");
+      box.replaceChildren(el("span", { class: "muted small" }, "Show:"), ...Object.entries(GROUPS).map(([k, label]) =>
+        el("button", { type: "button", class: `small secondary${k === group ? " active" : ""}`, "aria-pressed": String(k === group),
+          onclick: () => { group = k; localStorage.setItem("schedule-filter", k); drawAll(); } }, label)));
+    }
+    function drawAll() {
+      drawFilter();
+      drawMonth();
+      drawList();
+      const n = data.items.filter((i) => i.kind !== "needs_time" && i.end > Date.now()).length;
+      $("n-upcoming").textContent = n ? String(n) : "";
+    }
+
+    (async () => {
+      const me = await requireLogin();
+      if (!me) return;
+      renderNav(me);
+      showTab(TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "month");
+      try {
+        data = await api("/my-schedule");
+      } catch (err) { $("page-error").textContent = err.message; return; }
+      drawAll();
+      drawFeed();
+    })();
+  </script>
+</body>
+</html>
