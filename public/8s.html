@@ -91,7 +91,7 @@
       </div>
       <div class="card">
         <h2>8s Discord channel</h2>
-        <p class="muted small">Pick a channel in your Discord server (or paste a webhook). Pops post there and @mention the 8 players who linked Discord, plus teams and results. Players also get pop DMs from the bot either way.</p>
+        <p class="muted small">Pops, teams and results post here and @mention players.</p>
         <div id="hook"></div>
       </div>
       <div class="card">
@@ -272,12 +272,12 @@
       const picker = el("div", { class: "discord-picker" });
       discordChannelPicker(picker, { onPick: (pick) => api("/8s/webhook", { method: "PUT", body: pick }).then(() => { $("page-notice").textContent = "8s channel saved. The bot posted a welcome message there."; return loadManage(); }) });
       $("hook").replaceChildren(
-        el("p", {}, discordTargetText(h, "No 8s channel yet.")),
+        el("div", { class: "row" }, discordTargetText(h, "Off"),
+          h.set ? el("button", { type: "button", class: "small secondary", onclick: () => act(() => api("/8s/webhook", { method: "DELETE" }), "8s channel removed.").then(loadManage) }, "Remove") : null),
         picker,
-        el("h3", { class: "webhook-title" }, "Or paste a webhook link"),
-        el("div", { class: "row" }, input,
-          el("button", { type: "button", onclick: () => act(() => api("/8s/webhook", { method: "PUT", body: { url: input.value } }), "8s channel saved. A welcome message was posted there.").then(loadManage) }, h.set ? "Replace" : "Save"),
-          h.set ? el("button", { type: "button", class: "secondary", onclick: () => act(() => api("/8s/webhook", { method: "DELETE" }), "8s channel removed.").then(loadManage) }, "Remove") : null));
+        el("details", { class: "howto" }, el("summary", {}, "Use a webhook instead"),
+          el("div", { class: "row" }, input,
+            el("button", { type: "button", onclick: () => act(() => api("/8s/webhook", { method: "PUT", body: { url: input.value } }), "8s channel saved. A welcome message was posted there.").then(loadManage) }, "Save"))));
       $("no-disputes").hidden = manage.disputes.length > 0;
       $("disputes").replaceChildren(...manage.disputes.map((m) => el("li", {}, el("a", { href: `/8s-match?id=${m.id}#scores` }, `Match #${m.id}`), el("span", { class: "muted" }, ` · reported ${when(m.report_at)}`))));
       const KIND = { dodge: "Dodge (ready check)", left: "Left a match", noshow: "No-show" };
