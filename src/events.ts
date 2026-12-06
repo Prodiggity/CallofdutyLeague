@@ -61,6 +61,8 @@ export interface EventRow {
   round_robins: number;
   /** Leagues: sign-ups wait as "Pending" until the host or an event admin approves them (event_signup_requests). */
   signup_approval: number;
+  /** "Casters allowed": Caster-badge players can ask to cast its matches (the host approves; see casts.ts). */
+  casters_allowed: number;
   description: string;
   max_teams: number;
   best_of: number;
@@ -444,7 +446,7 @@ events.get("/events", async (c) => {
   const user = c.get("user");
   const rows = await c.env.DB.prepare(
     `SELECT e.id, e.kind, e.name, e.game, e.max_teams, e.best_of, e.starts_at, e.status, e.created_at,
-            e.groups, e.weeks, e.round_robins, e.signup_approval, e.playoff_format, e.team_size, e.game_mode, u.username AS organizer,
+            e.groups, e.weeks, e.round_robins, e.signup_approval, e.casters_allowed, e.playoff_format, e.team_size, e.game_mode, u.username AS organizer,
             u.is_partner AS partner, e.series_id, e.series_season, sr.name AS series_name,
             e.parent_event_id, pe.name AS parent_name, e.logo_at, sr.logo_at AS series_logo_at,
             (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
@@ -556,6 +558,8 @@ events.post("/events", requireUser, async (c) => {
   let minorBonus = 0;
   // Leagues: "Sign-ups need host approval" (off unless the host turns it on).
   const signupApproval = kind === "league" && (body.signup_approval === true || body.signup_approval === 1 || body.signup_approval === "1") ? 1 : 0;
+  // "Casters allowed" (leagues and tournaments): casters can ask to cast matches. Off unless switched on.
+  const castersAllowed = body.casters_allowed === true || body.casters_allowed === 1 || body.casters_allowed === "1" ? 1 : 0;
   if (kind === "league") {
     scoring = String(body.scoring ?? "points") === "wins" ? "wins" : "points";
     minorBonus = scoring === "points" && body.minor_bonus !== false && body.minor_bonus !== 0 && body.minor_bonus !== "0" ? 1 : 0;
@@ -578,8 +582,8 @@ events.post("/events", requireUser, async (c) => {
   const row = await c.env.DB.prepare(
     `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
                          groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode, checkin_minutes, series_id, series_season, parent_event_id, league_teams_only,
-                         scoring, minor_bonus, minor_seeding, round_robins, signup_approval)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+                         scoring, minor_bonus, minor_seeding, round_robins, signup_approval, casters_allowed)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
     .bind(
       kind, name, game, description, maxTeams, bestOf, startsAt, user.id, Date.now(),
@@ -587,7 +591,7 @@ events.post("/events", requireUser, async (c) => {
       league?.reset ?? tourneyReset, finalBestOf, teamSize, gameMode, checkinMinutes,
       inSeries?.id ?? null, inSeries?.season ?? null,
       parent?.id ?? null, parent && (minorSeeding || (body.league_teams_only !== false && body.league_teams_only !== 0)) ? 1 : 0,
-      scoring, minorBonus, minorSeeding ? 1 : 0, league?.robins ?? 1, signupApproval,
+      scoring, minorBonus, minorSeeding ? 1 : 0, league?.robins ?? 1, signupApproval, castersAllowed,
     )
     .first<{ id: number }>();
   if (minorSeeding && parent) {
@@ -1057,6 +1061,20 @@ events.post("/events/:id/signup-approval", requireUser, async (c) => {
   const on = body.on === true || body.on === 1 || body.on === "1" ? 1 : 0;
   await c.env.DB.prepare("UPDATE events SET signup_approval = ? WHERE id = ?").bind(on, event.id).run();
   return c.json({ ok: true, signup_approval: !!on });
+});
+
+// The host turns "Casters allowed" on or off (any time before the event is finished). Turning it off
+// declines nothing by itself: requests already waiting stay until the host answers them.
+events.post("/events/:id/casters-allowed", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!(await canManage(c, user, event))) return fail(c, 403, "Only the host or an event admin can change this.");
+  if (event.status === "completed") return fail(c, 409, "This event is finished.");
+  const body = await readJson(c);
+  const on = body.on === true || body.on === 1 || body.on === "1" ? 1 : 0;
+  await c.env.DB.prepare("UPDATE events SET casters_allowed = ? WHERE id = ?").bind(on, event.id).run();
+  return c.json({ ok: true, casters_allowed: !!on });
 });
 
 type MatchInsert = Partial<Omit<MatchRow, "id" | "event_id">> & Pick<MatchRow, "round" | "slot">;

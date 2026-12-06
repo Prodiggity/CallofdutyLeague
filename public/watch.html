@@ -44,7 +44,7 @@
       <p class="muted" id="schedule-empty" hidden></p>
       <div id="castable-box" hidden>
         <h2>Matches you could cast</h2>
-        <p class="muted small">Upcoming matches in running events that nobody is casting yet. Claiming one tells both teams and the host.</p>
+        <p class="muted small">Upcoming matches nobody is casting yet, in running events whose host allows casters. Request one and the host approves or declines it.</p>
         <div class="cast-grid" id="castable"></div>
       </div>
     </section>
@@ -92,12 +92,17 @@
       document.querySelectorAll("section[data-panel]").forEach((s) => { s.hidden = s.dataset.panel !== tab; });
     }
 
-    async function claim(k) {
+    /** Casters ask the host to cast (only in events with "Casters allowed"). */
+    async function requestCast(body) {
       try {
-        await api(`/casts/${k.id}/claim`, { method: "POST", body: {} });
+        if (!(await sendCastRequest(body))) return;
         await load();
-        notice(`You're casting ${castName(k)}. The host${k.match ? " and both teams" : ""} have been told.`);
+        notice("Request sent. The host or an event admin will approve or decline it, and you'll get a notification.");
       } catch (err) { problem(err.message); }
+    }
+    async function withdraw(req) {
+      if (!confirm("Withdraw your request to cast?")) return;
+      try { await api(`/cast-requests/${req.id}`, { method: "DELETE" }); await load(); notice("Request withdrawn."); } catch (err) { problem(err.message); }
     }
 
     // ---- Live now ----
@@ -186,9 +191,10 @@
         onclick: () => { filter = k; renderSchedule(); },
       }, label, n ? el("span", { class: "count" }, String(n)) : null)));
       const list = filter === "open" ? open : filter === "mine" ? mine : all;
-      $("schedule").replaceChildren(...list.map((k) => castCard(k, { showEvent: true, viewer: v, onClaim: v && v.caster && !v.banned ? claim : null })));
+      $("schedule").replaceChildren(...list.map((k) => castCard(k, { showEvent: true, viewer: v, requests: data.my_requests, onWithdraw: withdraw,
+        onRequest: v && v.caster && !v.banned ? (x) => requestCast(x.match ? { match_id: x.match.id } : { cast_id: x.id }) : null })));
       $("schedule-empty").hidden = list.length > 0;
-      $("schedule-empty").textContent = filter === "open" ? "No casts are waiting for a caster." : filter === "mine" ? "You aren't casting anything coming up. Claim a match below or from any match page." : "No casts coming up yet. Hosts can feature a match for casting from its match page, and casters can claim matches.";
+      $("schedule-empty").textContent = filter === "open" ? "No casts are waiting for a caster." : filter === "mine" ? "You aren't casting anything coming up. Request to cast a match below or from any match page." : "No casts coming up yet. Hosts can feature a match for casting from its match page, and casters can request to cast matches in events that allow casters.";
       const castable = data.castable || [];
       $("castable-box").hidden = !(v && v.caster && !v.banned && castable.length);
       $("castable").replaceChildren(...castable.map((m) => el("div", { class: "card cast-card" },
@@ -197,13 +203,7 @@
           el("div", { class: "cast-match" }, castTeam(m.team1), castTeam(m.team2)),
           el("p", { class: "muted small", style: "margin:0" }, el("a", { href: `/event?id=${m.event.id}` }, m.event.name), ` · ${m.where}`)),
         el("div", { class: "row cast-actions" },
-          el("button", { type: "button", class: "small", onclick: async () => {
-            try {
-              await api("/casts", { method: "POST", body: { match_id: m.match_id, claim: true } });
-              await load();
-              notice(`You're casting ${castName({ match: m })}. Both teams and the host have been told. Set your stream and time under "My casts" or on the match page.`);
-            } catch (err) { problem(err.message); }
-          } }, "Cast this"),
+          castRequestButton((data.my_requests || []).find((r) => r.match_id === m.match_id), () => requestCast({ match_id: m.match_id }), withdraw),
           el("a", { class: "button small secondary", href: `/match?id=${m.match_id}` }, "Match page")))));
     }
 
@@ -212,9 +212,9 @@
       const v = data.viewer;
       $("caster-cta").replaceChildren(
         v && v.caster
-          ? el("p", { style: "margin:0" }, "🎙 You're a caster. Claim matches on the ", el("a", { href: "#schedule", onclick: (e) => { e.preventDefault(); history.replaceState(null, "", "#schedule"); showTab("schedule"); } }, "Cast schedule"),
+          ? el("p", { style: "margin:0" }, "🎙 You're a caster. Request to cast matches on the ", el("a", { href: "#schedule", onclick: (e) => { e.preventDefault(); history.replaceState(null, "", "#schedule"); showTab("schedule"); } }, "Cast schedule"),
               " tab or from any match page. ", v.twitch ? `Your casts stream on twitch.tv/${v.twitch} unless you pick another channel.` : el("span", {}, "Add your Twitch name in ", el("a", { href: "/settings" }, "Settings"), " so viewers can find your casts."))
-          : el("p", { style: "margin:0" }, "Want to cast matches on this site? ", el("a", { href: "/apply?tab=caster" }, "Apply to be a caster"), ". Approved casters get the 🎙 Caster badge and can claim matches to cast."));
+          : el("p", { style: "margin:0" }, "Want to cast matches on this site? ", el("a", { href: "/apply?tab=caster" }, "Apply to be a caster"), ". Approved casters get the 🎙 Caster badge and can request to cast matches in events that allow casters."));
       $("casters").replaceChildren(...data.casters.map((s) => {
         const links = [];
         if (s.twitch) links.push(el("a", { class: "pill", href: `https://twitch.tv/${encodeURIComponent(s.twitch)}`, target: "_blank", rel: "noopener noreferrer nofollow" }, "Twitch"));

@@ -816,6 +816,14 @@ main.has-banners .home-banners.right { grid-area: right; }
 .cast-controls .pill { margin-left: 0; }
 .cast-edit { display: flex; flex-direction: column; gap: 8px; }
 .cast-edit label { margin: 0; }
+.cast-req { gap: 6px; align-items: center; }
+.cast-req .pill, .cast-actions .pill { margin-left: 0; }
+.cast-requests ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.cast-request { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--border); }
+.cast-request:first-child { border-top: 0; }
+.cast-request .grow { flex: 1; min-width: 180px; }
+.match .cast-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 0.8rem; }
+.match .cast-line .pill { margin-left: 0; }
 .link-button { background: none; border: 0; padding: 0 2px; color: var(--muted); cursor: pointer; font: inherit; }
 .link-button:hover { color: var(--danger); }
 .watch-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; }

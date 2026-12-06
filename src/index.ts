@@ -74,6 +74,7 @@ api.on("POST", "/teams/:id/invites", rateLimit("invites", 60, HOUR));
 api.on("POST", "/friends/requests", rateLimit("friend-requests", 30, HOUR));
 api.on("POST", "/scrims", rateLimit("scrims", 20, HOUR));
 api.on("POST", ["/casts", "/casts/:id/claim", "/casts/:id/casters"], rateLimit("casts", 30, HOUR));
+api.on("POST", "/cast-requests", rateLimit("cast-requests", 30, HOUR));
 api.on("POST", "/8s/matches/:id/chat", rateLimit("messages", 20, MINUTE));
 api.on("POST", "/events", rateLimit("create-event", 20, HOUR));
 api.on("POST", "/events/:id/announcements", rateLimit("announcements", 30, HOUR));
