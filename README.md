@@ -126,6 +126,8 @@ Team and event channel webhooks work with no setup. To let players connect Disco
 
 **Other servers:** once `DISCORD_CLIENT_ID` and `DISCORD_BOT_TOKEN` are set, Settings > Discord, the team Manage tab and the event's Discord box show an "Add our bot to your Discord server" button (Discord's add-to-server page, View Channels + Send Messages). A bot can DM anyone it shares a server with, so members of those servers get DMs without joining the site's server. For other people to add it, turn on **Public Bot** on the app's Bot page.
 
+**Bot channels:** players who manage a server that has the bot can pick a channel instead of pasting a webhook: Settings > Discord ("Post my alerts in a channel"), the team Manage tab, the event's Discord box and the 8s Manage tab. Connecting Discord asks for the `guilds` scope so the site can see which servers the player manages (owner, Manage Server or Administrator); players who connected before this change press **Reconnect** once. The bot needs View Channel + Send Messages in the picked channel. Webhooks still work as a fallback.
+
 Optional `SITE_URL` (e.g. a custom domain) sets the address used in links in Discord messages; otherwise the address the site was last visited on is used.
 
 ## Running it on your own computer

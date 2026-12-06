@@ -172,6 +172,8 @@
         <p class="muted small">Post your team's alerts in your own Discord channel: next match ready, match times proposed and agreed, no-show reports, forfeits and tournament check-in. Teammates who connect Discord in Settings get @mentioned when it's their match.</p>
         <p id="discord-status"></p>
         <div class="bot-invite" id="bot-invite" hidden></div>
+        <div class="discord-picker" id="discord-picker"></div>
+        <h3 class="webhook-title">Or paste a webhook link</h3>
         <form id="discord-form" class="row" novalidate>
           <input name="url" type="url" placeholder="https://discord.com/api/webhooks/..." aria-label="Discord webhook URL" autocomplete="off">
           <button type="submit">Save</button>
@@ -413,11 +415,13 @@
           renderLineup();
           $("share-link").value = `${location.origin}/join?code=${data.team.join_code}`;
           const d = data.team.discord || { set: false };
-          $("discord-status").replaceChildren(d.set
-            ? el("span", { class: "checkin-done" }, `✓ Alerts are posting to your Discord channel (webhook …${d.id_end}). Paste a new link to change the channel.`)
-            : el("span", { class: "muted" }, "Off. Paste a Discord webhook link to turn it on."));
+          $("discord-status").replaceChildren(discordTargetText(d, "Off. Pick a channel below (or paste a webhook link) to turn it on."));
           $("discord-actions").hidden = !d.set;
-          botInviteBox($("bot-invite"), "Add the site's bot to your team's Discord so your teammates can get their alerts as Discord DMs (each player turns this on under Settings, Discord tab). It doesn't post in your channels; the webhook below does that.");
+          botInviteBox($("bot-invite"), "Add the site's bot to your team's Discord. Then pick a channel below for team alerts, and teammates who connect Discord get their own alerts as DMs.");
+          if (!discordPickerShown) {
+            discordPickerShown = true;
+            discordChannelPicker($("discord-picker"), { onPick: (pick) => discordAct(() => api(`/teams/${encodeURIComponent(teamId)}/discord`, { method: "PUT", body: pick }), "Saved. The bot posted a welcome message in the channel.") });
+          }
           $("no-pending").hidden = pending_invites.length > 0;
           $("pending").replaceChildren(
             ...pending_invites.map((inv) =>
@@ -490,6 +494,7 @@
         act(() => api(`/teams/${encodeURIComponent(teamId)}/join-code`, { method: "POST", body: {} }));
     });
     // ---- Discord alerts (owner) ----
+    let discordPickerShown = false;
     function discordAct(fn, done) {
       $("discord-error").textContent = $("discord-notice").textContent = "";
       return fn().then(async () => { await render(); $("discord-notice").textContent = done; return true; })

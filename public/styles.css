@@ -731,3 +731,9 @@ main.has-banners .home-banners { grid-area: banners; }
 .pager-per select { width: auto; padding: 4px 8px; }
 .pager-pages { display: flex; align-items: center; gap: 8px; }
 .pager-count { margin-left: auto; }
+
+/* Discord channel picker (Settings, team Manage, event Host tools, 8s Manage). */
+.discord-pick select { flex: 1 1 180px; width: auto; }
+.discord-picker { margin: 8px 0 14px; }
+.discord-picker h3 { margin: 6px 0 4px; font-size: 1rem; }
+.webhook-title { margin: 12px 0 6px; font-size: 0.95rem; color: var(--muted); }
