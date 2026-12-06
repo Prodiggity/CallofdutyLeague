@@ -165,7 +165,7 @@
         list.push(["time", isLeague() ? "Match time" : "Ready & no-show"]);
       list.push(["veto", "Map veto"], ["scores", "Scores"]);
       if (!isSolo()) list.push(["lineups", "Lineups"]);
-      if (castData && (castData.cast || castData.viewer.can_manage || castData.viewer.can_request || castData.my_request || castData.requests.length))
+      if (castData && (castData.cast || castData.viewer.can_manage || castData.viewer.can_request || castData.viewer.can_want_caster || castData.my_request || castData.requests.length))
         list.push(["watch", castData.cast ? "Watch live" : castData.requests.length ? `Cast (${castData.requests.length})` : "Cast"]);
       if (data.viewer.can_chat && data.match.team1_id && data.match.team2_id && !data.match.is_bye) list.push(["chat", "Chat"]);
       return list;
@@ -783,14 +783,16 @@
       const k = castData.cast, v = castData.viewer;
       // Banner over the tabs whenever the match has a cast.
       banner.hidden = !k || !castData.open && !k.on_air;
-      if (k) banner.replaceChildren(
+      if (k) banner.replaceChildren(...[
         el("span", { style: "font-size:1.3rem" }, "🎙"),
         el("div", { class: "grow" },
-          el("strong", {}, k.on_air ? "Being cast live" : k.needs_caster ? "This match will be cast" : "This match will be cast live"), " ", castLiveBadge(k),
-          el("div", { class: "small muted" }, k.needs_caster ? "Waiting for a caster. " : ["by ", castCasterList(k), ". "],
+          el("strong", {}, k.on_air ? "Being cast live" : k.needs_caster ? "This match wants a caster" : "This match will be cast live"), " ", castLiveBadge(k),
+          el("div", { class: "small muted" }, k.needs_caster ? (v.can_claim ? "You can accept it and cast it on your stream. " : "Waiting for a caster to accept. ") : ["by ", castCasterList(k), ". "],
             !k.on_air && k.starts_at ? castWhen(k.starts_at) : "")),
+        k.needs_caster && v.can_claim ? el("button", { type: "button", class: "small", onclick: () => castAct(() => api(`/casts/${k.id}/claim`, { method: "POST", body: {} }), "You're casting this match. Both teams and the host have been told.") }, "✅ Accept") : null,
         castWatchButton(k),
-        el("a", { class: "button small secondary", href: "#watch", onclick: (e) => { e.preventDefault(); history.replaceState(null, "", "#watch"); showTab("watch"); } }, "Details"));
+        el("a", { class: "button small secondary", href: "#watch", onclick: (e) => { e.preventDefault(); history.replaceState(null, "", "#watch"); showTab("watch"); } }, "Details"),
+      ].filter(Boolean));
       // The tab: the stream (when on air), the cast, and controls.
       const showPlayer = k && k.channel && (k.live || k.on_air);
       if (!showPlayer) { castPlayerFor = null; $("cast-player").replaceChildren(); }
@@ -821,10 +823,18 @@
       }
       if (k) {
         parts.push(castCard(k, { hideTeams: true, hideMatchLink: true, viewer: { caster: v.can_claim, id: me && me.user.id }, onClaim: v.can_claim ? () => castAct(() => api(`/casts/${k.id}/claim`, { method: "POST", body: {} }), "You're casting this match. Both teams and the host have been told.") : null }));
-        if (requestBox) parts.push(requestBox);
+        if (requestBox && !(k.needs_caster && v.can_claim)) parts.push(requestBox);
+        if (v.wanted_by_me) parts.push(el("div", { class: "row" }, el("span", { class: "muted small" }, "You asked for a caster. Every caster has been told, and the first to accept casts it."),
+          el("button", { type: "button", class: "small secondary", onclick: () => { if (confirm("Stop looking for a caster for this match?")) castAct(() => api(`/casts/${k.id}`, { method: "DELETE" }), "No longer looking for a caster."); } }, "Cancel")));
         const controls = castControls(k, { canManage: v.can_manage, me: me && me.user.id, onDone: async (msg) => { await loadCast(); castNote(msg); }, onError: (msg) => castNote(msg, true) });
         if (controls) parts.push(controls);
         if (v.plays_in_match && v.caster) parts.push(el("p", { class: "muted small" }, "You're playing in this match, so you can't cast it."));
+      } else if (v.can_want_caster) {
+        // Team owners, captains and coaches ("Casters allowed" events): ask for a caster.
+        parts.push(el("p", { class: "muted" }, "Want this match cast live? Ask for a caster. It shows on the Watch page as \"Caster wanted\", every caster is told, and the first one to accept casts it."),
+          el("div", { class: "row" }, el("button", { type: "button", class: "small", onclick: () =>
+            castAct(() => api("/casts", { method: "POST", body: { match_id: data.match.id } }), "Caster requested. It's on the Watch page, and you'll get a notification when a caster accepts.") }, "🎙 Request a caster")));
+        if (requestBox) parts.push(requestBox);
       } else if (requestBox) {
         parts.push(requestBox);
       } else if (v.can_manage) {
@@ -836,8 +846,8 @@
         const agreed = !!data.match.sched_at;
         parts.push(el("p", { class: "muted" }, v.can_manage
           ? (castData.casters_allowed
-            ? "Feature this match for casting. Name a caster with the Caster badge, or leave it empty and every caster is told they can request to cast it."
-            : "Feature this match for casting and name a caster with the Caster badge. (Casters can't request to cast here: switch on \"Casters allowed\" in Host tools on the event page.)")
+            ? "Feature this match for casting. Name a caster with the Caster badge, or leave it empty to request a caster: it shows on the Watch page as \"Caster wanted\" and the first caster to accept casts it."
+            : "Feature this match for casting. Name a caster with the Caster badge, or leave it empty to request a caster: it shows on the Watch page as \"Caster wanted\" and the first caster to accept casts it.")
           : ""),
           el("form", { class: "cast-edit", onsubmit: (e) => {
             e.preventDefault();
@@ -845,7 +855,7 @@
             if (!agreed && time.value) body.starts_at = new Date(time.value).getTime();
             if (v.can_manage && caster.value.trim() && !myself.checked) body.caster = caster.value.trim();
             if (!v.can_manage || myself.checked) body.claim = true;
-            castAct(() => api("/casts", { method: "POST", body }), body.claim ? "You're casting this match. Both teams and the host have been told." : body.caster ? `${body.caster} will cast this match. They've been told.` : castData.casters_allowed ? "Featured. Casters have been told they can request to cast it." : "Featured. Add a caster from Manage cast.");
+            castAct(() => api("/casts", { method: "POST", body }), body.claim ? "You're casting this match. Both teams and the host have been told." : body.caster ? `${body.caster} will cast this match. They've been told.` : "Caster requested. Every caster has been told, and the first to accept casts it.");
           } },
             v.can_manage ? el("label", {}, "Caster", caster) : null,
             v.can_manage && v.can_claim ? el("label", { class: "check" }, myself, "I'll cast it myself") : null,

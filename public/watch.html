@@ -100,6 +100,14 @@
         notice("Request sent. The host or an event admin will approve or decline it, and you'll get a notification.");
       } catch (err) { problem(err.message); }
     }
+    /** A cast asking for a caster: accept it straight away. */
+    async function accept(k) {
+      try {
+        await api(`/casts/${k.id}/claim`, { method: "POST", body: {} });
+        await load();
+        notice(`You're casting ${castName(k)}. The host${k.match ? " and both teams" : ""} have been told. Set your stream and time under "My casts" or on the match page.`);
+      } catch (err) { problem(err.message); }
+    }
     async function withdraw(req) {
       if (!confirm("Withdraw your request to cast?")) return;
       try { await api(`/cast-requests/${req.id}`, { method: "DELETE" }); await load(); notice("Request withdrawn."); } catch (err) { problem(err.message); }
@@ -183,7 +191,7 @@
       const all = [...data.live_casts, ...data.casts];
       const open = all.filter((k) => k.needs_caster);
       const mine = v ? all.filter((k) => k.casters.some((x) => x.id === v.id)) : [];
-      const options = [["all", "All casts", all.length], ["open", "Needs a caster", open.length]];
+      const options = [["all", "All casts", all.length], ["open", "Caster wanted", open.length]];
       if (v && v.caster) options.push(["mine", "My casts", mine.length]);
       if (!options.some(([k]) => k === filter)) filter = "all";
       $("schedule-filter").replaceChildren(...options.map(([k, label, n]) => el("button", {
@@ -192,9 +200,10 @@
       }, label, n ? el("span", { class: "count" }, String(n)) : null)));
       const list = filter === "open" ? open : filter === "mine" ? mine : all;
       $("schedule").replaceChildren(...list.map((k) => castCard(k, { showEvent: true, viewer: v, requests: data.my_requests, onWithdraw: withdraw,
+        onAccept: v && v.caster && !v.banned ? accept : null,
         onRequest: v && v.caster && !v.banned ? (x) => requestCast(x.match ? { match_id: x.match.id } : { cast_id: x.id }) : null })));
       $("schedule-empty").hidden = list.length > 0;
-      $("schedule-empty").textContent = filter === "open" ? "No casts are waiting for a caster." : filter === "mine" ? "You aren't casting anything coming up. Request to cast a match below or from any match page." : "No casts coming up yet. Hosts can feature a match for casting from its match page, and casters can request to cast matches in events that allow casters.";
+      $("schedule-empty").textContent = filter === "open" ? "No matches are asking for a caster right now." : filter === "mine" ? "You aren't casting anything coming up. Request to cast a match below or from any match page." : "No casts coming up yet. Hosts can feature a match for casting from its match page, and casters can request to cast matches in events that allow casters.";
       const castable = data.castable || [];
       $("castable-box").hidden = !(v && v.caster && !v.banned && castable.length);
       $("castable").replaceChildren(...castable.map((m) => el("div", { class: "card cast-card" },

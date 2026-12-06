@@ -330,7 +330,15 @@
       const bits = [];
       if (cast && cast.casters) bits.push(el("a", { class: "pill live", href: `/match?id=${m.id}#watch`, style: "text-decoration:none" }, "🎙 Being cast"));
       const plays = (data.viewer.member_team_ids || []).some((id) => id === m.team1_id || id === m.team2_id);
-      if (castsData.casters_allowed && v.caster && !v.can_manage && !v.banned && !plays && (!cast || cast.casters < castsData.max_casters)) {
+      if (cast && !cast.casters) {
+        // The match asked for a caster: any caster can accept it.
+        bits.push(el("a", { class: "pill pending", href: `/match?id=${m.id}#watch`, style: "text-decoration:none" }, "🎙 Caster wanted"));
+        if (v.caster && !v.banned && !plays)
+          bits.push(el("button", { type: "button", class: "small", onclick: () => act(async () => {
+            await api(`/casts/${cast.cast_id}/claim`, { method: "POST", body: {} });
+            alertBox("You're casting this match. The host and both teams have been told. Set your stream and time on the match page.");
+          }) }, "✅ Accept"));
+      } else if (castsData.casters_allowed && v.caster && !v.can_manage && !v.banned && !plays && (!cast || cast.casters < castsData.max_casters)) {
         const req = castsData.my_requests.find((r) => r.match_id === m.id);
         const onCast = cast && castsData.casts.some((k) => k.id === cast.cast_id && k.casters.some((x) => x.id === v.id));
         if (!onCast) bits.push(castRequestButton(req, () => requestCast({ match_id: m.id }), withdrawCastRequest));
@@ -1177,6 +1185,7 @@
       }) || "");
       document.getElementById("event-casts").replaceChildren(...list.map((k) => castCard(k, {
         viewer: { caster: v.caster, id: v.id }, onClaim: v.caster && v.can_manage ? claim : null,
+        onAccept: v.caster && !v.can_manage && !v.banned ? claim : null,
         onRequest: v.caster && !v.can_manage && !v.banned ? request : null, onWithdraw: withdraw, requests: castsData.my_requests,
         extra: castControls(k, { canManage: v.can_manage, me: v.id, onDone: async (msg) => { await loadCasts(); showTab(tab); castNote(msg); }, onError: (msg) => castNote(msg, true) }),
       })));
