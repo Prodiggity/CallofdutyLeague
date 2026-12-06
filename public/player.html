@@ -28,6 +28,10 @@
       <div class="profile-actions" id="actions"></div>
     </div>
 
+    <!-- Overview and Achievements tabs, so the profile doesn't get too long. -->
+    <div class="tabs" id="profile-tabs" role="tablist" aria-label="Profile sections" hidden></div>
+
+    <section data-panel="overview">
     <div class="card" id="bio-card" hidden>
       <p id="bio" class="bio"></p>
     </div>
@@ -37,6 +41,13 @@
       <div class="stat"><span class="stat-value" id="s-winrate"></span><span class="stat-label">Win rate</span></div>
       <div class="stat"><span class="stat-value" id="s-maps"></span><span class="stat-label">Maps won-lost</span></div>
       <div class="stat"><span class="stat-value" id="s-trophies"></span><span class="stat-label">Titles</span></div>
+    </div>
+
+    <!-- The latest few achievements; the Achievements tab has them all. -->
+    <div class="card" id="ach-card" hidden>
+      <div class="card-head"><h2>Achievements</h2><a class="small" href="#achievements" id="ach-all">See all</a></div>
+      <div class="ach-strip" id="ach-strip"></div>
+      <p class="muted" id="ach-none" hidden>No achievements unlocked yet.</p>
     </div>
 
     <div class="grid-2 profile-grid">
@@ -81,6 +92,16 @@
       </div>
       <div id="eights-pager"></div>
     </div>
+    </section>
+
+    <section data-panel="achievements" hidden>
+      <div class="card">
+        <div class="card-head"><h2>Achievements</h2><span class="muted" id="ach-count"></span></div>
+        <p class="muted small">Unlocked for milestones in leagues, tournaments, 8s and around the site. Older results count too.</p>
+        <div class="tabs sub" id="ach-filter" role="tablist" aria-label="Show achievements"></div>
+        <div id="ach-groups"></div>
+      </div>
+    </section>
   </main>
   <script src="/app.js"></script>
   <script>
@@ -253,7 +274,67 @@
       return []; // blocked either way: no friend button
     }
 
-    render().then(() => renderEights());
+    // ---- Tabs: Overview and Achievements (#achievements links straight to it) ----
+    let tab = location.hash === "#achievements" ? "achievements" : "overview";
+    let ach = null; // the player's achievements, once loaded
+    function showTab(t) {
+      tab = t;
+      $("profile-tabs").hidden = false;
+      $("profile-tabs").replaceChildren(...[
+        { value: "overview", label: "Overview" },
+        { value: "achievements", label: ach ? `Achievements (${ach.unlocked}/${ach.total})` : "Achievements" },
+      ].map((o) => el("button", {
+        type: "button", role: "tab", class: "small secondary" + (o.value === tab ? " active" : ""), "aria-selected": String(o.value === tab),
+        onclick: () => { showTab(o.value); history.replaceState(null, "", location.pathname + location.search + (o.value === "overview" ? "" : `#${o.value}`)); },
+      }, o.label)));
+      document.querySelectorAll("section[data-panel]").forEach((sec) => { sec.hidden = sec.dataset.panel !== tab; });
+    }
+    window.addEventListener("hashchange", () => showTab(location.hash === "#achievements" ? "achievements" : "overview"));
+    $("ach-all").addEventListener("click", (e) => { e.preventDefault(); showTab("achievements"); history.replaceState(null, "", location.pathname + location.search + "#achievements"); window.scrollTo(0, 0); });
+
+    // ---- Achievements ----
+    let achFilter = "all"; // all, unlocked or locked
+    async function renderAchievements() {
+      try { ach = await api(`/players/${encodeURIComponent(username)}/achievements`); } catch { return; }
+      showTab(tab);
+      // Overview: the 6 most recent.
+      const got = ach.achievements.filter((a) => a.earned_at).sort((a, b) => b.earned_at - a.earned_at);
+      $("ach-card").hidden = false;
+      $("ach-none").hidden = got.length > 0;
+      $("ach-strip").replaceChildren(...got.slice(0, 6).map((a) => el("div", { class: "ach-mini", title: `${a.name}: ${a.description} Unlocked ${formatDate(a.earned_at)}.` },
+        el("span", { class: "ach-icon", "aria-hidden": "true" }, a.icon), el("span", {}, a.name))));
+      $("ach-all").textContent = `See all ${ach.total}`;
+      $("ach-count").textContent = `${ach.unlocked} of ${ach.total} unlocked`;
+      drawAchievements();
+    }
+    function drawAchievements() {
+      $("ach-filter").replaceChildren(...[["all", "All"], ["unlocked", "Unlocked"], ["locked", "Locked"]].map(([v, label]) => el("button", {
+        type: "button", role: "tab", class: "small secondary" + (v === achFilter ? " active" : ""), "aria-selected": String(v === achFilter),
+        onclick: () => { achFilter = v; drawAchievements(); },
+      }, label)));
+      const show = ach.achievements.filter((a) => achFilter === "all" || (achFilter === "unlocked") === !!a.earned_at);
+      const groups = [...new Set(show.map((a) => a.group))];
+      $("ach-groups").replaceChildren(
+        ...(show.length ? [] : [el("p", { class: "muted" }, achFilter === "unlocked" ? "Nothing unlocked yet." : "Everything's unlocked. Nice work.")]),
+        ...groups.map((g) => el("div", { class: "ach-group" },
+          el("h3", {}, g),
+          el("div", { class: "ach-grid" }, ...show.filter((a) => a.group === g).map(achievementCard)))));
+    }
+    function achievementCard(a) {
+      const pct = Math.round((a.progress.value / a.progress.target) * 100);
+      return el("div", { class: "ach" + (a.earned_at ? " earned" : " locked") },
+        el("span", { class: "ach-icon", "aria-hidden": "true" }, a.icon),
+        el("div", { class: "ach-body" },
+          el("strong", {}, a.name),
+          el("div", { class: "muted small" }, a.description),
+          a.earned_at
+            ? el("div", { class: "ach-meta" }, `Unlocked ${formatDate(a.earned_at)} · ${a.percent}% of players`)
+            : el("div", { class: "ach-meta" },
+                a.progress.target > 1 ? el("div", { class: "ach-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(a.progress.target), "aria-valuenow": String(a.progress.value) }, el("span", { style: `width:${pct}%` })) : null,
+                el("span", { class: "muted" }, `${a.progress.target > 1 ? `${a.progress.value} / ${a.progress.target} · ` : "Locked · "}${a.percent}% of players`))));
+    }
+
+    render().then(() => { showTab(tab); renderEights(); renderAchievements(); });
   </script>
 </body>
 </html>

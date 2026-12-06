@@ -47,6 +47,7 @@ export async function deleteAccount(db: D1Database, t: { id: number; username: s
     // Announcements they posted stay, without an author name.
     db.prepare("UPDATE event_announcements SET author_id = NULL WHERE author_id = ?").bind(t.id),
     db.prepare("DELETE FROM notifications WHERE user_id = ?").bind(t.id),
+    db.prepare("DELETE FROM user_achievements WHERE user_id = ?").bind(t.id),
     // Captain and coach titles they held: the captain title goes back to each team's owner.
     db.prepare("UPDATE teams SET captain_id = owner_id WHERE captain_id = ?").bind(t.id),
     db.prepare("UPDATE teams SET coach_id = NULL WHERE coach_id = ?").bind(t.id),

@@ -4,6 +4,7 @@ import { REQUIRE_ACTIVISION_ID, bannedMessage, isBanned, verificationProblem } f
 import { parseWebhook, pickChannel, sendWebhook, webhookSummary } from "./discord";
 import { can, notifyStaff } from "./perms";
 import { PER_PAGE } from "./profiles";
+import { checkMany } from "./achievements";
 import { MODE_NAMES, SIDES, applyVeto, buildVeto, vetoState, type Veto } from "./veto";
 import type { AppEnv, Env, User } from "./types";
 import { fail, readJson } from "./util";
@@ -379,6 +380,8 @@ async function finalize(db: D1Database, matchId: number, maps: [number, number][
   }
   stmts.push(channelPost(db, matchId, `**8s match #${matchId}** final: Team ${winner} wins ${Math.max(a, b)}-${Math.min(a, b)}.`, false));
   await db.batch(stmts);
+  // 8s achievements (wins, streaks, rating).
+  await checkMany(db, players.map((p) => p.user_id));
 }
 
 async function cancelMatch(db: D1Database, matchId: number, reason: string, now: number, by: number | null, notifyIds: number[]) {
