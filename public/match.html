@@ -165,8 +165,8 @@
         list.push(["time", isLeague() ? "Match time" : "Ready & no-show"]);
       list.push(["veto", "Map veto"], ["scores", "Scores"]);
       if (!isSolo()) list.push(["lineups", "Lineups"]);
-      if (castData && (castData.cast || castData.viewer.can_manage || castData.viewer.can_request || castData.viewer.can_want_caster || (castData.viewer.needs_time && castData.viewer.caster && castData.casters_allowed) || castData.my_request || castData.requests.length))
-        list.push(["watch", castData.cast ? "Watch live" : castData.requests.length ? `Cast (${castData.requests.length})` : "Cast"]);
+      if (castData && (castData.cast || castData.viewer.can_manage || castData.viewer.can_want_caster || castData.viewer.needs_time))
+        list.push(["watch", castData.cast ? "Watch live" : "Cast"]);
       if (data.viewer.can_chat && data.match.team1_id && data.match.team2_id && !data.match.is_bye) list.push(["chat", "Chat"]);
       return list;
     }
@@ -798,34 +798,10 @@
       if (!showPlayer) { castPlayerFor = null; $("cast-player").replaceChildren(); }
       else if (castPlayerFor !== k.channel) { castPlayerFor = k.channel; $("cast-player").replaceChildren(twitchPlayer(k.channel), el("div", { style: "height:12px" })); }
       const parts = [];
-      // Requests to cast this match, for the host and event admins.
-      const reqList = castRequestList(castData.requests, { onDone: async (msg) => { await loadCast(); castNote(msg); }, onError: (msg) => castNote(msg, true) });
-      if (reqList) parts.push(reqList);
-      // Casters: "Request to cast" (events with "Casters allowed"), or what happened to their request.
-      const req = castData.my_request;
-      let requestBox = null;
-      if (castData.open && v.caster && !v.can_manage && !v.on_cast && (v.can_request || (req && req.status !== "approved"))) {
-        requestBox = el("div", { class: "card" },
-          el("h2", {}, k ? "Join this cast" : "Cast this match"),
-          el("p", { class: "muted" }, req && req.status === "pending"
-            ? "You asked to cast this match. The host or an event admin will approve or decline it, and you'll get a notification."
-            : req && req.status === "declined" ? "The host declined your request to cast this match."
-            : "This event allows casters. Ask the host to cast this match: once they approve, you're on the cast and both teams are told."),
-          el("div", { class: "row" }, castRequestButton(req,
-            async () => {
-              castNote("");
-              try { if (await sendCastRequest({ match_id: data.match.id })) { await loadCast(); castNote("Request sent. You'll get a notification when the host answers."); } }
-              catch (err) { castNote(err.message, true); }
-            },
-            (r) => { if (confirm("Withdraw your request to cast?")) castAct(() => api(`/cast-requests/${r.id}`, { method: "DELETE" }), "Request withdrawn."); })));
-      } else if (v.needs_time && v.caster && !v.can_manage && !v.on_cast && !v.plays_in_match && castData.casters_allowed) {
-        requestBox = el("p", { class: "muted" }, "🕒 Casting opens once this match has a date and time. You'll be able to request it then.");
-      } else if (castData.open && v.caster && !v.can_manage && !v.on_cast && !v.plays_in_match && !castData.casters_allowed) {
-        requestBox = el("p", { class: "muted small" }, "The host hasn't allowed casters to request to cast this event's matches.");
-      }
+      // Team owners, captains and coaches: casting opens once the match has a date and time.
+      const requestBox = v.needs_time ? el("p", { class: "muted" }, "🕒 You can request a caster once this match has a date and time.") : null;
       if (k) {
         parts.push(castCard(k, { hideTeams: true, hideMatchLink: true, viewer: { caster: v.can_claim, id: me && me.user.id }, onClaim: v.can_claim ? () => castAct(() => api(`/casts/${k.id}/claim`, { method: "POST", body: {} }), "You're casting this match. Both teams and the host have been told.") : null }));
-        if (requestBox && !(k.needs_caster && v.can_claim)) parts.push(requestBox);
         if (v.wanted_by_me) parts.push(el("div", { class: "row" }, el("span", { class: "muted small" }, "You asked for a caster. Every caster has been told, and the first to accept casts it."),
           el("button", { type: "button", class: "small secondary", onclick: () => { if (confirm("Stop looking for a caster for this match?")) castAct(() => api(`/casts/${k.id}`, { method: "DELETE" }), "No longer looking for a caster."); } }, "Cancel")));
         const controls = castControls(k, { canManage: v.can_manage, me: me && me.user.id, onDone: async (msg) => { await loadCast(); castNote(msg); }, onError: (msg) => castNote(msg, true) });

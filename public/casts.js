@@ -80,10 +80,6 @@ function castCard(k, opts = {}) {
     // A cast asking for a caster ("Caster wanted"): any caster can accept it straight away.
     opts.onAccept && opts.viewer && opts.viewer.caster && k.needs_caster && !(k.match && opts.viewer.playing && opts.viewer.playing(k))
       ? el("button", { type: "button", class: "small", onclick: () => opts.onAccept(k) }, "✅ Accept")
-      : null,
-    // "Casters allowed" events: casters ask the host to join a cast (or cast a match nobody asked a caster for).
-    opts.onRequest && opts.viewer && opts.viewer.caster && k.event.casters_allowed && !(opts.onAccept && k.needs_caster) && !k.casters.some((x) => x.id === opts.viewer.id) && k.casters.length < 3
-      ? castRequestButton(castRequestFor(opts.requests, k), () => opts.onRequest(k), opts.onWithdraw)
       : null);
   return el("div", { class: `card cast-card${k.on_air ? " on-air" : ""}${k.needs_caster ? " needs" : ""}` },
     el("div", { class: "cast-body" }, head, what, meta),
@@ -138,54 +134,4 @@ function castControls(k, opts) {
   } }, "Remove cast"));
   box.append(bottom);
   return el("details", { class: "cast-manage" }, el("summary", {}, opts.canManage ? "Manage cast" : "Your cast"), box);
-}
-
-// ---- Requests to cast ("Casters allowed" events) ----
-
-/** The viewer's request for a cast's match (or for the event cast itself), from a my_requests list. */
-function castRequestFor(requests, k) {
-  if (!requests) return null;
-  return requests.find((r) => (k.match ? r.match_id === k.match.id : r.cast_id === k.id)) || null;
-}
-
-/**
- * "Request to cast", or what happened to the viewer's request: "Requested" (with Withdraw) or "Declined".
- * An approved request whose caster later left can be asked again.
- */
-function castRequestButton(req, onRequest, onWithdraw) {
-  if (req && req.status === "pending")
-    return el("span", { class: "row cast-req" }, el("span", { class: "pill pending", title: "Waiting for the host or an event admin to answer" }, "⏳ Request sent"),
-      onWithdraw ? el("button", { type: "button", class: "link-button small", onclick: () => onWithdraw(req) }, "Withdraw") : null);
-  if (req && req.status === "declined") return el("span", { class: "pill muted", title: "The host declined your request" }, "Request declined");
-  return el("button", { type: "button", class: "small", onclick: onRequest }, "🎙 Request to cast");
-}
-
-/** Asks for an optional note, then sends a request. Returns false if the caster cancelled. */
-async function sendCastRequest(body) {
-  const note = prompt("Request to cast. Add a note for the host (optional), like your experience or where you'll stream:", "");
-  if (note === null) return false;
-  await api("/cast-requests", { method: "POST", body: { ...body, note } });
-  return true;
-}
-
-/**
- * Pending requests for the host and event admins, with Approve and Decline.
- * opts: { showWhat (name the match), onDone(message), onError(message) }
- */
-function castRequestList(requests, opts) {
-  if (!requests || !requests.length) return null;
-  const run = async (fn, msg) => { try { await fn(); await opts.onDone(msg); } catch (err) { opts.onError(err.message); } };
-  return el("div", { class: "card cast-requests" },
-    el("h2", {}, `Requests to cast (${requests.length})`),
-    el("p", { class: "muted small" }, "Casters with the Caster badge asked to cast. Approving puts them on the cast and tells both teams; declining tells the caster."),
-    el("ul", { class: "plain-list" }, ...requests.map((r) => el("li", { class: "cast-request" },
-      picture("user", r.caster.id, r.caster.avatar_at, r.caster.username, 32),
-      el("div", { class: "grow" },
-        el("strong", {}, playerLink(r.caster.username)), " ", el("span", { class: "badge alt" }, "🎙 Caster"),
-        r.caster.twitch ? el("span", { class: "muted small" }, ` · twitch.tv/${r.caster.twitch}`) : null,
-        opts.showWhat ? el("div", { class: "small" }, "wants to cast ", r.match_id ? el("a", { href: `/match?id=${r.match_id}#watch` }, r.what) : r.what) : null,
-        r.note ? el("div", { class: "small muted" }, `“${r.note}”`) : null),
-      el("div", { class: "row" },
-        el("button", { type: "button", class: "small", onclick: () => run(() => api(`/cast-requests/${r.id}/approve`, { method: "POST", body: {} }), `${r.caster.username} is casting it now. They and both teams have been told.`) }, "Approve"),
-        el("button", { type: "button", class: "small secondary", onclick: () => run(() => api(`/cast-requests/${r.id}/decline`, { method: "POST", body: {} }), `Declined. ${r.caster.username} has been told.`) }, "Decline"))))));
 }

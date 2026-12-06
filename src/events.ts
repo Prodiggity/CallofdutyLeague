@@ -61,7 +61,7 @@ export interface EventRow {
   round_robins: number;
   /** Leagues: sign-ups wait as "Pending" until the host or an event admin approves them (event_signup_requests). */
   signup_approval: number;
-  /** "Casters allowed": Caster-badge players can ask to cast its matches (the host approves; see casts.ts). */
+  /** "Casters allowed": the teams can ask for a caster for their matches (see casts.ts). */
   casters_allowed: number;
   description: string;
   max_teams: number;
@@ -558,7 +558,7 @@ events.post("/events", requireUser, async (c) => {
   let minorBonus = 0;
   // Leagues: "Sign-ups need host approval" (off unless the host turns it on).
   const signupApproval = kind === "league" && (body.signup_approval === true || body.signup_approval === 1 || body.signup_approval === "1") ? 1 : 0;
-  // "Casters allowed" (leagues and tournaments): casters can ask to cast matches. Off unless switched on.
+  // "Casters allowed" (leagues and tournaments): teams can ask for a caster. Off unless switched on.
   const castersAllowed = body.casters_allowed === true || body.casters_allowed === 1 || body.casters_allowed === "1" ? 1 : 0;
   if (kind === "league") {
     scoring = String(body.scoring ?? "points") === "wins" ? "wins" : "points";
@@ -1064,7 +1064,7 @@ events.post("/events/:id/signup-approval", requireUser, async (c) => {
 });
 
 // The host turns "Casters allowed" on or off (any time before the event is finished). Turning it off
-// declines nothing by itself: requests already waiting stay until the host answers them.
+// doesn't remove matches already asking for a caster.
 events.post("/events/:id/casters-allowed", requireUser, async (c) => {
   const user = c.get("user")!;
   const event = await getEvent(c, idParam(c, "id"));

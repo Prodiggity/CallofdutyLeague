@@ -73,8 +73,7 @@
         </div>
         <label class="check" id="approval-toggle" hidden><input type="checkbox" id="approval-check"> Sign-ups need host approval</label>
         <p class="pending-note" id="pending-alert" hidden></p>
-        <label class="check" id="casters-toggle" hidden><input type="checkbox" id="casters-check"> Casters allowed <span class="muted small">(casters can request to cast matches; you approve each one)</span></label>
-        <p class="pending-note" id="cast-req-alert" hidden></p>
+        <label class="check" id="casters-toggle" hidden><input type="checkbox" id="casters-check"> Casters allowed <span class="muted small">(teams can request a caster for their matches, and casters accept)</span></label>
         <div class="row">
           <button id="start" type="button" hidden>Close sign-ups and start</button>
           <button id="delete" class="danger" type="button">Delete event</button>
@@ -152,7 +151,6 @@
     <section data-panel="watch" hidden>
       <p class="error" id="cast-error" role="alert"></p>
       <p class="notice" id="cast-notice"></p>
-      <div id="cast-requests"></div>
       <div class="cast-grid" id="event-casts"></div>
       <p class="muted" id="no-casts" hidden></p>
       <div class="card" id="cast-form-card" hidden>
@@ -322,7 +320,7 @@
       return box;
     }
 
-    /** Under a match box: whether it's being cast, "Request to cast" for casters, requests waiting for the host. */
+    /** Under a match box: whether it's being cast, or asking for a caster (with Accept for casters). */
     function matchCastLine(m) {
       if (!castsData || m.status !== "pending" || data.event.status === "completed") return null;
       const v = castsData.viewer;
@@ -342,30 +340,8 @@
             await api(`/casts/${cast.cast_id}/claim`, { method: "POST", body: {} });
             alertBox("You're casting this match. The host and both teams have been told. Set your stream and time on the match page.");
           }) }, "✅ Accept"));
-      } else if (timed && castsData.casters_allowed && v.caster && !v.can_manage && !v.banned && !plays && (!cast || cast.casters < castsData.max_casters)) {
-        const req = castsData.my_requests.find((r) => r.match_id === m.id);
-        const onCast = cast && castsData.casts.some((k) => k.id === cast.cast_id && k.casters.some((x) => x.id === v.id));
-        if (!onCast) bits.push(castRequestButton(req, () => requestCast({ match_id: m.id }), withdrawCastRequest));
       }
-      const waiting = v.can_manage ? (castsData.requests || []).filter((r) => r.match_id === m.id).length : 0;
-      if (waiting) bits.push(el("a", { class: "button small", href: `/match?id=${m.id}#watch` }, `🎙 ${waiting} cast request${waiting === 1 ? "" : "s"}`));
       return bits.length ? el("div", { class: "report cast-line" }, ...bits) : null;
-    }
-
-    function castRequestsN() { return castsData && castsData.viewer.can_manage ? (castsData.requests || []).length : 0; }
-
-    async function requestCast(body) {
-      alertBox("");
-      pageError.textContent = "";
-      try {
-        if (!(await sendCastRequest(body))) return;
-        await render();
-        alertBox("Request sent. The host or an event admin will approve or decline it, and you'll get a notification.");
-      } catch (err) { pageError.textContent = err.message; }
-    }
-    async function withdrawCastRequest(req) {
-      if (!confirm("Withdraw your request to cast?")) return;
-      await act(() => api(`/cast-requests/${req.id}`, { method: "DELETE" }));
     }
 
     /** Which of the two teams in a match the viewer runs (owner, captain, coach or their own 1v1 entry). */
@@ -563,11 +539,8 @@
         row("Status", event.status === "completed" ? "Finished" : `${ms.length} match${ms.length === 1 ? "" : "es"} ready to play`,
           [matches.some((m) => m.stage === "playoff") ? "playoffs" : "schedule", "See bracket"]);
       }
-      if (event.status !== "completed" && (event.casters_allowed || castRequestsN())) {
-        const n = castRequestsN();
-        row("Casting", n ? `Casters allowed · ${n} request${n === 1 ? "" : "s"} waiting` : "Casters allowed · casters can request to cast matches",
-          n && viewer.can_manage ? ["watch", "Review"] : null);
-      }
+      if (event.status !== "completed" && event.casters_allowed)
+        row("Casting", "Casters allowed · teams can request a caster for their matches", null);
       document.getElementById("glance").replaceChildren(...items);
     }
 
@@ -587,7 +560,7 @@
         ...(group.length ? [{ value: "schedule", label: league ? "Schedule" : "Bracket" }] : []),
         ...(po.length ? [{ value: "playoffs", label: league ? "Playoffs" : "Bracket" }] : []),
         // Casts of this event's matches or of the event itself (the host sees it to add one).
-        ...(castsData && (castsData.casts.length || castsData.viewer.can_manage || (castsData.casters_allowed && castsData.viewer.caster && event.status !== "completed"))
+        ...(castsData && (castsData.casts.length || castsData.viewer.can_manage || (castsData.viewer.caster && castsData.casts.some((k) => k.needs_caster)))
           ? [{ value: "watch", label: `Watch${castsData.casts.length ? ` (${castsData.casts.length})` : ""}` }] : []),
         // Leagues: minor tournaments inside them (the host sees the tab to add the first one).
         ...(league && (data.minors.length || (data.viewer.is_owner && event.status !== "completed"))
@@ -1014,11 +987,6 @@
         pendingN ? " Teams still pending when you start won't play." : "");
       document.getElementById("casters-toggle").hidden = event.status === "completed";
       document.getElementById("casters-check").checked = !!event.casters_allowed;
-      const reqN = castRequestsN();
-      const reqAlert = document.getElementById("cast-req-alert");
-      reqAlert.hidden = !reqN;
-      reqAlert.replaceChildren(`${reqN} request${reqN === 1 ? "" : "s"} to cast ${reqN === 1 ? "is" : "are"} waiting for you. `,
-        el("button", { type: "button", class: "small secondary", onclick: () => { showTab("watch"); history.replaceState(null, "", location.pathname + location.search + "#watch"); } }, "Review"));
       renderHostCheckin();
       renderDiscord();
       // While check-in is coming up or open, keep the page fresh (other teams checking in, the countdown).
@@ -1076,7 +1044,7 @@
     document.getElementById("casters-check").addEventListener("change", (e) =>
       act(async () => {
         await api(`/events/${encodeURIComponent(eventId)}/casters-allowed`, { method: "POST", body: { on: e.target.checked } });
-        alertBox(e.target.checked ? "Casters allowed: casters can now request to cast this event's matches." : "Casters can no longer request to cast this event's matches. Requests already waiting are still yours to answer.");
+        alertBox(e.target.checked ? "Casters allowed: teams can now request a caster for their matches." : "Teams can no longer request a caster. Matches already asking for one stay on the Watch page.");
       }));
     document.getElementById("approval-check").addEventListener("change", (e) =>
       act(() => api(`/events/${encodeURIComponent(eventId)}/signup-approval`, { method: "POST", body: { on: e.target.checked } })));
@@ -1181,24 +1149,17 @@
           el("a", { class: "button small secondary", href: "#watch", onclick: (e) => { e.preventDefault(); showTab("watch"); history.replaceState(null, "", location.pathname + location.search + "#watch"); } }, "All casts"));
       }
       const claim = (k) => api(`/casts/${k.id}/claim`, { method: "POST", body: {} }).then(async () => { await loadCasts(); showTab(tab); castNote(`You're casting ${castName(k)}.`); }, (err) => castNote(err.message, true));
-      const request = (k) => sendCastRequest(k.match ? { match_id: k.match.id } : { cast_id: k.id }).then(async (sent) => { if (!sent) return; await loadCasts(); showTab(tab); castNote("Request sent. The host will approve or decline it."); }, (err) => castNote(err.message, true));
-      const withdraw = (req) => { if (confirm("Withdraw your request to cast?")) api(`/cast-requests/${req.id}`, { method: "DELETE" }).then(async () => { await loadCasts(); showTab(tab); castNote("Request withdrawn."); }, (err) => castNote(err.message, true)); };
-      // Requests waiting for the host and event admins.
-      document.getElementById("cast-requests").replaceChildren(castRequestList(castsData.requests, {
-        showWhat: true, onDone: async (msg) => { await loadCasts(); showTab(tab); castNote(msg); }, onError: (msg) => castNote(msg, true),
-      }) || "");
       document.getElementById("event-casts").replaceChildren(...list.map((k) => castCard(k, {
         viewer: { caster: v.caster, id: v.id }, onClaim: v.caster && v.can_manage ? claim : null,
         onAccept: v.caster && !v.can_manage && !v.banned ? claim : null,
-        onRequest: v.caster && !v.can_manage && !v.banned ? request : null, onWithdraw: withdraw, requests: castsData.my_requests,
         extra: castControls(k, { canManage: v.can_manage, me: v.id, onDone: async (msg) => { await loadCasts(); showTab(tab); castNote(msg); }, onError: (msg) => castNote(msg, true) }),
       })));
       const none = document.getElementById("no-casts");
       none.hidden = list.length > 0;
       none.textContent = v.can_manage
-        ? "No casts coming up for this event yet. Open a match and use its Cast tab to feature it for casting."
+        ? "No casts coming up for this event yet. Open a match and use its Cast tab to request a caster."
         : castsData.casters_allowed && v.caster
-          ? "No casts coming up for this event yet. Use \"Request to cast\" under any match on the Schedule or Bracket tab."
+          ? "No casts coming up for this event yet. When a match asks for a caster, you can accept it here or on the Watch page."
           : "No casts coming up for this event yet.";
       document.getElementById("cast-form-card").hidden = !v.can_manage;
     }
