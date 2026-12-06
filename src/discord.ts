@@ -42,24 +42,70 @@ const webhookUrl = (env: Env, hook: string) => `${api(env)}/webhooks/${hook}?wai
 
 // ---- Queueing alerts (used next to the on-site notifications) ----
 
+// ---- Alert types: each can go to the main channel, its own channel, or be off ----
+
+export const ALERT_TYPES = {
+  team: [
+    { key: "matches", label: "Match alerts", hint: "Match ready, match times, no-shows, check-in" },
+    { key: "results", label: "Results", hint: "Final scores of your matches" },
+    { key: "signups", label: "Sign-ups", hint: "Event entries, approvals, playoffs, new seasons" },
+  ],
+  event: [
+    { key: "news", label: "Announcements", hint: "Announcements, start, check-in open, playoffs, casts" },
+    { key: "results", label: "Results", hint: "Every final score" },
+    { key: "staff", label: "Host alerts", hint: "Disputes, no-shows, sign-up requests (@mentions you and event admins)" },
+  ],
+  eights: [
+    { key: "pops", label: "Queue pops", hint: "@mentions the 8 players" },
+    { key: "matches", label: "Teams", hint: "Line-ups when a match starts" },
+    { key: "results", label: "Results", hint: "Final scores and disputes" },
+  ],
+} as const;
+export type RouteKind = keyof typeof ALERT_TYPES;
+export type TeamAlertType = (typeof ALERT_TYPES.team)[number]["key"];
+export type EventAlertType = (typeof ALERT_TYPES.event)[number]["key"];
+export type EightsAlertType = (typeof ALERT_TYPES.eights)[number]["key"];
+
+/** { type: "off" | bot channel value }. A type that isn't listed uses the main channel. */
+export type Routes = Record<string, string>;
+export function parseRoutes(raw: string | null | undefined): Routes {
+  try {
+    const r = JSON.parse(raw ?? "{}");
+    return r && typeof r === "object" && !Array.isArray(r) ? (r as Routes) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Where one type of alert goes: the main channel, its own channel, or nowhere (null). */
+export function routeTarget(main: string | null, routes: Routes, type: string | null): string | null {
+  if (!main) return null;
+  const r = type ? routes[type] : undefined;
+  if (r === "off") return null;
+  if (r && botChannel(r)) return r;
+  return main;
+}
+
 /** Post in a team's Discord channel, if the team has one. Linked owner, captain, coach (and a tournament's picked players) are @mentioned. */
-export function teamAlert(db: D1Database, teamId: number, eventId: number | null, message: string, link: string) {
+export function teamAlert(db: D1Database, type: TeamAlertType, teamId: number, eventId: number | null, message: string, link: string, mention = true) {
   return db
     .prepare(
-      `INSERT INTO discord_outbox (kind, target_id, event_id, message, link, created_at)
-       SELECT 'team', id, ?, ?, ?, ? FROM teams WHERE id = ? AND discord_webhook IS NOT NULL`,
+      `INSERT INTO discord_outbox (kind, target_id, event_id, message, link, mention, alert_type, created_at)
+       SELECT 'team', id, ?, ?, ?, ?, ?, ? FROM teams WHERE id = ? AND discord_webhook IS NOT NULL
+          AND COALESCE(json_extract(discord_routes, '$.' || ?), '') != 'off'`,
     )
-    .bind(eventId, message, link, Date.now(), teamId);
+    .bind(eventId, message, link, mention ? 1 : 0, type, Date.now(), teamId, type);
 }
 
 /** Post in an event's Discord channel, if the host added one. mention = @ the host and event admins. */
-export function eventAlert(db: D1Database, eventId: number, message: string, link: string, mention = true) {
+export function eventAlert(db: D1Database, type: EventAlertType, eventId: number, message: string, link: string, mention = true) {
   return db
     .prepare(
-      `INSERT INTO discord_outbox (kind, target_id, event_id, message, link, mention, created_at)
-       SELECT 'event', id, id, ?, ?, ?, ? FROM events WHERE id = ? AND discord_webhook IS NOT NULL`,
+      `INSERT INTO discord_outbox (kind, target_id, event_id, message, link, mention, alert_type, created_at)
+       SELECT 'event', id, id, ?, ?, ?, ?, ? FROM events WHERE id = ? AND discord_webhook IS NOT NULL
+          AND COALESCE(json_extract(discord_routes, '$.' || ?), '') != 'off'`,
     )
-    .bind(message, link, mention ? 1 : 0, Date.now(), eventId);
+    .bind(message, link, mention ? 1 : 0, type, Date.now(), eventId, type);
 }
 
 /** A Discord DM for something that isn't an on-site notification (team invites). Only queued for linked players. */
@@ -228,7 +274,7 @@ async function officialMentions(db: D1Database, eventId: number) {
   return r.results.map((x) => x.discord_id);
 }
 
-type OutboxRow = { id: number; kind: "team" | "event" | "user" | "eights"; target_id: number; event_id: number | null; message: string; link: string; mention: number; created_at: number; tries: number };
+type OutboxRow = { id: number; kind: "team" | "event" | "user" | "eights"; target_id: number; event_id: number | null; message: string; link: string; mention: number; alert_type: string | null; created_at: number; tries: number };
 
 async function flushOutbox(env: Env, origin: string) {
   const db = env.DB;
@@ -237,7 +283,7 @@ async function flushOutbox(env: Env, origin: string) {
     .prepare(
       `UPDATE discord_outbox SET claimed_at = ?1, tries = tries + 1
         WHERE id IN (SELECT id FROM discord_outbox WHERE claimed_at IS NULL ORDER BY id LIMIT 40)
-        RETURNING id, kind, target_id, event_id, message, link, mention, created_at, tries`,
+        RETURNING id, kind, target_id, event_id, message, link, mention, alert_type, created_at, tries`,
     )
     .bind(now)
     .all<OutboxRow>();
@@ -254,23 +300,33 @@ async function flushOutbox(env: Env, origin: string) {
       sent = await sendDm(env, u, row.message, row.link, origin);
     } else if (row.kind === "eights") {
       // The 8s channel (src/eights.ts). event_id holds the 8s match id; pops @mention its linked players.
-      const hook = await db.prepare("SELECT value AS h FROM app_state WHERE key = 'eights_webhook'").first<{ h: string }>();
-      if (!hook?.h) continue;
+      const st = await db.prepare("SELECT key, value FROM app_state WHERE key IN ('eights_webhook', 'eights_routes')").all<{ key: string; value: string }>();
+      const main = st.results.find((x) => x.key === "eights_webhook")?.value ?? null;
+      const routes = parseRoutes(st.results.find((x) => x.key === "eights_routes")?.value);
+      const target = routeTarget(main, routes, row.alert_type);
+      if (!target) continue;
       const mentions = !row.mention || !row.event_id ? [] : (await db
         .prepare("SELECT u.discord_id FROM eights_match_players p JOIN users u ON u.id = p.user_id WHERE p.match_id = ? AND u.discord_id IS NOT NULL")
         .bind(row.event_id).all<{ discord_id: string }>()).results.map((x) => x.discord_id);
-      sent = await sendTarget(env, hook.h, row.message, row.link, origin, mentions);
-      if (!sent.ok && sent.gone) await db.prepare("DELETE FROM app_state WHERE key = 'eights_webhook' AND value = ?").bind(hook.h).run();
+      sent = await sendTarget(env, target, row.message, row.link, origin, mentions);
+      if (!sent.ok && sent.gone) {
+        if (target === main) await db.prepare("DELETE FROM app_state WHERE key = 'eights_webhook' AND value = ?").bind(main).run();
+        else await setRoute(db, "eights", 0, row.alert_type!, "off", target);
+      }
     } else {
       const table = row.kind === "team" ? "teams" : "events";
-      const hook = await db.prepare(`SELECT discord_webhook AS h FROM ${table} WHERE id = ?`).bind(row.target_id).first<{ h: string | null }>();
-      if (!hook?.h) continue;
+      const t = await db.prepare(`SELECT discord_webhook AS h, discord_routes AS r FROM ${table} WHERE id = ?`).bind(row.target_id).first<{ h: string | null; r: string | null }>();
+      const target = routeTarget(t?.h ?? null, parseRoutes(t?.r), row.alert_type);
+      if (!target) continue;
       const mentions = !row.mention ? []
         : row.kind === "team" ? await teamMentions(db, row.target_id, row.event_id)
         : await officialMentions(db, row.target_id);
-      sent = await sendTarget(env, hook.h, row.message, row.link, origin, mentions);
+      sent = await sendTarget(env, target, row.message, row.link, origin, mentions);
       // The webhook was deleted in Discord (or the bot lost the channel): stop using it and tell whoever set it up.
-      if (!sent.ok && sent.gone) await webhookGone(db, row.kind, row.target_id, hook.h);
+      if (!sent.ok && sent.gone) {
+        if (target === t!.h) await webhookGone(db, row.kind, row.target_id, target);
+        else if (await setRoute(db, row.kind, row.target_id, row.alert_type!, "off", target)) await routeGone(db, row.kind, row.target_id, row.alert_type!);
+      }
     }
     if (!sent.ok && sent.retry && row.tries < 3) retry.push(row.id);
   }
@@ -292,6 +348,44 @@ async function webhookGone(db: D1Database, kind: "team" | "event", id: number, h
            SELECT organizer_id, id, 'Discord alerts for ' || name || ' stopped: the channel or webhook is gone, or the bot can''t post there any more. Set it up again under Host tools.', '/event?id=' || id, ? FROM events WHERE id = ?`,
     )
     .bind(Date.now(), id)
+    .run();
+}
+
+const typeLabel = (kind: RouteKind, type: string) => ALERT_TYPES[kind].find((t) => t.key === type)?.label ?? type;
+
+/**
+ * Changes one type's route. value null = back to the main channel. With onlyIf, it only changes
+ * if the route is still that (so a channel picked again meanwhile isn't undone). Returns whether it changed.
+ */
+async function setRoute(db: D1Database, kind: RouteKind, id: number, type: string, value: string | null, onlyIf?: string) {
+  if (kind === "eights") {
+    const row = await db.prepare("SELECT value FROM app_state WHERE key = 'eights_routes'").first<{ value: string }>();
+    const routes = parseRoutes(row?.value);
+    if (onlyIf !== undefined && routes[type] !== onlyIf) return false;
+    if (value === null) delete routes[type]; else routes[type] = value;
+    await db.prepare("INSERT INTO app_state (key, value) VALUES ('eights_routes', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1").bind(JSON.stringify(routes)).run();
+    return true;
+  }
+  const table = kind === "team" ? "teams" : "events";
+  const path = `$.${type}`;
+  const guard = "(?4 IS NULL OR json_extract(discord_routes, ?1) = ?4)";
+  const r = value === null
+    ? await db.prepare(`UPDATE ${table} SET discord_routes = json_remove(COALESCE(discord_routes, '{}'), ?1) WHERE id = ?2 AND ?3 IS NULL AND ${guard}`).bind(path, id, null, onlyIf ?? null).run()
+    : await db.prepare(`UPDATE ${table} SET discord_routes = json_set(COALESCE(discord_routes, '{}'), ?1, ?3) WHERE id = ?2 AND ${guard}`).bind(path, id, value, onlyIf ?? null).run();
+  return r.meta.changes > 0;
+}
+
+async function routeGone(db: D1Database, kind: "team" | "event", id: number, type: string) {
+  const what = typeLabel(kind, type);
+  await db
+    .prepare(
+      kind === "team"
+        ? `INSERT INTO notifications (user_id, message, link, created_at)
+           SELECT owner_id, 'Discord ' || ?1 || ' for ' || name || ' are off: the bot can''t post in that channel any more. Pick another on the team''s Manage tab.', '/team?id=' || id || '#manage', ?2 FROM teams WHERE id = ?3`
+        : `INSERT INTO notifications (user_id, event_id, message, link, created_at)
+           SELECT organizer_id, id, 'Discord ' || ?1 || ' for ' || name || ' are off: the bot can''t post in that channel any more. Pick another under Host tools.', '/event?id=' || id, ?2 FROM events WHERE id = ?3`,
+    )
+    .bind(what.toLowerCase(), Date.now(), id)
     .run();
 }
 
@@ -488,24 +582,59 @@ export const webhookSummary = (hook: string | null) => {
   return { set: true, kind: "webhook", id_end: hook.split("/")[0].slice(-4) };
 };
 
+/** The main channel plus where each type of alert goes, for the settings box. */
+export function alertSummary(kind: RouteKind, hook: string | null, routesRaw: string | null | undefined) {
+  const routes = parseRoutes(routesRaw);
+  return {
+    ...webhookSummary(hook),
+    routes: ALERT_TYPES[kind].map((t) => {
+      const r = routes[t.key];
+      const ch = r && r !== "off" ? botChannel(r) : null;
+      return { type: t.key, label: t.label, hint: t.hint, on: r !== "off", channel: ch ? { label: ch.label, channel_id: ch.channel } : null };
+    }),
+  };
+}
+
+/**
+ * Sets where one type of alert goes: { type, on: false } = off, { type, on: true } = the main
+ * channel, { type, on: true, channel_id } = a channel in the main channel's server (the bot posts a
+ * welcome message there first). Returns an error Response, or nothing when saved.
+ */
+export async function saveRoute(c: Context<AppEnv>, kind: RouteKind, id: number, name: string, main: string | null, link: string): Promise<Response | void> {
+  const body = await readJson(c);
+  const type = String(body.type ?? "");
+  const info = ALERT_TYPES[kind].find((t) => t.key === type);
+  if (!info) return fail(c, 400, "Unknown alert type.");
+  if (!main) return fail(c, 409, "Pick the main channel first.");
+  const db = c.env.DB;
+  if (!body.on) return void (await setRoute(db, kind, id, type, "off"));
+  const mainCh = botChannel(main);
+  const channel = body.channel_id ? String(body.channel_id) : "";
+  if (!channel || (mainCh && channel === mainCh.channel)) return void (await setRoute(db, kind, id, type, null));
+  if (!mainCh) return fail(c, 409, "Separate channels need the main channel picked from the list (not a webhook).");
+  const value = await pickChannel(c, { guild_id: mainCh.guild, channel_id: channel }, `**${name}**: ${info.label.toLowerCase()} will post in this channel.`, link);
+  if (value instanceof Response) return value;
+  await setRoute(db, kind, id, type, value);
+}
+
 async function webhookTarget(c: Context<AppEnv>, kind: "team" | "event") {
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id) || id <= 0) return fail(c, 404, "Not found.");
   const user = c.get("user")!;
   if (kind === "team") {
-    const t = await c.env.DB.prepare("SELECT id, name, owner_id, discord_webhook FROM teams WHERE id = ? AND solo_user_id IS NULL")
+    const t = await c.env.DB.prepare("SELECT id, name, owner_id, discord_webhook, discord_routes FROM teams WHERE id = ? AND solo_user_id IS NULL")
       .bind(id)
-      .first<{ id: number; name: string; owner_id: number; discord_webhook: string | null }>();
+      .first<{ id: number; name: string; owner_id: number; discord_webhook: string | null; discord_routes: string | null }>();
     if (!t) return fail(c, 404, "Team not found.");
     if (t.owner_id !== user.id) return fail(c, 403, "Only the team owner can set up Discord alerts.");
-    return { id: t.id, name: t.name, hook: t.discord_webhook };
+    return { id: t.id, name: t.name, hook: t.discord_webhook, routes: t.discord_routes };
   }
-  const e = await c.env.DB.prepare("SELECT id, name, organizer_id, discord_webhook FROM events WHERE id = ?")
+  const e = await c.env.DB.prepare("SELECT id, name, organizer_id, discord_webhook, discord_routes FROM events WHERE id = ?")
     .bind(id)
-    .first<{ id: number; name: string; organizer_id: number; discord_webhook: string | null }>();
+    .first<{ id: number; name: string; organizer_id: number; discord_webhook: string | null; discord_routes: string | null }>();
   if (!e) return fail(c, 404, "Event not found.");
   if (e.organizer_id !== user.id && !can(user, "events")) return fail(c, 403, "Only the host can set up the event's Discord alerts.");
-  return { id: e.id, name: e.name, hook: e.discord_webhook };
+  return { id: e.id, name: e.name, hook: e.discord_webhook, routes: e.discord_routes };
 }
 
 for (const kind of ["team", "event"] as const) {
@@ -515,7 +644,17 @@ for (const kind of ["team", "event"] as const) {
   discord.get(base, async (c) => {
     const t = await webhookTarget(c, kind);
     if (t instanceof Response) return t;
-    return c.json({ webhook: webhookSummary(t.hook) });
+    return c.json({ webhook: alertSummary(kind, t.hook, t.routes) });
+  });
+
+  // Where each type of alert goes.
+  discord.put(`${base}/routes`, async (c) => {
+    const t = await webhookTarget(c, kind);
+    if (t instanceof Response) return t;
+    const err = await saveRoute(c, kind, t.id, t.name, t.hook, kind === "team" ? `/team?id=${t.id}` : `/event?id=${t.id}`);
+    if (err) return err;
+    const fresh = await c.env.DB.prepare(`SELECT discord_routes AS r FROM ${table} WHERE id = ?`).bind(t.id).first<{ r: string | null }>();
+    return c.json({ webhook: alertSummary(kind, t.hook, fresh?.r) });
   });
 
   // Save a webhook. A welcome message is posted first, so a bad URL is caught straight away.
@@ -531,7 +670,7 @@ for (const kind of ["team", "event"] as const) {
         kind === "team" ? `/team?id=${t.id}` : `/event?id=${t.id}`);
       if (value instanceof Response) return value;
       await c.env.DB.prepare(`UPDATE ${table} SET discord_webhook = ? WHERE id = ?`).bind(value, t.id).run();
-      return c.json({ webhook: webhookSummary(value) });
+      return c.json({ webhook: alertSummary(kind, value, t.routes) });
     }
     const hook = parseWebhook(body.url);
     if (!hook) return fail(c, 400, "That isn't a Discord webhook link. In Discord: channel settings, Integrations, Webhooks, New Webhook, Copy Webhook URL.");
@@ -543,14 +682,15 @@ for (const kind of ["team", "event"] as const) {
     if (!sent.ok)
       return fail(c, 400, sent.gone ? "Discord says that webhook doesn't exist. Copy the webhook URL again." : "Discord didn't accept a test message. Check the link and try again.");
     await c.env.DB.prepare(`UPDATE ${table} SET discord_webhook = ? WHERE id = ?`).bind(hook, t.id).run();
-    return c.json({ webhook: webhookSummary(hook) });
+    return c.json({ webhook: alertSummary(kind, hook, t.routes) });
   });
 
   discord.delete(base, async (c) => {
     const t = await webhookTarget(c, kind);
     if (t instanceof Response) return t;
-    await c.env.DB.prepare(`UPDATE ${table} SET discord_webhook = NULL WHERE id = ?`).bind(t.id).run();
-    return c.json({ webhook: webhookSummary(null) });
+    // Turning alerts off forgets the per-type channels too.
+    await c.env.DB.prepare(`UPDATE ${table} SET discord_webhook = NULL, discord_routes = NULL WHERE id = ?`).bind(t.id).run();
+    return c.json({ webhook: alertSummary(kind, null, null) });
   });
 
   discord.post(`${base}/test`, async (c) => {
@@ -559,11 +699,23 @@ for (const kind of ["team", "event"] as const) {
     if (!t.hook) return fail(c, 409, "Add a webhook first.");
     const db = c.env.DB;
     const mentions = kind === "team" ? await teamMentions(db, t.id, null) : await officialMentions(db, t.id);
-    const sent = await sendTarget(c.env, t.hook, `Test alert for **${t.name}**. Everything's working.`, kind === "team" ? `/team?id=${t.id}` : `/event?id=${t.id}`, new URL(c.req.url).origin, mentions);
+    const link = kind === "team" ? `/team?id=${t.id}` : `/event?id=${t.id}`;
+    const origin = new URL(c.req.url).origin;
+    const sent = await sendTarget(c.env, t.hook, `Test alert for **${t.name}**. Everything's working.`, link, origin, mentions);
     if (!sent.ok) {
       if (sent.gone) await db.prepare(`UPDATE ${table} SET discord_webhook = NULL WHERE id = ?`).bind(t.id).run();
       return fail(c, 502, sent.gone ? "That channel or webhook is gone, or the bot can't post there any more. Set it up again." : "Discord didn't accept the message. Try again in a minute.");
     }
+    // Each separate channel gets one too, naming the alerts that go there.
+    const routes = parseRoutes(t.routes);
+    const failed: string[] = [];
+    for (const info of ALERT_TYPES[kind]) {
+      const r = routes[info.key];
+      if (!r || r === "off" || !botChannel(r)) continue;
+      const s = await sendTarget(c.env, r, `Test alert for **${t.name}** (${info.label.toLowerCase()}). Everything's working.`, link, origin);
+      if (!s.ok) failed.push(info.label);
+    }
+    if (failed.length) return fail(c, 502, `The main channel worked, but the bot couldn't post the ${failed.join(", ").toLowerCase()} test. Check that channel's permissions.`);
     return c.json({ ok: true, mentioned: mentions.length });
   });
 }

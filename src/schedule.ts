@@ -122,7 +122,7 @@ async function teamNames(db: D1Database, match: Pick<MatchRow, "team1_id" | "tea
  */
 function notifyTeam(db: D1Database, event: EventRow, match: MatchRow, teamId: number, message: string, now = Date.now()) {
   return [
-    teamAlert(db, teamId, event.id, message, `/match?id=${match.id}`),
+    teamAlert(db, "matches", teamId, event.id, message, `/match?id=${match.id}`),
     db
     .prepare(
       `INSERT INTO notifications (user_id, event_id, message, link, created_at)
@@ -138,7 +138,7 @@ function notifyTeam(db: D1Database, event: EventRow, match: MatchRow, teamId: nu
 /** The host and the event's admins, as for a disputed score. */
 function notifyOfficials(db: D1Database, event: EventRow, match: MatchRow, message: string) {
   return [
-    eventAlert(db, event.id, message, `/match?id=${match.id}`),
+    eventAlert(db, "staff", event.id, message, `/match?id=${match.id}`),
     db
     .prepare(
       `INSERT INTO notifications (user_id, event_id, message, link, created_at)

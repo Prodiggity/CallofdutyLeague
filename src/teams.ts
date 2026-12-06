@@ -2,7 +2,7 @@ import { maybeCheckSelf } from "./achievements";
 import { PERM_KEYS, hasAdminAccess } from "./perms";
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { userAlert, webhookSummary } from "./discord";
+import { alertSummary, userAlert } from "./discord";
 import { nextUsernameChange, USERNAME_CHANGE_DAYS, REQUIRE_ACTIVISION_ID } from "./auth";
 import { emailEnabled } from "./email";
 import { randomToken } from "./crypto";
@@ -33,6 +33,7 @@ interface TeamRow {
   join_code: string;
   created_at: number;
   discord_webhook: string | null;
+  discord_routes: string | null;
 }
 
 export const teams = new Hono<AppEnv>();
@@ -221,7 +222,7 @@ teams.get("/teams/:id", async (c) => {
       // Only the owner sees the join code, so only they can hand out the share link.
       join_code: isOwner ? team.join_code : undefined,
       // Only the owner sees whether Discord alerts are set up (never the webhook itself).
-      discord: isOwner ? webhookSummary(team.discord_webhook) : undefined,
+      discord: isOwner ? alertSummary("team", team.discord_webhook, team.discord_routes) : undefined,
     },
     members: members.results.map((m) => ({
       ...m,

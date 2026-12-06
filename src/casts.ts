@@ -639,7 +639,7 @@ casts.post("/casts", wrap(async (c) => {
     if (casterId !== user.id) stmts.push(notify(db, [casterId], event.id, `🎙 ${user.username} picked you to cast ${name}.`, link, now));
     // Both teams (and the host) hear about it, and the event's Discord channel if it has one.
     if (match) stmts.push(notifyTeams(db, event, match, `🎙 ${name} will be cast live by ${casterName}.`, link, now, [user.id, casterId]));
-    stmts.push(eventAlert(db, event.id, `🎙 **${name}** will be cast live by ${casterName}.`, link, false));
+    stmts.push(eventAlert(db, "news", event.id, `🎙 **${name}** will be cast live by ${casterName}.`, link, false));
   } else {
     // Featured with no caster yet ("Caster wanted"): tell every caster there's one to accept.
     if (teamAsk) stmts.push(notifyRunners(db, event, `🎙 ${user.username} asked for a caster for ${name}. Casters can accept it on the Watch page.`, link, now));
@@ -682,7 +682,7 @@ casts.post("/casts/:id/claim", wrap(async (c) => {
   const others = (await db.prepare("SELECT user_id FROM cast_casters WHERE cast_id = ?").bind(cast.id).all<{ user_id: number }>()).results.map((r) => r.user_id);
   stmts.push(notify(db, [event.organizer_id, ...(cast.created_by ? [cast.created_by] : []), ...others].filter((id) => id !== user.id), event.id, `🎙 ${user.username} is casting ${name}.`, link, now));
   if (match && count === 0) stmts.push(notifyTeams(db, event, match, `🎙 ${name} will be cast live by ${user.username}.`, link, now, [user.id, event.organizer_id]));
-  if (count === 0) stmts.push(eventAlert(db, event.id, `🎙 **${name}** will be cast live by ${user.username}.`, link, false));
+  if (count === 0) stmts.push(eventAlert(db, "news", event.id, `🎙 **${name}** will be cast live by ${user.username}.`, link, false));
   await db.batch(stmts);
   return c.json({ ok: true });
 }));
@@ -735,7 +735,7 @@ casts.post("/casts/:id/casters", wrap(async (c) => {
   const stmts = [db.prepare("INSERT INTO cast_casters (cast_id, user_id, added_by, added_at) VALUES (?, ?, ?, ?)").bind(cast.id, p.id, user.id, now)];
   if (p.id !== user.id) stmts.push(notify(db, [p.id], event.id, `🎙 ${user.username} picked you to cast ${name}.`, link, now));
   if (match && count === 0) stmts.push(notifyTeams(db, event, match, `🎙 ${name} will be cast live by ${p.username}.`, link, now, [user.id, p.id]));
-  if (count === 0) stmts.push(eventAlert(db, event.id, `🎙 **${name}** will be cast live by ${p.username}.`, link, false));
+  if (count === 0) stmts.push(eventAlert(db, "news", event.id, `🎙 **${name}** will be cast live by ${p.username}.`, link, false));
   await db.batch(stmts);
   return c.json({ ok: true });
 }));

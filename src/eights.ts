@@ -1,7 +1,8 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { REQUIRE_ACTIVISION_ID, bannedMessage, isBanned, verificationProblem } from "./auth";
-import { parseWebhook, pickChannel, sendWebhook, webhookSummary } from "./discord";
+import { alertSummary, parseWebhook, pickChannel, saveRoute, sendWebhook, webhookSummary } from "./discord";
+import type { EightsAlertType } from "./discord";
 import { can, notifyStaff } from "./perms";
 import { PER_PAGE } from "./profiles";
 import { checkMany } from "./achievements";
@@ -114,13 +115,14 @@ function notifyMany(db: D1Database, userIds: number[], message: string, href: st
 }
 
 /** Post in the 8s Discord channel, if staff added one. mention = @ the match's linked players. */
-function channelPost(db: D1Database, matchId: number, message: string, mention: boolean) {
+function channelPost(db: D1Database, type: EightsAlertType, matchId: number, message: string, mention: boolean) {
   return db
     .prepare(
-      `INSERT INTO discord_outbox (kind, target_id, event_id, message, link, mention, created_at)
-       SELECT 'eights', 0, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM app_state WHERE key = 'eights_webhook')`,
+      `INSERT INTO discord_outbox (kind, target_id, event_id, message, link, mention, alert_type, created_at)
+       SELECT 'eights', 0, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM app_state WHERE key = 'eights_webhook')
+          AND COALESCE((SELECT json_extract(value, '$.' || ?) FROM app_state WHERE key = 'eights_routes'), '') != 'off'`,
     )
-    .bind(matchId, message, link(matchId), mention ? 1 : 0, Date.now());
+    .bind(matchId, message, link(matchId), mention ? 1 : 0, type, Date.now(), type);
 }
 
 async function matchPlayers(db: D1Database, matchId: number) {
@@ -278,7 +280,7 @@ export async function tryPop(db: D1Database, now = Date.now()) {
   await db.batch([
     ...taken.results.map((r) => db.prepare("INSERT INTO eights_match_players (match_id, user_id, queue_joined_at) VALUES (?, ?, ?)").bind(id, r.user_id, r.joined_at)),
     ...notifyMany(db, ids, `Your 8s queue popped! Ready up within ${READY_MS / 60_000} minutes or you'll get a dodge penalty.`, link(id), now),
-    channelPost(db, id, `**8s queue popped** (match #${id}, best of ${settings.best_of}). Ready up on the site within ${READY_MS / 60_000} minutes!`, true),
+    channelPost(db, "pops", id, `**8s queue popped** (match #${id}, best of ${settings.best_of}). Ready up on the site within ${READY_MS / 60_000} minutes!`, true),
   ]);
   return id;
 }
@@ -332,7 +334,7 @@ async function startMatch(db: D1Database, matchId: number, now: number) {
     ...ratings.map((r) => db.prepare("UPDATE eights_match_players SET side = ?, rating_before = ? WHERE match_id = ? AND user_id = ?").bind(sideOf(r.id), r.rating, matchId, r.id)),
     ...ratings.map((r) => db.prepare("INSERT INTO notifications (user_id, message, link, created_at) VALUES (?, ?, ?, ?)")
       .bind(r.id, `8s teams are set: you're on Team ${sideOf(r.id)}. ${r.id === host ? "You're hosting the private match." : `${byId.get(host)!.username} is hosting.`} Do the map veto on the match page.`, link(matchId), now)),
-    channelPost(db, matchId, `**8s match #${matchId}** is on.\n**Team A** (avg ${avg(teams.A)}): ${roster(teams.A)}\n**Team B** (avg ${avg(teams.B)}): ${roster(teams.B)}\nHost: ${byId.get(host)!.username}`, false),
+    channelPost(db, "matches", matchId, `**8s match #${matchId}** is on.\n**Team A** (avg ${avg(teams.A)}): ${roster(teams.A)}\n**Team B** (avg ${avg(teams.B)}): ${roster(teams.B)}\nHost: ${byId.get(host)!.username}`, false),
   ]);
 }
 
@@ -378,7 +380,7 @@ async function finalize(db: D1Database, matchId: number, maps: [number, number][
         .bind(p.user_id, `8s match #${matchId} final: ${won ? "you won" : "you lost"} ${mine}-${theirs}. 8s rating ${d > 0 ? "+" : ""}${d}.`, link(matchId), now),
     );
   }
-  stmts.push(channelPost(db, matchId, `**8s match #${matchId}** final: Team ${winner} wins ${Math.max(a, b)}-${Math.min(a, b)}.`, false));
+  stmts.push(channelPost(db, "results", matchId, `**8s match #${matchId}** final: Team ${winner} wins ${Math.max(a, b)}-${Math.min(a, b)}.`, false));
   await db.batch(stmts);
   // 8s achievements (wins, streaks, rating).
   await checkMany(db, players.map((p) => p.user_id));
@@ -724,7 +726,7 @@ eights.post("/8s/matches/:id{[0-9]+}/report", async (c) => {
     db.prepare("UPDATE eights_matches SET counter_maps = ?, disputed = 1 WHERE id = ? AND status = 'playing'").bind(json, r.m.id),
     ...notifyMany(db, players.map((p) => p.user_id), `8s match #${r.m.id} scores are disputed: the two teams reported different scores. Staff will settle it.`, link(r.m.id), now),
     notifyStaff(db, "eights", `Disputed 8s match #${r.m.id}: the teams reported different scores. Settle it on the match page.`, link(r.m.id), now),
-    channelPost(db, r.m.id, `**8s match #${r.m.id}** scores are disputed. Staff will settle it.`, false),
+    channelPost(db, "results", r.m.id, `**8s match #${r.m.id}** scores are disputed. Staff will settle it.`, false),
   ]);
   return c.json({ ok: true, status: "disputed" });
 });
@@ -862,7 +864,9 @@ eights.get("/8s/manage", async (c) => {
   if (user instanceof Response) return user;
   const db = c.env.DB;
   const now = Date.now();
-  const hook = await db.prepare("SELECT value FROM app_state WHERE key = 'eights_webhook'").first<{ value: string }>();
+  const st = (await db.prepare("SELECT key, value FROM app_state WHERE key IN ('eights_webhook', 'eights_routes')").all<{ key: string; value: string }>()).results;
+  const hook = st.find((x) => x.key === "eights_webhook");
+  const routes = st.find((x) => x.key === "eights_routes")?.value;
   const disputes = (await db.prepare("SELECT id, report_at, started_at FROM eights_matches WHERE status = 'playing' AND disputed = 1 ORDER BY id").all()).results;
   const penalties = (await db
     .prepare(
@@ -871,7 +875,7 @@ eights.get("/8s/manage", async (c) => {
         WHERE p.cleared_at IS NULL AND p.created_at > ? ORDER BY p.created_at DESC LIMIT 100`,
     )
     .bind(now - PENALTY_WINDOW_MS).all()).results;
-  return c.json({ settings: await getSettings(db), webhook: webhookSummary(hook?.value ?? null), disputes, penalties, best_ofs: BEST_OFS, server_time: now });
+  return c.json({ settings: await getSettings(db), webhook: alertSummary("eights", hook?.value ?? null, routes), disputes, penalties, best_ofs: BEST_OFS, server_time: now });
 });
 
 eights.put("/8s/settings", async (c) => {
@@ -944,6 +948,17 @@ eights.put("/8s/webhook", async (c) => {
 eights.delete("/8s/webhook", async (c) => {
   const user = staffOnly(c);
   if (user instanceof Response) return user;
-  await c.env.DB.prepare("DELETE FROM app_state WHERE key = 'eights_webhook'").run();
-  return c.json({ webhook: webhookSummary(null) });
+  await c.env.DB.prepare("DELETE FROM app_state WHERE key IN ('eights_webhook', 'eights_routes')").run();
+  return c.json({ webhook: alertSummary("eights", null, null) });
+});
+
+// Where each type of 8s alert goes (pops, teams, results).
+eights.put("/8s/routes", async (c) => {
+  const user = staffOnly(c);
+  if (user instanceof Response) return user;
+  const hook = await c.env.DB.prepare("SELECT value FROM app_state WHERE key = 'eights_webhook'").first<{ value: string }>();
+  const err = await saveRoute(c, "eights", 0, "8s", hook?.value ?? null, "/8s");
+  if (err) return err;
+  const routes = await c.env.DB.prepare("SELECT value FROM app_state WHERE key = 'eights_routes'").first<{ value: string }>();
+  return c.json({ webhook: alertSummary("eights", hook?.value ?? null, routes?.value) });
 });
