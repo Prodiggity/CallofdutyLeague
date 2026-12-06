@@ -20,7 +20,8 @@ import { fail, readJson } from "./util";
 //    their team's choice), then play.
 // 5. Any player reports the map scores; anyone on the other team confirms them. A different score is
 //    a dispute for staff who run 8s. An unanswered report is confirmed by itself after CONFIRM_MS.
-// 6. Ratings (Elo by team average) move when the result is final, and feed the 8s leaderboard.
+// 6. Ratings (Elo by team average) move when the result is final, and feed the 8s leaderboard. A sweep
+//    moves ratings 25% more and a series that goes the distance 25% less (marginFactor).
 //
 // Penalties: missing/declining a ready check (dodge), leaving a match, or being voted a no-show by 3
 // other players in the match. Each gives a queue cooldown that grows with repeats in 7 days; leaving
@@ -184,11 +185,23 @@ export function balanceTeams(players: { id: number; rating: number }[], rand = M
 
 // ---- Ratings ----
 
-/** Elo change for one player: K is bigger for a player's first 10 games so new players settle faster. */
-export function ratingChange(myAvg: number, theirAvg: number, won: boolean, gamesPlayed: number) {
+/** How much the map count scales a rating change: a sweep (2-0, 3-0) moves it more, a series that goes the distance (2-1, 3-2) less. */
+export const SWEEP_FACTOR = 1.25;
+export const CLOSE_FACTOR = 0.75;
+export function marginFactor(mapsWinner: number, mapsLoser: number, bestOf: number) {
+  if (mapsLoser === 0) return SWEEP_FACTOR;
+  if (mapsWinner + mapsLoser === bestOf) return CLOSE_FACTOR;
+  return 1; // e.g. 3-1 in a best of 5
+}
+
+/**
+ * Elo change for one player: K is bigger for a player's first 10 games so new players settle faster,
+ * and the map count scales it (see marginFactor).
+ */
+export function ratingChange(myAvg: number, theirAvg: number, won: boolean, gamesPlayed: number, factor = 1) {
   const expected = 1 / (1 + 10 ** ((theirAvg - myAvg) / 400));
   const k = gamesPlayed < 10 ? 40 : 24;
-  const d = Math.round(k * ((won ? 1 : 0) - expected));
+  const d = Math.round(k * factor * ((won ? 1 : 0) - expected));
   return won ? Math.max(1, d) : Math.min(-1, d);
 }
 
@@ -343,13 +356,15 @@ async function finalize(db: D1Database, matchId: number, maps: [number, number][
     const t = players.filter((p) => p.side === s);
     return t.reduce((sum, p) => sum + p.rating_before, 0) / Math.max(1, t.length);
   };
+  const bestOf = (await db.prepare("SELECT best_of FROM eights_matches WHERE id = ?").bind(matchId).first<{ best_of: number }>())?.best_of ?? 3;
+  const margin = marginFactor(Math.max(a, b), Math.min(a, b), bestOf);
   const stmts: D1PreparedStatement[] = [];
   for (const p of players) {
     const won = p.side === winner;
     const mine = p.side === "A" ? a : b;
     const theirs = p.side === "A" ? b : a;
     const mapsWon = maps.filter(([x, y]) => (p.side === "A" ? x > y : y > x)).length;
-    const d = ratingChange(avg(p.side), avg(p.side === "A" ? "B" : "A"), won, p.games);
+    const d = ratingChange(avg(p.side), avg(p.side === "A" ? "B" : "A"), won, p.games, margin);
     stmts.push(
       db.prepare("INSERT OR IGNORE INTO eights_players (user_id) VALUES (?)").bind(p.user_id),
       db.prepare(
@@ -473,7 +488,7 @@ eights.get("/8s/state", async (c) => {
     can_manage: canRun(user),
     server_time: now,
     rules: { queue_ms: QUEUE_MS, ready_ms: READY_MS, confirm_ms: CONFIRM_MS, noshow_after_ms: NOSHOW_AFTER_MS, noshow_votes: NOSHOW_VOTES,
-      stale_ms: STALE_MS, abandon_loss: ABANDON_RATING_LOSS, cooldowns_ms: COOLDOWNS_MS, start_rating: START_RATING },
+      stale_ms: STALE_MS, abandon_loss: ABANDON_RATING_LOSS, cooldowns_ms: COOLDOWNS_MS, start_rating: START_RATING, sweep_factor: SWEEP_FACTOR, close_factor: CLOSE_FACTOR },
   });
 });
 

@@ -249,7 +249,7 @@
         "One player is picked at random to host the private match. Anyone can take over hosting from the match page.",
         "Teams do the CDL map veto on the match page (any player on the team can make the pick), then play the series on the CDL rules.",
         `Any player reports the map scores. Anyone on the other team confirms them. If nobody answers within ${mins(r.confirm_ms)}, the report counts. Different scores go to staff to settle.`,
-        "Your 8s rating moves by the result, based on both teams' average ratings (new players move faster for their first 10 games).",
+        `Your 8s rating moves by the result, based on both teams' average ratings (new players move faster for their first 10 games). Map count matters: a sweep (2-0 or 3-0) moves ratings ${Math.round((r.sweep_factor - 1) * 100)}% more, and a series that goes the distance (2-1 or 3-2) ${Math.round((1 - r.close_factor) * 100)}% less.`,
         `A match with no score reported ${mins(r.stale_ms)} after the teams were set is cancelled with no rating change.`,
       ].map((t) => el("li", {}, t)));
       const cd = r.cooldowns_ms.map(mins);
