@@ -85,49 +85,173 @@ function safeNext(fallback = "/dashboard") {
   return next && next.startsWith("/") && !next.startsWith("//") ? next : fallback;
 }
 
-/** Fill in the top navigation depending on whether someone is logged in. */
+/** Fill in the top navigation depending on whether someone is logged in.
+ *  Top level: the site's league tab, Compete ▾, Community ▾, Sponsors, Create ▾ (hosts only), search and the
+ *  username menu ▾. On narrow screens it all folds into a ☰ menu (see navToggle). */
 function renderNav(me) {
   const nav = document.querySelector("header.site nav");
   if (!nav) return;
+  nav.id = nav.id || "site-nav";
+  nav.setAttribute("aria-label", "Main");
+  // The menu can be redrawn while someone is using it (e.g. when the league tab or unread count loads): keep their
+  // open dropdown open and their place in it.
+  const openKey = nav.querySelector(".nav-drop-menu:not([hidden])")?.parentElement.dataset.menu;
+  const focused = nav.contains(document.activeElement) ? document.activeElement : null;
+  const focusKey = focused && (focused.closest(".nav-drop")?.dataset.menu || "") + "|" + (focused.getAttribute("href") || focused.textContent);
   nav.replaceChildren();
   const here = location.pathname;
   lastNavMe = me;
+  const current = (paths) => (paths.includes(here) ? { "aria-current": "page" } : {});
+  const link = (href, text, paths = [href.split("?")[0]], extra = {}) => el("a", { href, ...extra, ...current(paths) }, text);
+
   const tab = siteTab();
   if (tab) {
     // The site's own league (picked on the Admin page) comes first, so it's easy to find.
     nav.append(el("a", { href: tab.href, class: "nav-league", ...(here + location.search === tab.href ? { "aria-current": "page" } : {}) }, tab.label));
   }
   nav.append(
-    el("a", { href: "/leagues", ...(here === "/leagues" ? { "aria-current": "page" } : {}) }, "Leagues"),
-    el("a", { href: "/tournaments", ...(here === "/tournaments" ? { "aria-current": "page" } : {}) }, "Tournaments"),
-    el("a", { href: "/rankings", ...(here === "/rankings" ? { "aria-current": "page" } : {}) }, "Rankings"),
-    el("a", { href: "/free-agents", ...(here === "/free-agents" ? { "aria-current": "page" } : {}) }, "Free Agents"),
-    el("a", { href: "/scrims", ...(here === "/scrims" ? { "aria-current": "page" } : {}) }, "Scrim Finder"),
-    el("a", { href: "/watch", title: "Live casts, casters and streamers", ...(here === "/watch" ? { "aria-current": "page" } : {}) }, "Watch"),
-    el("a", { href: "/8s", title: "8s pickup games", ...(here === "/8s" || here === "/8s-match" ? { "aria-current": "page" } : {}) }, "8s"),
-    el("a", { href: "/sponsors", ...(here === "/sponsors" ? { "aria-current": "page" } : {}) }, "Sponsors"),
-    el("a", { href: "/search", class: "nav-search", title: "Search players, teams and events", "aria-label": "Search",
-      ...(here === "/search" ? { "aria-current": "page" } : {}) }, searchIcon()),
+    navMenu("compete", "Compete", [
+      link("/leagues", "Leagues"),
+      link("/tournaments", "Tournaments"),
+      link("/8s", "8s", ["/8s", "/8s-match"], { title: "8s pickup games" }),
+      link("/scrims", "Scrim Finder"),
+    ]),
+    navMenu("community", "Community", [
+      link("/free-agents", "Free Agents"),
+      link("/rankings", "Rankings"),
+      link("/watch", "Watch", ["/watch"], { title: "Live casts, casters and streamers" }),
+    ]),
+    link("/sponsors", "Sponsors"),
   );
+  const u = me && me.user;
+  if (u && (u.can_host_leagues || u.can_host_tournaments)) {
+    // Same as the Create League / Create Tournament tabs on the Leagues and Tournaments pages.
+    const createHere = new URLSearchParams(location.search).get("tab") === "create";
+    nav.append(navMenu("create", "Create", [
+      u.can_host_leagues ? el("a", { href: "/leagues?tab=create", ...(createHere && here === "/leagues" ? { "aria-current": "page" } : {}) }, "Create League") : null,
+      u.can_host_tournaments ? el("a", { href: "/tournaments?tab=create", ...(createHere && here === "/tournaments" ? { "aria-current": "page" } : {}) }, "Create Tournament") : null,
+    ].filter(Boolean)));
+  }
+  nav.append(el("a", { href: "/search", class: "nav-search", title: "Search players, teams and events", "aria-label": "Search", ...current(["/search"]) },
+    searchIcon(), el("span", { class: "nav-search-text" }, "Search")));
+
+  const count = me ? unreadTotal(me) : 0;
+  const countText = count > 99 ? "99+" : String(count);
   if (me) {
-    nav.append(
-      ...(me.user.admin_access ? [el("a", { href: "/admin" }, "Admin")] : []),
-      // Your own username opens your dashboard (where your inbox is); see unreadTotal for the count.
-      el("a", { href: "/dashboard", class: "me-link", ...(location.pathname === "/dashboard" ? { "aria-current": "page" } : {}) },
-        unreadTotal(me) ? `${me.user.username} (${unreadTotal(me) > 99 ? "99+" : unreadTotal(me)})` : me.user.username),
+    // Your username opens a menu with your own pages; the number on it is what's waiting for you (see unreadTotal).
+    const mine = navMenu("me", count ? `${u.username} (${countText})` : u.username, [
+      link("/dashboard", count ? `Dashboard (${countText})` : "Dashboard"),
+      el("a", { href: `/player?u=${encodeURIComponent(u.username)}`,
+        ...(here === "/player" && new URLSearchParams(location.search).get("u")?.toLowerCase() === u.username.toLowerCase() ? { "aria-current": "page" } : {}) }, "Profile"),
+      link("/friends", me.friend_requests ? `Friends (${me.friend_requests})` : "Friends"),
+      link("/settings", "Settings"),
+      u.admin_access ? link("/admin", "Admin") : null,
       el("button", {
-        class: "secondary small",
+        type: "button", class: "nav-logout",
         onclick: async () => {
           await api("/auth/logout", { method: "POST", body: {} });
           location.href = "/";
         },
       }, "Log out"),
-    );
+    ].filter(Boolean), { align: "right", className: "me-link", label: count ? `${u.username}, ${count} waiting` : u.username });
+    nav.append(mine);
   } else {
-    nav.append(el("a", { href: "/login" }, "Log in"), el("a", { class: "button small", href: "/signup" }, "Sign up"));
+    nav.append(link("/login", "Log in"), el("a", { class: "button small", href: "/signup" }, "Sign up"));
   }
+  navToggle(count);
+  if (openKey) nav.querySelector(`.nav-drop[data-menu="${openKey}"] > button`)?.click();
+  if (focusKey) [...nav.querySelectorAll("a, button")].find((x) =>
+    (x.closest(".nav-drop")?.dataset.menu || "") + "|" + (x.getAttribute("href") || x.textContent) === focusKey)?.focus();
   sponsorBar();
   siteFooter();
+}
+
+/** One dropdown in the top menu: a button that opens a list of links. Works with a mouse, touch and the
+ *  keyboard (Enter/Space or ↓ opens it, ↑/↓ move, Esc closes and goes back to the button). */
+function navMenu(key, text, items, { align = "left", className = "", label = null } = {}) {
+  const id = `nav-menu-${key}`;
+  const active = items.some((a) => a.getAttribute && a.getAttribute("aria-current") === "page");
+  const button = el("button", {
+    type: "button", class: `nav-drop-btn${active ? " active" : ""}${className ? ` ${className}` : ""}`,
+    "aria-expanded": "false", "aria-controls": id, ...(label ? { "aria-label": label } : {}),
+  }, el("span", {}, text), el("span", { class: "caret", "aria-hidden": "true" }, "▾"));
+  const list = el("div", { class: `nav-drop-menu${align === "right" ? " right" : ""}`, id, hidden: true }, ...items);
+  const wrap = el("div", { class: "nav-drop", "data-menu": key }, button, list);
+  const focusables = () => [...list.querySelectorAll("a, button")];
+  const open = (focus) => {
+    closeNavMenus(wrap);
+    list.hidden = false;
+    button.setAttribute("aria-expanded", "true");
+    if (focus === "first") focusables()[0]?.focus();
+    if (focus === "last") focusables().at(-1)?.focus();
+  };
+  const close = (refocus) => {
+    list.hidden = true;
+    button.setAttribute("aria-expanded", "false");
+    if (refocus) button.focus();
+  };
+  wrap.navClose = close;
+  button.addEventListener("click", () => (list.hidden ? open() : close()));
+  button.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); open("first"); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); open("last"); }
+    else if (e.key === "Escape" && !list.hidden) { e.preventDefault(); close(true); }
+  });
+  list.addEventListener("keydown", (e) => {
+    const all = focusables();
+    const i = all.indexOf(document.activeElement);
+    if (e.key === "ArrowDown") { e.preventDefault(); all[(i + 1) % all.length].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); all[(i - 1 + all.length) % all.length].focus(); }
+    else if (e.key === "Home") { e.preventDefault(); all[0].focus(); }
+    else if (e.key === "End") { e.preventDefault(); all.at(-1).focus(); }
+    else if (e.key === "Escape") { e.preventDefault(); close(true); }
+  });
+  // Tabbing out of the menu closes it. Not in the phone menu: there the lists open in place, and closing one as you
+  // press the next would move that button out from under your finger.
+  wrap.addEventListener("focusout", (e) => {
+    if (e.relatedTarget && !wrap.contains(e.relatedTarget) && !wrap.closest("header.site.nav-open")) close();
+  });
+  return wrap;
+}
+
+/** Close every open dropdown in the top menu (except `keep`). */
+function closeNavMenus(keep = null) {
+  document.querySelectorAll("header.site .nav-drop").forEach((d) => { if (d !== keep && d.navClose) d.navClose(); });
+}
+
+/** The ☰ button that shows the menu on phones. Added once; the dot on it means something is waiting for you. */
+let navWired = false;
+function navToggle(count) {
+  const header = document.querySelector("header.site");
+  const nav = header && header.querySelector("nav");
+  if (!header || !nav) return;
+  let btn = header.querySelector(".nav-toggle");
+  if (!btn) {
+    btn = el("button", { type: "button", class: "nav-toggle", "aria-controls": nav.id, "aria-expanded": "false", "aria-label": "Menu" },
+      el("span", { class: "bars", "aria-hidden": "true" }, "☰"), el("span", { class: "nav-toggle-dot", hidden: true }));
+    btn.addEventListener("click", () => {
+      const open = !header.classList.contains("nav-open");
+      header.classList.toggle("nav-open", open);
+      btn.setAttribute("aria-expanded", String(open));
+      btn.querySelector(".bars").textContent = open ? "✕" : "☰";
+      if (!open) closeNavMenus();
+    });
+    nav.before(btn);
+  }
+  btn.querySelector(".nav-toggle-dot").hidden = !count;
+  btn.setAttribute("aria-label", count ? `Menu, ${count} waiting` : "Menu");
+  if (navWired) return;
+  navWired = true;
+  // A click or tap anywhere outside a dropdown closes it.
+  document.addEventListener("click", (e) => {
+    const inside = e.target.closest && e.target.closest("header.site .nav-drop");
+    closeNavMenus(inside || null);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented || !header.classList.contains("nav-open") || document.querySelector("header.site .nav-drop-menu:not([hidden])")) return;
+    btn.click();
+    btn.focus();
+  });
 }
 
 /** The footer at the bottom of every page (added once, by renderNav). */
