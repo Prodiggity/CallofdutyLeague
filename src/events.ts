@@ -14,6 +14,7 @@ import { vetoSummary } from "./veto";
 import { listAnnouncements } from "./announcements";
 import { seriesForNewEvent, seriesInfo } from "./series";
 import { placements } from "./profiles";
+import { checkLater, checkMany, matchPlayerIds } from "./achievements";
 
 // Leagues: teams are split into one or more groups; every team plays every other team in its group
 // once, ranked in a standings table per group. A league can end with playoffs (single or double
@@ -1879,6 +1880,8 @@ export async function afterResult(c: Context<AppEnv>, event: EventRow, matchId: 
   await db.batch(statements);
   const fresh = await db.prepare("SELECT * FROM events WHERE id = ?").bind(event.id).first<EventRow>();
   if (fresh) await markReady(db, fresh);
+  // Players in the match may have unlocked achievements (wins, streaks, titles), now that who played is saved.
+  if (matchId !== null) checkLater(c, matchPlayerIds(db, matchId).then((ids) => checkMany(db, ids)));
 }
 
 /**

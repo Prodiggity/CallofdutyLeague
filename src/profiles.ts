@@ -75,7 +75,7 @@ interface MatchRow {
 }
 
 /** A spell on a team: from joined_at until left_at (null = still on it). */
-interface Stint {
+export interface Stint {
   team_id: number;
   joined_at: number;
   left_at: number | null;
@@ -117,6 +117,127 @@ export function placements(kind: string, championId: number | null, matches: Mat
     }
   }
   return out;
+}
+
+/** Every spell a player has had on a team: current teams plus their team history. */
+export async function playerStints(db: D1Database, userId: number): Promise<Stint[]> {
+  const [current, history] = await Promise.all([
+    db.prepare("SELECT team_id, joined_at FROM team_members WHERE user_id = ?").bind(userId).all<{ team_id: number; joined_at: number }>(),
+    db.prepare("SELECT team_id, joined_at, left_at FROM team_history WHERE user_id = ?").bind(userId).all<Stint>(),
+  ]);
+  return [...current.results.map((t) => ({ team_id: t.team_id, joined_at: t.joined_at, left_at: null })), ...history.results];
+}
+
+export interface CreditedMatch {
+  m: MatchRow & { event_name: string; kind: string; team_size: number; forfeit_team_id: number | null };
+  mine: number; // the team they played for
+  us: number; // maps won
+  them: number; // maps lost
+  won: boolean;
+}
+export interface Trophy {
+  event_id: number;
+  event_name: string;
+  kind: string;
+  team_size: number;
+  place: number;
+  at: number;
+}
+
+/**
+ * A player's finished league and tournament matches (newest first) and trophies, by the profile
+ * rules: matches saved with who played credit those players; tournaments with picks credit the
+ * picked players; older matches credit whoever was on the team at the time.
+ */
+export async function playerHistory(db: D1Database, userId: number, stints: Stint[]) {
+  // Tournaments record which players competed for each entry (event_players). In those events only
+  // the picked players get the record, maps and trophies; leagues and older events count everyone
+  // who was on the team at the time.
+  const picked = (
+    await db.prepare("SELECT event_id, team_id FROM event_players WHERE user_id = ?").bind(userId).all<{ event_id: number; team_id: number }>()
+  ).results;
+  const myPick = new Map(picked.map((r) => [r.event_id, r.team_id]));
+  const teamIds = [...new Set([...stints.map((s) => s.team_id), ...picked.map((r) => r.team_id)])];
+
+  // Matches count for a player if they were on that team when the result came in.
+  const record = { wins: 0, losses: 0, maps_won: 0, maps_lost: 0 };
+  const credited: CreditedMatch[] = [];
+  let trophies: Trophy[] = [];
+  if (!teamIds.length) return { credited, trophies, record };
+  const list = JSON.stringify(teamIds);
+  const rows = await db
+    .prepare(
+      `SELECT m.id, m.event_id, m.round, m.team1_id, m.team2_id, m.score1, m.score2, m.winner_id, m.is_bye, m.status, m.updated_at,
+              m.stage, m.bracket, m.label, m.forfeit_team_id, e.name AS event_name, e.kind, e.team_size
+         FROM matches m JOIN events e ON e.id = m.event_id
+        WHERE m.status = 'completed' AND m.is_bye = 0
+          AND (m.team1_id IN (SELECT value FROM json_each(?1)) OR m.team2_id IN (SELECT value FROM json_each(?1)))
+        ORDER BY m.updated_at DESC LIMIT 2000`,
+    )
+    .bind(list)
+    .all<CreditedMatch["m"]>();
+  const pickEvents = new Set(
+    (
+      await db
+        .prepare("SELECT DISTINCT event_id FROM event_players WHERE event_id IN (SELECT value FROM json_each(?))")
+        .bind(JSON.stringify([...new Set(rows.results.map((m) => m.event_id))]))
+        .all<{ event_id: number }>()
+    ).results.map((r) => r.event_id),
+  );
+  const creditedTeam = (eventId: number, teams: (number | null)[], at: number) => {
+    if (!pickEvents.has(eventId)) return teamAt(stints, teams, at);
+    const t = myPick.get(eventId);
+    return t !== undefined && teams.includes(t) ? t : null;
+  };
+  // Matches finished since match pages came in save exactly who played (subs included): those
+  // credit only the players saved. Older matches use the rules above.
+  const matchIds = JSON.stringify(rows.results.map((m) => m.id));
+  const [savedRows, mySaved] = await Promise.all([
+    db.prepare("SELECT DISTINCT match_id FROM match_players WHERE match_id IN (SELECT value FROM json_each(?))").bind(matchIds).all<{ match_id: number }>(),
+    db
+      .prepare("SELECT match_id, team_id FROM match_players WHERE user_id = ? AND match_id IN (SELECT value FROM json_each(?))")
+      .bind(userId, matchIds)
+      .all<{ match_id: number; team_id: number }>(),
+  ]);
+  const saved = new Set(savedRows.results.map((r) => r.match_id));
+  const playedFor = new Map(mySaved.results.map((r) => [r.match_id, r.team_id]));
+  for (const m of rows.results) {
+    const mine = saved.has(m.id) ? playedFor.get(m.id) ?? null : creditedTeam(m.event_id, [m.team1_id, m.team2_id], m.updated_at);
+    if (mine === null) continue;
+    const first = mine === m.team1_id;
+    const [us, them] = first ? [m.score1 ?? 0, m.score2 ?? 0] : [m.score2 ?? 0, m.score1 ?? 0];
+    const won = m.winner_id === mine;
+    record.wins += won ? 1 : 0;
+    record.losses += won ? 0 : 1;
+    record.maps_won += us;
+    record.maps_lost += them;
+    credited.push({ m, mine, us, them, won });
+  }
+
+  // Trophies: finished events where the player's team placed, counted if they were on it at the end.
+  const eventIds = [...new Set(rows.results.map((m) => m.event_id))];
+  if (eventIds.length) {
+    const evs = await db
+      .prepare(
+        `SELECT e.id, e.name, e.kind, e.team_size, e.champion_id FROM events e
+          WHERE e.status = 'completed' AND e.id IN (SELECT value FROM json_each(?))`,
+      )
+      .bind(JSON.stringify(eventIds))
+      .all<{ id: number; name: string; kind: string; team_size: number; champion_id: number | null }>();
+    for (const e of evs.results) {
+      const all = await db
+        .prepare("SELECT id, event_id, round, team1_id, team2_id, score1, score2, winner_id, is_bye, status, updated_at, stage, bracket, label FROM matches WHERE event_id = ?")
+        .bind(e.id)
+        .all<MatchRow>();
+      const finishedAt = Math.max(...all.results.map((m) => m.updated_at));
+      for (const [teamId, place] of placements(e.kind, e.champion_id, all.results)) {
+        if (creditedTeam(e.id, [teamId], finishedAt) === null) continue;
+        trophies.push({ event_id: e.id, event_name: e.name, kind: e.kind, team_size: e.team_size, place, at: finishedAt });
+      }
+    }
+    trophies = trophies.sort((a, b) => a.place - b.place || b.at - a.at);
+  }
+  return { credited, trophies, record };
 }
 
 // ---- View a player's profile (public) ----
@@ -171,125 +292,37 @@ profiles.get("/players/:username", async (c) => {
     ...current.results.map((t) => ({ team_id: t.id, joined_at: t.joined_at, left_at: null })),
     ...history.results.map((h) => ({ team_id: h.team_id, joined_at: h.joined_at, left_at: h.left_at })),
   ];
-  // Tournaments record which players competed for each entry (event_players). In those events only
-  // the picked players get the record, maps and trophies; leagues and older events count everyone
-  // who was on the team at the time.
-  const picked = (
-    await db.prepare("SELECT event_id, team_id FROM event_players WHERE user_id = ?").bind(p.id).all<{ event_id: number; team_id: number }>()
-  ).results;
-  const myPick = new Map(picked.map((r) => [r.event_id, r.team_id]));
-  const teamIds = [...new Set([...stints.map((s) => s.team_id), ...picked.map((r) => r.team_id)])];
-
-  // Matches count for a player if they were on that team when the result came in.
-  let record = { wins: 0, losses: 0, maps_won: 0, maps_lost: 0 };
-  let recent: unknown[] = [];
-  let recentTotal = 0;
+  const { credited, trophies, record } = await playerHistory(db, p.id, stints);
   // Recent matches are paged: ?per=5|10|25|50 (default 5) and ?page=1, 2, ...
   const per = PER_PAGE.includes(Number(c.req.query("per"))) ? Number(c.req.query("per")) : PER_PAGE[0];
   const page = Math.max(1, Math.floor(Number(c.req.query("page")) || 1));
-  let trophies: unknown[] = [];
-  if (teamIds.length) {
-    const list = JSON.stringify(teamIds);
-    const rows = await db
-      .prepare(
-        `SELECT m.id, m.event_id, m.round, m.team1_id, m.team2_id, m.score1, m.score2, m.winner_id, m.is_bye, m.status, m.updated_at,
-                m.stage, m.bracket, m.label, e.name AS event_name, e.kind
-           FROM matches m JOIN events e ON e.id = m.event_id
-          WHERE m.status = 'completed' AND m.is_bye = 0
-            AND (m.team1_id IN (SELECT value FROM json_each(?1)) OR m.team2_id IN (SELECT value FROM json_each(?1)))
-          ORDER BY m.updated_at DESC LIMIT 2000`,
-      )
-      .bind(list)
-      .all<MatchRow & { event_name: string; kind: string }>();
-    const pickEvents = new Set(
-      (
-        await db
-          .prepare("SELECT DISTINCT event_id FROM event_players WHERE event_id IN (SELECT value FROM json_each(?))")
-          .bind(JSON.stringify([...new Set(rows.results.map((m) => m.event_id))]))
-          .all<{ event_id: number }>()
-      ).results.map((r) => r.event_id),
-    );
-    const creditedTeam = (eventId: number, teams: (number | null)[], at: number) => {
-      if (!pickEvents.has(eventId)) return teamAt(stints, teams, at);
-      const t = myPick.get(eventId);
-      return t !== undefined && teams.includes(t) ? t : null;
-    };
-    // Matches finished since match pages came in save exactly who played (subs included): those
-    // credit only the players saved. Older matches use the rules above.
-    const matchIds = JSON.stringify(rows.results.map((m) => m.id));
-    const [savedRows, mySaved] = await Promise.all([
-      db.prepare("SELECT DISTINCT match_id FROM match_players WHERE match_id IN (SELECT value FROM json_each(?))").bind(matchIds).all<{ match_id: number }>(),
-      db
-        .prepare("SELECT match_id, team_id FROM match_players WHERE user_id = ? AND match_id IN (SELECT value FROM json_each(?))")
-        .bind(p.id, matchIds)
-        .all<{ match_id: number; team_id: number }>(),
-    ]);
-    const saved = new Set(savedRows.results.map((r) => r.match_id));
-    const playedFor = new Map(mySaved.results.map((r) => [r.match_id, r.team_id]));
-    const credited = [];
-    for (const m of rows.results) {
-      const mine = saved.has(m.id) ? playedFor.get(m.id) ?? null : creditedTeam(m.event_id, [m.team1_id, m.team2_id], m.updated_at);
-      if (mine === null) continue;
-      const first = mine === m.team1_id;
-      const [us, them] = first ? [m.score1 ?? 0, m.score2 ?? 0] : [m.score2 ?? 0, m.score1 ?? 0];
-      const won = m.winner_id === mine;
-      record = {
-        wins: record.wins + (won ? 1 : 0),
-        losses: record.losses + (won ? 0 : 1),
-        maps_won: record.maps_won + us,
-        maps_lost: record.maps_lost + them,
-      };
-      credited.push({ m, mine, us, them, won });
-    }
-    const names = await db
-      .prepare(
-        `SELECT t.id, COALESCE(su.username, t.name) AS name, t.tag FROM teams t LEFT JOIN users su ON su.id = t.solo_user_id WHERE t.id IN (
-           SELECT team1_id FROM matches WHERE id IN (SELECT value FROM json_each(?1))
-           UNION SELECT team2_id FROM matches WHERE id IN (SELECT value FROM json_each(?1)))`,
-      )
-      .bind(JSON.stringify(credited.slice((page - 1) * per, page * per).map((x) => x.m.id)))
-      .all<{ id: number; name: string; tag: string }>();
-    const teamName = new Map(names.results.map((t) => [t.id, t]));
-    recentTotal = credited.length;
-    recent = credited.slice((page - 1) * per, page * per).map(({ m, mine, us, them, won }) => {
-      const opp = first(m, mine);
-      return {
-        match_id: m.id,
-        event_id: m.event_id,
-        event_name: m.event_name,
-        stage: m.label ?? (m.kind === "league" ? "League match" : null),
-        team: teamName.get(mine) ?? null,
-        opponent: opp ? teamName.get(opp) ?? null : null,
-        score: `${us}-${them}`,
-        won,
-        at: m.updated_at,
-      };
-    });
-
-    // Trophies: finished events where the player's team placed, counted if they were on it at the end.
-    const eventIds = [...new Set(rows.results.map((m) => m.event_id))];
-    if (eventIds.length) {
-      const evs = await db
+  const pageRows = credited.slice((page - 1) * per, page * per);
+  const names = pageRows.length
+    ? await db
         .prepare(
-          `SELECT e.id, e.name, e.kind, e.champion_id FROM events e
-            WHERE e.status = 'completed' AND e.id IN (SELECT value FROM json_each(?))`,
+          `SELECT t.id, COALESCE(su.username, t.name) AS name, t.tag FROM teams t LEFT JOIN users su ON su.id = t.solo_user_id WHERE t.id IN (
+             SELECT team1_id FROM matches WHERE id IN (SELECT value FROM json_each(?1))
+             UNION SELECT team2_id FROM matches WHERE id IN (SELECT value FROM json_each(?1)))`,
         )
-        .bind(JSON.stringify(eventIds))
-        .all<{ id: number; name: string; kind: string; champion_id: number | null }>();
-      for (const e of evs.results) {
-        const all = await db
-          .prepare("SELECT id, event_id, round, team1_id, team2_id, score1, score2, winner_id, is_bye, status, updated_at, stage, bracket, label FROM matches WHERE event_id = ?")
-          .bind(e.id)
-          .all<MatchRow>();
-        const finishedAt = Math.max(...all.results.map((m) => m.updated_at));
-        for (const [teamId, place] of placements(e.kind, e.champion_id, all.results)) {
-          if (creditedTeam(e.id, [teamId], finishedAt) === null) continue;
-          trophies.push({ event_id: e.id, event_name: e.name, kind: e.kind, place, at: finishedAt });
-        }
-      }
-      trophies = (trophies as { place: number; at: number }[]).sort((a, b) => a.place - b.place || b.at - a.at);
-    }
-  }
+        .bind(JSON.stringify(pageRows.map((x) => x.m.id)))
+        .all<{ id: number; name: string; tag: string }>()
+    : { results: [] };
+  const teamName = new Map(names.results.map((t) => [t.id, t]));
+  const recentTotal = credited.length;
+  const recent = pageRows.map(({ m, mine, us, them, won }) => {
+    const opp = m.team1_id === mine ? m.team2_id : m.team1_id;
+    return {
+      match_id: m.id,
+      event_id: m.event_id,
+      event_name: m.event_name,
+      stage: m.label ?? (m.kind === "league" ? "League match" : null),
+      team: teamName.get(mine) ?? null,
+      opponent: opp ? teamName.get(opp) ?? null : null,
+      score: `${us}-${them}`,
+      won,
+      at: m.updated_at,
+    };
+  });
 
   // Events their teams are in (for tournaments, only the ones they were picked to play), plus 1v1s.
   const active = (
@@ -373,10 +406,6 @@ profiles.get("/players/:username", async (c) => {
       friend: viewer && viewer.id !== p.id ? await friendState(db, viewer.id, p.id) : null,
     },
   });
-
-  function first(m: MatchRow, mine: number) {
-    return m.team1_id === mine ? m.team2_id : m.team1_id;
-  }
 });
 
 // ---- Your own profile details, for the Settings page ----
