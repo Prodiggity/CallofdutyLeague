@@ -488,3 +488,29 @@ function twitchPlayer(channel, { autoplay = false } = {}) {
   return el("div", { class: "twitch-frame" },
     el("iframe", { src, title: `${channel} on Twitch`, allowfullscreen: true, loading: "lazy", referrerpolicy: "strict-origin-when-cross-origin" }));
 }
+
+/**
+ * Paging controls for a match history list: "Show [5] per page" (5, 10, 25 or 50, remembered in this
+ * browser under storeKey) and Previous / Page x of y / Next. onChange(page, per) loads that page.
+ */
+const PER_PAGE_OPTIONS = [5, 10, 25, 50];
+function savedPerPage(storeKey) {
+  let n = 5;
+  try { n = Number(localStorage.getItem(storeKey)) || 5; } catch { /* storage blocked */ }
+  return PER_PAGE_OPTIONS.includes(n) ? n : 5;
+}
+function pager({ total, page, per, storeKey, onChange }) {
+  const pages = Math.max(1, Math.ceil(total / per));
+  const select = el("select", { "aria-label": "Matches per page", onchange: () => {
+    const n = Number(select.value);
+    try { localStorage.setItem(storeKey, String(n)); } catch { /* storage blocked */ }
+    onChange(1, n);
+  } }, ...PER_PAGE_OPTIONS.map((n) => el("option", { value: n, selected: n === per }, String(n))));
+  return el("div", { class: "pager" },
+    el("label", { class: "pager-per" }, "Show ", select, " per page"),
+    total > per ? el("div", { class: "pager-pages" },
+      el("button", { type: "button", class: "small secondary", disabled: page <= 1, onclick: () => onChange(page - 1, per) }, "‹ Previous"),
+      el("span", { class: "muted small" }, `Page ${page} of ${pages}`),
+      el("button", { type: "button", class: "small secondary", disabled: page >= pages, onclick: () => onChange(page + 1, per) }, "Next ›")) : null,
+    el("span", { class: "muted small pager-count" }, `${total} match${total === 1 ? "" : "es"}`));
+}

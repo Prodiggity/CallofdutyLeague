@@ -3,6 +3,7 @@ import type { Context } from "hono";
 import { REQUIRE_ACTIVISION_ID, bannedMessage, isBanned, verificationProblem } from "./auth";
 import { parseWebhook, sendWebhook, webhookSummary } from "./discord";
 import { can, notifyStaff } from "./perms";
+import { PER_PAGE } from "./profiles";
 import { MODE_NAMES, SIDES, applyVeto, buildVeto, vetoState, type Veto } from "./veto";
 import type { AppEnv, Env, User } from "./types";
 import { fail, readJson } from "./util";
@@ -547,14 +548,18 @@ eights.get("/8s/players/:username", async (c) => {
         WHERE e.wins + e.losses > 0 AND (x.banned_until IS NULL OR x.banned_until <= ?) AND e.rating > ?`,
     )
     .bind(Date.now(), p.rating).first<{ n: number }>();
+  // Paged: ?per=5|10|25|50 (default 5) and ?page=1, 2, ...
+  const per = PER_PAGE.includes(Number(c.req.query("per"))) ? Number(c.req.query("per")) : PER_PAGE[0];
+  const page = Math.max(1, Math.floor(Number(c.req.query("page")) || 1));
   const recent = (await db
     .prepare(
       `SELECT m.id, m.score_a, m.score_b, m.winner, m.finished_at, p.side, p.rating_change FROM eights_match_players p
-         JOIN eights_matches m ON m.id = p.match_id WHERE p.user_id = ? AND m.status = 'completed' ORDER BY m.finished_at DESC LIMIT 10`,
+         JOIN eights_matches m ON m.id = p.match_id WHERE p.user_id = ? AND m.status = 'completed' ORDER BY m.finished_at DESC, m.id DESC LIMIT ? OFFSET ?`,
     )
-    .bind(u.id).all<{ id: number; score_a: number; score_b: number; winner: Side; finished_at: number; side: Side; rating_change: number | null }>()).results;
+    .bind(u.id, per, (page - 1) * per).all<{ id: number; score_a: number; score_b: number; winner: Side; finished_at: number; side: Side; rating_change: number | null }>()).results;
   return c.json({
     player: { ...p, rank: rank?.n ?? null },
+    total: p.wins + p.losses,
     recent: recent.map((m) => ({
       id: m.id, won: m.side === m.winner, at: m.finished_at, rating_change: m.rating_change,
       score: m.side === "A" ? `${m.score_a}-${m.score_b}` : `${m.score_b}-${m.score_a}`,

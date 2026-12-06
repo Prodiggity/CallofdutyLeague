@@ -724,3 +724,10 @@ main.has-banners .home-banners { grid-area: banners; }
   .q-slots { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .teams-2 { grid-template-columns: 1fr; }
 }
+
+/* Paging under match history tables (profiles). */
+.pager { display: flex; align-items: center; gap: 12px 18px; flex-wrap: wrap; margin-top: 12px; }
+.pager-per { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 0.85rem; color: var(--muted); }
+.pager-per select { width: auto; padding: 4px 8px; }
+.pager-pages { display: flex; align-items: center; gap: 8px; }
+.pager-count { margin-left: auto; }
