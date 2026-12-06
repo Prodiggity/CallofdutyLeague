@@ -91,7 +91,7 @@
       </div>
       <div class="card">
         <h2>8s Discord channel</h2>
-        <p class="muted small">Paste a Discord webhook for your 8s channel. Pops post there and @mention the 8 players who linked Discord, plus teams and results. Players also get pop DMs from the bot either way.</p>
+        <p class="muted small">Pick a channel in your Discord server (or paste a webhook). Pops post there and @mention the 8 players who linked Discord, plus teams and results. Players also get pop DMs from the bot either way.</p>
         <div id="hook"></div>
       </div>
       <div class="card">
@@ -269,8 +269,12 @@
       $("s-bo").replaceChildren(...manage.best_ofs.map((b) => el("option", { value: b, selected: b === manage.settings.best_of }, `Best of ${b}`)));
       const h = manage.webhook;
       const input = el("input", { type: "url", placeholder: "https://discord.com/api/webhooks/…", "aria-label": "Discord webhook URL" });
+      const picker = el("div", { class: "discord-picker" });
+      discordChannelPicker(picker, { onPick: (pick) => api("/8s/webhook", { method: "PUT", body: pick }).then(() => { $("page-notice").textContent = "8s channel saved. The bot posted a welcome message there."; return loadManage(); }) });
       $("hook").replaceChildren(
-        h.set ? el("p", {}, el("span", { class: "pill open", style: "margin-left:0" }, "On"), ` Posting to webhook …${h.id_end}`) : el("p", { class: "muted" }, "No 8s channel yet."),
+        el("p", {}, discordTargetText(h, "No 8s channel yet.")),
+        picker,
+        el("h3", { class: "webhook-title" }, "Or paste a webhook link"),
         el("div", { class: "row" }, input,
           el("button", { type: "button", onclick: () => act(() => api("/8s/webhook", { method: "PUT", body: { url: input.value } }), "8s channel saved. A welcome message was posted there.").then(loadManage) }, h.set ? "Replace" : "Save"),
           h.set ? el("button", { type: "button", class: "secondary", onclick: () => act(() => api("/8s/webhook", { method: "DELETE" }), "8s channel removed.").then(loadManage) }, "Remove") : null));

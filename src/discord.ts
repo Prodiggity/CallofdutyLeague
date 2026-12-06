@@ -142,6 +142,33 @@ async function post(url: string, body: unknown, auth?: string): Promise<Sent> {
   }
 }
 
+// ---- Bot channels: a channel picked from a list, posted in by the site's bot (no webhook needed) ----
+
+/** "ch:<server id>:<channel id>|<label>" -> its parts, or null for a webhook. */
+export function botChannel(target: string | null) {
+  const m = /^ch:(\d{15,25}):(\d{15,25})(?:\|([\s\S]*))?$/.exec(target ?? "");
+  return m ? { guild: m[1], channel: m[2], label: m[3] ?? "" } : null;
+}
+export const botChannelValue = (guild: string, channel: string, label: string) => `ch:${guild}:${channel}|${label.slice(0, 120)}`;
+
+/** Posts one message in a channel as the site's bot. 403/404 (bot removed, no access, channel gone) counts as gone. */
+export async function sendChannel(env: Env, channel: string, message: string, link: string, origin: string, mentions: string[] = []): Promise<Sent> {
+  if (!env.DISCORD_BOT_TOKEN) return { ok: false, retry: false, gone: false, status: 0 };
+  const sent = await post(`${api(env)}/channels/${channel}/messages`, {
+    content: mentions.length ? mentions.map((id) => `<@${id}>`).join(" ") : undefined,
+    embeds: [embed(message, link, origin)],
+    allowed_mentions: { parse: [], users: mentions.slice(0, 100) },
+  }, `Bot ${env.DISCORD_BOT_TOKEN}`);
+  if (!sent.ok && (sent.status === 403 || sent.status === 404)) return { ...sent, gone: true };
+  return sent;
+}
+
+/** Posts through whichever a target is: a bot channel or a webhook. */
+export function sendTarget(env: Env, target: string, message: string, link: string, origin: string, mentions: string[] = []) {
+  const ch = botChannel(target);
+  return ch ? sendChannel(env, ch.channel, message, link, origin, mentions) : sendWebhook(env, target, message, link, origin, mentions);
+}
+
 /** Posts one message through a channel webhook, @mentioning the given Discord user ids. */
 export function sendWebhook(env: Env, hook: string, message: string, link: string, origin: string, mentions: string[] = []) {
   return post(webhookUrl(env, hook), {
@@ -232,7 +259,7 @@ async function flushOutbox(env: Env, origin: string) {
       const mentions = !row.mention || !row.event_id ? [] : (await db
         .prepare("SELECT u.discord_id FROM eights_match_players p JOIN users u ON u.id = p.user_id WHERE p.match_id = ? AND u.discord_id IS NOT NULL")
         .bind(row.event_id).all<{ discord_id: string }>()).results.map((x) => x.discord_id);
-      sent = await sendWebhook(env, hook.h, row.message, row.link, origin, mentions);
+      sent = await sendTarget(env, hook.h, row.message, row.link, origin, mentions);
       if (!sent.ok && sent.gone) await db.prepare("DELETE FROM app_state WHERE key = 'eights_webhook' AND value = ?").bind(hook.h).run();
     } else {
       const table = row.kind === "team" ? "teams" : "events";
@@ -241,8 +268,8 @@ async function flushOutbox(env: Env, origin: string) {
       const mentions = !row.mention ? []
         : row.kind === "team" ? await teamMentions(db, row.target_id, row.event_id)
         : await officialMentions(db, row.target_id);
-      sent = await sendWebhook(env, hook.h, row.message, row.link, origin, mentions);
-      // The webhook was deleted in Discord: stop using it and tell whoever set it up.
+      sent = await sendTarget(env, hook.h, row.message, row.link, origin, mentions);
+      // The webhook was deleted in Discord (or the bot lost the channel): stop using it and tell whoever set it up.
       if (!sent.ok && sent.gone) await webhookGone(db, row.kind, row.target_id, hook.h);
     }
     if (!sent.ok && sent.retry && row.tries < 3) retry.push(row.id);
@@ -260,27 +287,27 @@ async function webhookGone(db: D1Database, kind: "team" | "event", id: number, h
     .prepare(
       kind === "team"
         ? `INSERT INTO notifications (user_id, message, link, created_at)
-           SELECT owner_id, 'Discord alerts for ' || name || ' stopped: the webhook was deleted in Discord. Add a new one on the team''s Manage tab.', '/team?id=' || id || '#manage', ? FROM teams WHERE id = ?`
+           SELECT owner_id, 'Discord alerts for ' || name || ' stopped: the channel or webhook is gone, or the bot can''t post there any more. Set it up again on the team''s Manage tab.', '/team?id=' || id || '#manage', ? FROM teams WHERE id = ?`
         : `INSERT INTO notifications (user_id, event_id, message, link, created_at)
-           SELECT organizer_id, id, 'Discord alerts for ' || name || ' stopped: the webhook was deleted in Discord. Add a new one under Host tools.', '/event?id=' || id, ? FROM events WHERE id = ?`,
+           SELECT organizer_id, id, 'Discord alerts for ' || name || ' stopped: the channel or webhook is gone, or the bot can''t post there any more. Set it up again under Host tools.', '/event?id=' || id, ? FROM events WHERE id = ?`,
     )
     .bind(Date.now(), id)
     .run();
 }
 
-/** Sends new site notifications as DMs to linked players who have DMs on. */
+/** Sends new site notifications as DMs to linked players who have DMs on, and to their own alert channel if they picked one. */
 async function flushDms(env: Env, origin: string) {
   const db = env.DB;
   const cur = await db.prepare("SELECT value FROM app_state WHERE key = 'discord_dm_cursor'").first<{ value: string }>();
   if (!cur) return;
   const rows = await db
     .prepare(
-      `SELECT n.id, n.message, n.link, n.created_at, u.id AS user_id, u.discord_id, u.discord_channel, u.discord_dm
+      `SELECT n.id, n.message, n.link, n.created_at, u.id AS user_id, u.discord_id, u.discord_channel, u.discord_dm, u.discord_alert_channel
          FROM notifications n JOIN users u ON u.id = n.user_id
         WHERE n.id > ? ORDER BY n.id LIMIT 100`,
     )
     .bind(Number(cur.value))
-    .all<{ id: number; message: string; link: string; created_at: number; user_id: number; discord_id: string | null; discord_channel: string | null; discord_dm: number }>();
+    .all<{ id: number; message: string; link: string; created_at: number; user_id: number; discord_id: string | null; discord_channel: string | null; discord_dm: number; discord_alert_channel: string | null }>();
   if (!rows.results.length) return;
   // Move the cursor first (only if nobody else just did), so each notification is sent once.
   const last = rows.results[rows.results.length - 1].id;
@@ -291,8 +318,14 @@ async function flushDms(env: Env, origin: string) {
   if (!claim.meta.changes || !env.DISCORD_BOT_TOKEN) return;
   const now = Date.now();
   for (const n of rows.results) {
-    if (!n.discord_id || !n.discord_dm || now - n.created_at > STALE_MS) continue;
-    await sendDm(env, { id: n.user_id, discord_id: n.discord_id, discord_channel: n.discord_channel }, n.message, n.link, origin);
+    if (!n.discord_id || now - n.created_at > STALE_MS) continue;
+    if (n.discord_dm) await sendDm(env, { id: n.user_id, discord_id: n.discord_id, discord_channel: n.discord_channel }, n.message, n.link, origin);
+    // Their own alert channel (Settings > Discord), @mentioning them.
+    const ch = botChannel(n.discord_alert_channel);
+    if (ch) {
+      const sent = await sendChannel(env, ch.channel, n.message, n.link, origin, [n.discord_id]);
+      if (!sent.ok && sent.gone) await db.prepare("UPDATE users SET discord_alert_channel = NULL WHERE id = ? AND discord_alert_channel = ?").bind(n.user_id, n.discord_alert_channel).run();
+    }
   }
 }
 
@@ -321,9 +354,9 @@ discord.get("/discord/invite", (c) => c.json({ url: botInviteUrl(c.env) }));
 
 discord.get("/discord/me", async (c) => {
   const user = c.get("user")!;
-  const row = await c.env.DB.prepare("SELECT discord_id, discord_name, discord_dm, discord_msg FROM users WHERE id = ?")
+  const row = await c.env.DB.prepare("SELECT discord_id, discord_name, discord_dm, discord_msg, discord_alert_channel FROM users WHERE id = ?")
     .bind(user.id)
-    .first<{ discord_id: string | null; discord_name: string | null; discord_dm: number; discord_msg: number }>();
+    .first<{ discord_id: string | null; discord_name: string | null; discord_dm: number; discord_msg: number; discord_alert_channel: string | null }>();
   return c.json({
     can_link: linkConfigured(c.env),
     can_dm: !!c.env.DISCORD_BOT_TOKEN,
@@ -331,6 +364,7 @@ discord.get("/discord/me", async (c) => {
     dm: !!row?.discord_dm,
     msg: !!row?.discord_msg,
     bot_invite: botInviteUrl(c.env),
+    alert_channel: webhookSummary(row?.discord_alert_channel ?? null),
   });
 });
 
@@ -350,7 +384,8 @@ discord.get("/discord/link", async (c) => {
     response_type: "code",
     redirect_uri: redirectUri(c),
     // guilds.join lets the bot add them to the site's server, which it needs to DM them.
-    scope: c.env.DISCORD_GUILD_ID && c.env.DISCORD_BOT_TOKEN ? "identify guilds.join" : "identify",
+    // "guilds" lists their servers, so they can pick a channel in a server they manage.
+    scope: c.env.DISCORD_GUILD_ID && c.env.DISCORD_BOT_TOKEN ? "identify guilds guilds.join" : "identify guilds",
     state,
     prompt: "consent",
   });
@@ -394,6 +429,7 @@ discord.get("/discord/callback", async (c) => {
       .prepare("UPDATE users SET discord_id = ?, discord_name = ?, discord_channel = NULL WHERE id = ?")
       .bind(me.id, me.global_name && me.global_name !== me.username ? `${me.global_name} (@${me.username})` : `@${me.username}`, user.id)
       .run();
+    await saveManagedGuilds(db, user.id, access_token, c.env);
     // Add them to the site's Discord server so the bot can DM them (does nothing if they're already in).
     if (c.env.DISCORD_GUILD_ID && c.env.DISCORD_BOT_TOKEN) {
       await fetch(`${api(c.env)}/guilds/${c.env.DISCORD_GUILD_ID}/members/${me.id}`, {
@@ -418,7 +454,11 @@ discord.put("/discord/me", async (c) => {
 });
 
 discord.delete("/discord/me", async (c) => {
-  await c.env.DB.prepare("UPDATE users SET discord_id = NULL, discord_name = NULL, discord_channel = NULL WHERE id = ?").bind(c.get("user")!.id).run();
+  const id = c.get("user")!.id;
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE users SET discord_id = NULL, discord_name = NULL, discord_channel = NULL, discord_alert_channel = NULL WHERE id = ?").bind(id),
+    c.env.DB.prepare("DELETE FROM discord_user_guilds WHERE user_id = ?").bind(id),
+  ]);
   return c.json({ ok: true });
 });
 
@@ -441,7 +481,12 @@ discord.post("/discord/me/test", async (c) => {
 // ---- Team and event channel webhooks ----
 
 /** The bits of a webhook that are safe to show back: never the token. */
-export const webhookSummary = (hook: string | null) => (hook ? { set: true, id_end: hook.split("/")[0].slice(-4) } : { set: false });
+export const webhookSummary = (hook: string | null) => {
+  if (!hook) return { set: false };
+  const ch = botChannel(hook);
+  if (ch) return { set: true, kind: "channel", label: ch.label, guild_id: ch.guild, channel_id: ch.channel };
+  return { set: true, kind: "webhook", id_end: hook.split("/")[0].slice(-4) };
+};
 
 async function webhookTarget(c: Context<AppEnv>, kind: "team" | "event") {
   const id = Number(c.req.param("id"));
@@ -477,7 +522,18 @@ for (const kind of ["team", "event"] as const) {
   discord.put(base, async (c) => {
     const t = await webhookTarget(c, kind);
     if (t instanceof Response) return t;
-    const hook = parseWebhook((await readJson(c)).url);
+    const body = await readJson(c);
+    // A channel picked from the list (the bot posts there), or a pasted webhook.
+    if (body.channel_id !== undefined) {
+      const value = await pickChannel(c, body, kind === "team"
+        ? `Discord alerts are on for **${t.name}**. Match-ready pings, match times, no-show reports and check-in reminders will post here. Players who link Discord in Settings get @mentioned.`
+        : `Discord alerts are on for **${t.name}**. Check-in, announcements, disputed scores and no-show disputes will post here.`,
+        kind === "team" ? `/team?id=${t.id}` : `/event?id=${t.id}`);
+      if (value instanceof Response) return value;
+      await c.env.DB.prepare(`UPDATE ${table} SET discord_webhook = ? WHERE id = ?`).bind(value, t.id).run();
+      return c.json({ webhook: webhookSummary(value) });
+    }
+    const hook = parseWebhook(body.url);
     if (!hook) return fail(c, 400, "That isn't a Discord webhook link. In Discord: channel settings, Integrations, Webhooks, New Webhook, Copy Webhook URL.");
     const origin = new URL(c.req.url).origin;
     const sent = await sendWebhook(c.env, hook, kind === "team"
@@ -503,11 +559,133 @@ for (const kind of ["team", "event"] as const) {
     if (!t.hook) return fail(c, 409, "Add a webhook first.");
     const db = c.env.DB;
     const mentions = kind === "team" ? await teamMentions(db, t.id, null) : await officialMentions(db, t.id);
-    const sent = await sendWebhook(c.env, t.hook, `Test alert for **${t.name}**. Everything's working.`, kind === "team" ? `/team?id=${t.id}` : `/event?id=${t.id}`, new URL(c.req.url).origin, mentions);
+    const sent = await sendTarget(c.env, t.hook, `Test alert for **${t.name}**. Everything's working.`, kind === "team" ? `/team?id=${t.id}` : `/event?id=${t.id}`, new URL(c.req.url).origin, mentions);
     if (!sent.ok) {
       if (sent.gone) await db.prepare(`UPDATE ${table} SET discord_webhook = NULL WHERE id = ?`).bind(t.id).run();
-      return fail(c, 502, sent.gone ? "That webhook was deleted in Discord. Add a new one." : "Discord didn't accept the message. Try again in a minute.");
+      return fail(c, 502, sent.gone ? "That channel or webhook is gone, or the bot can't post there any more. Set it up again." : "Discord didn't accept the message. Try again in a minute.");
     }
     return c.json({ ok: true, mentioned: mentions.length });
   });
 }
+
+// ---- Picking a channel for the bot to post in ----
+//
+// When a player connects Discord, the servers they can manage (Manage Server or Administrator) are
+// saved. Any of those that also have the site's bot can be picked from a list, then a text channel
+// in it. Players use it for their own alerts (Settings > Discord); team owners, hosts and 8s staff
+// use it for team, event and 8s alerts instead of pasting a webhook.
+
+const MANAGE_GUILD = 0x20n;
+const ADMINISTRATOR = 0x8n;
+
+/** Saves the servers a player can manage, from their Discord login (needs the "guilds" scope). */
+export async function saveManagedGuilds(db: D1Database, userId: number, accessToken: string, env: Env) {
+  try {
+    const res = await fetch(`${api(env)}/users/@me/guilds`, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (!res.ok) return;
+    const guilds = (await res.json()) as { id: string; name: string; owner?: boolean; permissions?: string }[];
+    const managed = guilds.filter((g) => {
+      const p = BigInt(g.permissions ?? "0");
+      return g.owner || (p & MANAGE_GUILD) !== 0n || (p & ADMINISTRATOR) !== 0n;
+    });
+    const now = Date.now();
+    await db.batch([
+      db.prepare("DELETE FROM discord_user_guilds WHERE user_id = ?").bind(userId),
+      ...managed.slice(0, 200).map((g) => db.prepare("INSERT INTO discord_user_guilds (user_id, guild_id, name, saved_at) VALUES (?, ?, ?, ?)").bind(userId, g.id, g.name.slice(0, 100), now)),
+    ]);
+  } catch {
+    // Not fatal: they can reconnect to load their servers.
+  }
+}
+
+/** Server ids the site's bot is in. */
+async function botGuildIds(env: Env): Promise<Set<string> | null> {
+  if (!env.DISCORD_BOT_TOKEN) return null;
+  try {
+    const res = await fetch(`${api(env)}/users/@me/guilds?limit=200`, { headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` } });
+    if (!res.ok) return null;
+    return new Set(((await res.json()) as { id: string }[]).map((g) => g.id));
+  } catch {
+    return null;
+  }
+}
+
+/** Text and announcement channels in a server, as the bot sees them, in Discord's order. */
+async function guildChannels(env: Env, guildId: string): Promise<{ id: string; name: string }[] | null> {
+  try {
+    const res = await fetch(`${api(env)}/guilds/${guildId}/channels`, { headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` } });
+    if (!res.ok) return null;
+    const list = (await res.json()) as { id: string; name: string; type: number; position?: number }[];
+    return list.filter((ch) => ch.type === 0 || ch.type === 5).sort((a, b) => (a.position ?? 0) - (b.position ?? 0)).map((ch) => ({ id: ch.id, name: ch.name }));
+  } catch {
+    return null;
+  }
+}
+
+/** Servers this player manages that have the bot. */
+discord.get("/discord/servers", async (c) => {
+  const user = c.get("user")!;
+  const db = c.env.DB;
+  const linked = await db.prepare("SELECT discord_id FROM users WHERE id = ?").bind(user.id).first<{ discord_id: string | null }>();
+  const saved = (await db.prepare("SELECT guild_id AS id, name FROM discord_user_guilds WHERE user_id = ? ORDER BY name COLLATE NOCASE").bind(user.id).all<{ id: string; name: string }>()).results;
+  const bot = await botGuildIds(c.env);
+  return c.json({
+    linked: !!linked?.discord_id,
+    // Linked before servers were saved: they need to connect again once to load them.
+    needs_reconnect: !!linked?.discord_id && saved.length === 0,
+    bot_ready: !!bot,
+    servers: bot ? saved.filter((g) => bot.has(g.id)) : [],
+    managed_without_bot: bot ? saved.filter((g) => !bot.has(g.id)).length : 0,
+    bot_invite: botInviteUrl(c.env),
+  });
+});
+
+discord.get("/discord/servers/:guild{[0-9]{15,25}}/channels", async (c) => {
+  const user = c.get("user")!;
+  const guild = c.req.param("guild");
+  const mine = await c.env.DB.prepare("SELECT name FROM discord_user_guilds WHERE user_id = ? AND guild_id = ?").bind(user.id, guild).first();
+  if (!mine) return fail(c, 403, "You can only pick channels in servers you manage.");
+  if (!c.env.DISCORD_BOT_TOKEN) return fail(c, 409, "The site's bot isn't set up.");
+  const list = await guildChannels(c.env, guild);
+  if (!list) return fail(c, 502, "Discord didn't list that server's channels. Make sure the bot is still in it.");
+  return c.json({ channels: list });
+});
+
+/**
+ * Checks a picked server and channel (the player manages the server, the bot is in it, the channel
+ * is a text channel there) and posts a welcome message as the bot. Returns the value to save, or an error Response.
+ */
+export async function pickChannel(c: Context<AppEnv>, body: Record<string, unknown>, welcome: string, link: string): Promise<string | Response> {
+  const user = c.get("user")!;
+  const guild = String(body.guild_id ?? "");
+  const channel = String(body.channel_id ?? "");
+  if (!/^\d{15,25}$/.test(guild) || !/^\d{15,25}$/.test(channel)) return fail(c, 400, "Pick a server and a channel.");
+  if (!c.env.DISCORD_BOT_TOKEN) return fail(c, 409, "The site's bot isn't set up.");
+  const g = await c.env.DB.prepare("SELECT name FROM discord_user_guilds WHERE user_id = ? AND guild_id = ?").bind(user.id, guild).first<{ name: string }>();
+  if (!g) return fail(c, 403, "You can only pick channels in servers you manage (Manage Server permission). Reconnect Discord in Settings if you got it recently.");
+  const list = await guildChannels(c.env, guild);
+  const ch = list?.find((x) => x.id === channel);
+  if (!ch) return fail(c, 400, "That channel isn't in that server, or the bot can't see it.");
+  const sent = await sendChannel(c.env, channel, welcome, link, new URL(c.req.url).origin);
+  if (!sent.ok)
+    return fail(c, 400, sent.status === 403
+      ? `The bot can't post in #${ch.name}. In Discord, give the bot (or its role) View Channel and Send Messages there, then try again.`
+      : "Discord didn't accept a test message. Try again in a minute.");
+  return botChannelValue(guild, channel, `${g.name} #${ch.name}`);
+}
+
+// A player's own alert channel: their notifications post there (@mentioning them) as well as any DMs.
+discord.put("/discord/me/channel", async (c) => {
+  const user = c.get("user")!;
+  const row = await c.env.DB.prepare("SELECT discord_id FROM users WHERE id = ?").bind(user.id).first<{ discord_id: string | null }>();
+  if (!row?.discord_id) return fail(c, 409, "Connect your Discord account first.");
+  const value = await pickChannel(c, await readJson(c), `${user.username}'s site alerts will post in this channel.`, "/dashboard");
+  if (value instanceof Response) return value;
+  await c.env.DB.prepare("UPDATE users SET discord_alert_channel = ? WHERE id = ?").bind(value, user.id).run();
+  return c.json({ channel: webhookSummary(value) });
+});
+
+discord.delete("/discord/me/channel", async (c) => {
+  await c.env.DB.prepare("UPDATE users SET discord_alert_channel = NULL WHERE id = ?").bind(c.get("user")!.id).run();
+  return c.json({ channel: webhookSummary(null) });
+});

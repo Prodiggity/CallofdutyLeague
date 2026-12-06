@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { REQUIRE_ACTIVISION_ID, bannedMessage, isBanned, verificationProblem } from "./auth";
-import { parseWebhook, sendWebhook, webhookSummary } from "./discord";
+import { parseWebhook, pickChannel, sendWebhook, webhookSummary } from "./discord";
 import { can, notifyStaff } from "./perms";
 import { PER_PAGE } from "./profiles";
 import { MODE_NAMES, SIDES, applyVeto, buildVeto, vetoState, type Veto } from "./veto";
@@ -922,7 +922,15 @@ eights.delete("/8s/penalties/:id{[0-9]+}", async (c) => {
 eights.put("/8s/webhook", async (c) => {
   const user = staffOnly(c);
   if (user instanceof Response) return user;
-  const hook = parseWebhook((await readJson(c)).url);
+  const body = await readJson(c);
+  // A channel picked from the list (the site's bot posts there), or a pasted webhook.
+  if (body.channel_id !== undefined) {
+    const value = await pickChannel(c, body, "8s alerts are on for this channel. Queue pops (with @mentions for linked players), teams and results will post here.", "/8s");
+    if (value instanceof Response) return value;
+    await c.env.DB.prepare("INSERT INTO app_state (key, value) VALUES ('eights_webhook', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1").bind(value).run();
+    return c.json({ webhook: webhookSummary(value) });
+  }
+  const hook = parseWebhook(body.url);
   if (!hook) return fail(c, 400, "That isn't a Discord webhook link. In Discord: channel settings, Integrations, Webhooks, New Webhook, Copy Webhook URL.");
   const sent = await sendWebhook(c.env, hook, "8s alerts are on for this channel. Queue pops (with @mentions for linked players), teams and results will post here.", "/8s", new URL(c.req.url).origin);
   if (!sent.ok) return fail(c, 400, sent.gone ? "Discord says that webhook doesn't exist. Copy the webhook URL again." : "Discord didn't accept a test message. Check the link and try again.");

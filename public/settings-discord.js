@@ -38,11 +38,23 @@
     } else {
       parts.push(el("p", { class: "muted small" }, "Connecting Discord accounts isn't switched on for this site yet. Team owners and hosts can still send alerts to a Discord channel from the team page and the event page."));
     }
+    // Your own alert channel: everything you'd get as a DM also posts in a channel of your server, @mentioning you.
+    let picker = null;
+    if (d.linked && d.can_dm) {
+      picker = el("div", { class: "discord-picker" });
+      parts.push(el("div", { class: "alert-channel" },
+        el("h3", {}, "Post my alerts in a channel"),
+        el("p", { class: "muted small" }, "Have our bot in a server you manage? Pick a channel and your site alerts (8s pops, match ready, invites and the rest) post there too, @mentioning you."),
+        el("p", {}, discordTargetText(d.alert_channel, "Not set.")),
+        d.alert_channel && d.alert_channel.set ? el("button", { type: "button", class: "small secondary", onclick: () => act(() => api("/discord/me/channel", { method: "DELETE" }), "Alert channel removed.") }, "Stop posting in that channel") : null,
+        picker));
+    }
     if (d.bot_invite) parts.push(el("div", { class: "bot-invite" },
       el("h3", {}, "Add our bot to your server"),
-      el("p", { class: "muted small" }, "Run a team or community Discord? Add the site's bot so your members can get their alerts as Discord DMs without joining the site's server. It only sends DMs to players who connect Discord here; it doesn't post in your channels."),
+      el("p", { class: "muted small" }, "Run a team or community Discord? Add the site's bot so your members can get their alerts as Discord DMs without joining the site's server. Then you can pick a channel in it for your alerts here, or for your team's, event's or 8s alerts."),
       el("a", { class: "button small secondary", href: d.bot_invite, target: "_blank", rel: "noopener" }, "Add our bot to your Discord server")));
     body.replaceChildren(...parts);
+    if (picker) discordChannelPicker(picker, { onPick: (pick) => act(() => api("/discord/me/channel", { method: "PUT", body: pick }), "Saved. The bot posted a test message in that channel.") });
   }
 
   async function act(fn, done) {
