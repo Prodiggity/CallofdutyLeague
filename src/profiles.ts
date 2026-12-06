@@ -5,6 +5,9 @@ import { isLive } from "./twitch";
 import type { AppEnv } from "./types";
 import { fail, readJson } from "./util";
 
+/** Page sizes for match history lists (profiles, and 8s history in eights.ts). */
+export const PER_PAGE = [5, 10, 25, 50];
+
 // Public player profiles (/player?u=<username>): anyone can view them, logged in or not.
 // Email addresses and ban reasons are never shown here.
 
@@ -180,6 +183,10 @@ profiles.get("/players/:username", async (c) => {
   // Matches count for a player if they were on that team when the result came in.
   let record = { wins: 0, losses: 0, maps_won: 0, maps_lost: 0 };
   let recent: unknown[] = [];
+  let recentTotal = 0;
+  // Recent matches are paged: ?per=5|10|25|50 (default 5) and ?page=1, 2, ...
+  const per = PER_PAGE.includes(Number(c.req.query("per"))) ? Number(c.req.query("per")) : PER_PAGE[0];
+  const page = Math.max(1, Math.floor(Number(c.req.query("page")) || 1));
   let trophies: unknown[] = [];
   if (teamIds.length) {
     const list = JSON.stringify(teamIds);
@@ -240,10 +247,11 @@ profiles.get("/players/:username", async (c) => {
            SELECT team1_id FROM matches WHERE id IN (SELECT value FROM json_each(?1))
            UNION SELECT team2_id FROM matches WHERE id IN (SELECT value FROM json_each(?1)))`,
       )
-      .bind(JSON.stringify(credited.slice(0, 10).map((x) => x.m.id)))
+      .bind(JSON.stringify(credited.slice((page - 1) * per, page * per).map((x) => x.m.id)))
       .all<{ id: number; name: string; tag: string }>();
     const teamName = new Map(names.results.map((t) => [t.id, t]));
-    recent = credited.slice(0, 10).map(({ m, mine, us, them, won }) => {
+    recentTotal = credited.length;
+    recent = credited.slice((page - 1) * per, page * per).map(({ m, mine, us, them, won }) => {
       const opp = first(m, mine);
       return {
         match_id: m.id,
@@ -354,6 +362,7 @@ profiles.get("/players/:username", async (c) => {
     past_teams: history.results.filter((h, i, all) => all.findIndex((x) => x.team_id === h.team_id) === i).slice(0, MAX_PAST_TEAMS),
     record,
     recent_matches: recent,
+    recent_total: recentTotal,
     trophies,
     active_events: active.map((a) => ({ ...a, status: eventStatus.get(a.id) ?? "in_progress" })),
     viewer: {

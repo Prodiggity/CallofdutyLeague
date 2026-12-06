@@ -10,7 +10,7 @@ A hub where amateur Call of Duty players sign up, build teams, and compete in le
 - **Game IDs** (Settings > Game IDs, shown on profiles): Activision ID (required to play in leagues and tournaments, like the in-game name), plus optional PlayStation Network ID, Xbox Gamertag, Battle.net BattleTag and Steam friend code. Each ID can only belong to one player, and they're locked while the player is in an event that's in progress, so ringers can't be swapped in.
 - **Player profiles** (`/player?u=<username>`, public): picture, username, in-game name, current teams and roles, member since, badges
   (looking for team, platform, preferred role (SMG, AR or Flex), banned while a ban is active, never the reason), social links, bio, match and map record,
-  trophy case (champion, runner-up, 3rd, top 4, top 8), events they're in now, recent matches and the 5 most recent past teams. A match or trophy counts
+  trophy case (champion, runner-up, 3rd, top 4, top 8), events they're in now, recent matches (5 at a time by default, with a 5/10/25/50 per-page picker and Previous/Next; the 8s card pages the same way, and the choice is remembered in the browser) and the 5 most recent past teams. A match or trophy counts
   for a player if they were on that team when it happened (past teams are recorded automatically from now on). Team owners can invite
   the player from their profile. Players edit their details in Settings. Usernames across the site link to profiles. The username in
   the menu opens your dashboard, with a number next to it counting unread notifications, unread messages and team invites waiting for an answer.
