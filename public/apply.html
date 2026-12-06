@@ -235,7 +235,7 @@
       });
       const roleCard = el("div", { class: "card" },
         el("h2", { style: "margin-top:0" }, "Staff roles"),
-        el("p", { class: "muted small" }, "The roles players can apply for on the Staff tab. Each role is also the badge staff get on their profile. Untick \"Open\" to stop taking applications for a role while keeping it for your current staff. Give or remove roles yourself in a player's Manage panel on the Admin page."),
+        el("p", { class: "muted small" }, "The roles players can apply for on the Staff tab. Each role is also the badge staff get on their profile. Switch off \"Open\" to stop taking applications for a role while keeping it for your current staff. Give or remove roles yourself in a player's Manage panel on the Admin page."),
         roles.length ? el("ul", { class: "list sponsor-admin" }, ...roles.map((r, i) => {
           const li = el("li", {},
             el("div", { class: "info" }, el("span", { class: "badge staff", style: "margin-left:0" }, r.name),

@@ -13,7 +13,7 @@ export const PERMISSIONS = [
   { key: "reset_links", group: "Players", label: "Make password reset links", hint: "For players who are locked out of their account." },
   { key: "hosting", group: "Hosting", label: "Give hosting rights", hint: "The \"Can host: Leagues / Tournaments\" boxes." },
   { key: "partners", group: "Hosting", label: "Make partnered hosts", hint: "Give or take away Partner status and badge." },
-  { key: "casters", group: "Hosting", label: "Give the Caster badge", hint: "Tick or untick Caster on a player." },
+  { key: "casters", group: "Hosting", label: "Give the Caster badge", hint: "Switch Caster on or off for a player." },
   { key: "applications", group: "Hosting", label: "Answer applications", hint: "Approve or decline Host, Partner and Caster applications (staff applications stay owner only)." },
   { key: "events", group: "Hosting", label: "Manage any league or tournament", hint: "Host tools on every event and series, like the event's host." },
   { key: "contact", group: "Site", label: "Read Contact Us messages", hint: "The Contact page's Messages tab." },
