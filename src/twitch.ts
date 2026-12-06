@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { AppEnv, Env } from "./types";
 import { isBanned } from "./auth";
 import { fail, readJson } from "./util";
+import { castChannels, markLiveCasts } from "./casts";
 
 // Twitch streams: players add their Twitch name under Settings > Public profile (profiles link to it, with a
 // LIVE badge while live, but don't embed it). Each week the home page features one stream, picked at
@@ -127,6 +128,8 @@ export async function syncTwitch(env: Env, now = Date.now()) {
     const state = await db.prepare("SELECT mode, manual_channel FROM twitch_state WHERE id = 1").first<{ mode: string; manual_channel: string | null }>();
     const manual = state?.mode === "manual" && state.manual_channel ? state.manual_channel.toLowerCase() : null;
     if (manual && !channels.includes(manual)) channels.push(manual);
+    // Channels of casts that could be on air now (the Watch page and match pages show them as live).
+    for (const ch of await castChannels(db, now)) if (!channels.includes(ch)) channels.push(ch);
     const api = env.TWITCH_API ?? "https://api.twitch.tv";
     let token = await appToken(env, now);
     const live: { login: string; title: string; game: string }[] = [];
@@ -145,6 +148,7 @@ export async function syncTwitch(env: Env, now = Date.now()) {
     const stmts = live.map((s) =>
       db.prepare("UPDATE users SET twitch_live_at = ?, twitch_title = ?, twitch_game = ? WHERE lower(twitch) = ?").bind(now, s.title.slice(0, 200) || null, s.game.slice(0, 80) || null, s.login),
     );
+    if (live.length) stmts.push(markLiveCasts(db, live.map((s) => s.login), now));
     const m = manual ? live.find((s) => s.login === manual) : undefined;
     if (m)
       stmts.push(db.prepare("UPDATE twitch_state SET manual_live_at = ?, manual_title = ?, manual_game = ? WHERE id = 1").bind(now, m.title.slice(0, 200) || null, m.game.slice(0, 80) || null));
