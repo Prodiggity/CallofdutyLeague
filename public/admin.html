@@ -74,9 +74,11 @@
     <div id="banners-card" hidden>
     <div class="card">
       <h2>Home page side banners</h2>
-      <p class="muted">Pictures shown in a column on the left of the home page content (under it on phones), top to bottom in this order. Each one opens its link in a new tab.
-        Tall or square pictures work best; they keep their shape (up to 520 x 1300 pixels). The column is hidden while there are no banners.</p>
+      <p class="muted">Pictures shown in a column on the left or the right of the home page content (under it on phones), top to bottom in this order. Each one opens its link in a new tab.
+        Tall or square pictures work best; they keep their shape (up to 520 x 1300 pixels). A column is hidden while it has no banners.</p>
+      <div class="tabs sub" id="banner-sides" role="tablist" aria-label="Banner column"></div>
       <form id="banner-add" novalidate>
+        <input type="hidden" name="side" id="banner-side" value="left">
         <div class="grid-2">
           <div class="field"><label for="banner-title">Name</label>
             <input id="banner-title" name="title" maxlength="80" placeholder="e.g. Season 1 sign-ups" required></div>
@@ -87,15 +89,15 @@
           <div class="banner-preview" id="banner-preview">No picture chosen</div>
           <button type="button" class="small secondary" id="banner-pick">Choose picture…</button>
         </div>
-        <button type="submit">Add banner</button>
+        <button type="submit" id="banner-add-btn">Add banner to the left</button>
         <p class="error" role="alert"></p>
       </form>
     </div>
     <div class="card">
-      <div class="card-head"><h2>Current banners</h2><a class="small" href="/" target="_blank" rel="noopener">See the home page ↗</a></div>
+      <div class="card-head"><h2 id="banner-list-title">Left column banners</h2><a class="small" href="/" target="_blank" rel="noopener">See the home page ↗</a></div>
       <p class="muted small">Use the arrows to change the order. The name is read out to people using screen readers.</p>
       <ul class="list sponsor-admin banner-admin" id="banner-list"></ul>
-      <p class="muted" id="banner-empty" hidden>No banners yet.</p>
+      <p class="muted" id="banner-empty" hidden>No banners on this side yet.</p>
     </div>
     </div>
 
@@ -557,6 +559,9 @@
 
     // ---- Home page side banners ----
     let banners = [];
+    let allBanners = [];
+    let bannerSide = "left";
+    const SIDE_NAME = { left: "Left", right: "Right" };
     let bannersLoaded = false;
     let bannerBlob = null;
     const bannerImg = (b, alt) => el("img", { src: `/api/images/banner/${b.id}?v=${b.image_at}`, alt, loading: "lazy" });
@@ -575,8 +580,14 @@
       });
     }
     async function loadBanners() {
-      banners = (await api("/admin/home-banners")).banners;
+      allBanners = (await api("/admin/home-banners")).banners;
       bannersLoaded = true;
+      drawBanners();
+    }
+    function showBannerSide(side) {
+      bannerSide = side;
+      document.getElementById("banner-side").value = side;
+      document.getElementById("banner-add-btn").textContent = `Add banner to the ${side}`;
       drawBanners();
     }
     document.getElementById("banner-pick").addEventListener("click", async () => {
@@ -600,18 +611,19 @@
         throw new Error(`The banner was added, but its picture didn't upload: ${err.message} Use "Change picture" below to try again. It stays off the home page until it has one.`);
       }
       document.getElementById("banner-add").reset();
+      document.getElementById("banner-side").value = bannerSide;
       bannerBlob = null;
       document.getElementById("banner-preview").replaceChildren("No picture chosen");
       document.getElementById("banner-pick").textContent = "Choose picture…";
       await loadBanners();
-      bannerSay(`"${data.title}" added to the home page.`);
+      bannerSay(`"${data.title}" added to the ${bannerSide} side of the home page.`);
     });
     async function moveBanner(index, by) {
       const ids = banners.map((b) => b.id);
       const [id] = ids.splice(index, 1);
       ids.splice(index + by, 0, id);
       try {
-        await api("/admin/home-banners/order", { method: "PUT", body: { ids } });
+        await api("/admin/home-banners/order", { method: "PUT", body: { side: bannerSide, ids } });
         await loadBanners();
         bannerSay("Order saved.");
       } catch (err) { bannerOops(err); await loadBanners(); }
@@ -621,6 +633,8 @@
         el("div", { class: "grid-2" },
           el("div", { class: "field" }, el("label", { for: `bt-${b.id}` }, "Name"), el("input", { id: `bt-${b.id}`, name: "title", maxlength: 80, value: b.title })),
           el("div", { class: "field" }, el("label", { for: `bu-${b.id}` }, "Link"), el("input", { id: `bu-${b.id}`, name: "url", type: "url", maxlength: 500, value: b.url }))),
+        el("div", { class: "field" }, el("label", { for: `bs-${b.id}` }, "Side of the home page"),
+          el("select", { id: `bs-${b.id}`, name: "side" }, ...["left", "right"].map((k) => el("option", { value: k, selected: b.side === k }, SIDE_NAME[k])))),
         el("div", { class: "row" },
           el("button", { type: "submit", class: "small" }, "Save"),
           el("button", { type: "button", class: "small secondary", onclick: () => form.remove() }, "Cancel")),
@@ -628,12 +642,18 @@
       handleForm(form, async (data) => {
         await api(`/admin/home-banners/${b.id}`, { method: "PUT", body: data });
         await loadBanners();
-        bannerSay(`"${data.title}" saved.`);
+        bannerSay(data.side !== b.side ? `"${data.title}" moved to the ${data.side} side.` : `"${data.title}" saved.`);
       });
       li.append(form);
       form.querySelector("input").focus();
     }
     function drawBanners() {
+      banners = allBanners.filter((b) => b.side === bannerSide);
+      document.getElementById("banner-sides").replaceChildren(...["left", "right"].map((k) => el("button", {
+        type: "button", role: "tab", class: `small secondary${k === bannerSide ? " active" : ""}`, "aria-selected": String(k === bannerSide),
+        onclick: () => showBannerSide(k),
+      }, SIDE_NAME[k], el("span", { class: "count" }, String(allBanners.filter((b) => b.side === k).length || "")))));
+      document.getElementById("banner-list-title").textContent = `${SIDE_NAME[bannerSide]} column banners`;
       document.getElementById("banner-empty").hidden = banners.length > 0;
       document.getElementById("banner-list").replaceChildren(...banners.map((b, i) => {
         const li = el("li", {},

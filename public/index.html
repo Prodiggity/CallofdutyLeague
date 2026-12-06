@@ -89,7 +89,8 @@
       </ol>
     </div>
    </div>
-   <aside class="home-banners" id="home-banners" aria-label="Featured" hidden></aside>
+   <aside class="home-banners left" id="home-banners-left" aria-label="Featured" hidden></aside>
+   <aside class="home-banners right" id="home-banners-right" aria-label="More featured" hidden></aside>
    </div>
   </main>
   <script src="/app.js"></script>
@@ -201,15 +202,23 @@
       if (profile) $("stream-profile").href = profile;
     }
 
-    // Side banners: pictures admins add under Admin > Site settings > Home banners. Hidden when there are none.
+    // Side banners: pictures admins add under Admin > Site settings > Home banners, in a left and/or
+    // right column. A column is hidden when it has none.
     async function loadBanners(me) {
       const { banners } = await api("/home-banners");
-      const box = $("home-banners");
-      box.hidden = !banners.length;
-      $("home").classList.toggle("has-banners", banners.length > 0);
-      box.replaceChildren(...banners.map((b) => el("a", { class: "home-banner", href: b.url, target: "_blank", rel: "noopener", title: b.title },
-        el("img", { src: `/api/images/banner/${b.id}?v=${b.image_at}`, alt: b.title, loading: "lazy" }))),
-        canDo(me, "banners") ? el("a", { class: "small home-banner-edit", href: "/admin?tab=site&sub=banners" }, "Edit banners") : "");
+      const sides = ["left", "right"].filter((side) => banners.some((b) => (b.side || "left") === side));
+      $("home").classList.toggle("has-banners", sides.length > 0);
+      for (const side of ["left", "right"]) {
+        const list = banners.filter((b) => (b.side || "left") === side);
+        const box = $(`home-banners-${side}`);
+        box.hidden = !list.length;
+        $("home").classList.toggle(`has-${side}`, list.length > 0);
+        // The "Edit banners" link goes under the last column shown (the right one on desktop, the bottom row on phones).
+        const edit = side === sides[sides.length - 1] && canDo(me, "banners");
+        box.replaceChildren(...list.map((b) => el("a", { class: "home-banner", href: b.url, target: "_blank", rel: "noopener", title: b.title },
+          el("img", { src: `/api/images/banner/${b.id}?v=${b.image_at}`, alt: b.title, loading: "lazy" }))),
+          edit ? el("a", { class: "small home-banner-edit", href: "/admin?tab=site&sub=banners" }, "Edit banners") : "");
+      }
     }
 
     async function load() {

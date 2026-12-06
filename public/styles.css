@@ -713,18 +713,24 @@ details.perm-role[open] > summary { margin-bottom: 8px; }
 .perm-delete { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 .perm-role .pill button.link { background: none; border: 0; padding: 0 2px; color: var(--muted); cursor: pointer; }
 
-/* Home page side banners: a column on the left of the content on wide screens, a row under it on phones. */
-/* The column sits at the left edge of the screen; the main content keeps its usual width and stays
-   centred on the screen when there's room (the empty third column balances the banner column). */
+/* Home page side banners: columns pinned to the left and/or right edge of the screen on wide screens,
+   a row under the content on phones. The main content keeps its usual width and stays centred on the
+   screen when there's room (an empty column balances a lone banner column). */
 main.has-banners { max-width: none; }
 .home-layout { display: block; }
-main.has-banners .home-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); grid-template-areas: "banners main"; gap: 24px; align-items: start; }
+main.has-banners .home-layout { display: grid; gap: 24px; align-items: start; }
+main.has-left .home-layout { grid-template-columns: 260px minmax(0, 1fr); grid-template-areas: "left main"; }
+main.has-right .home-layout { grid-template-columns: minmax(0, 1fr) 260px; grid-template-areas: "main right"; }
+main.has-left.has-right .home-layout { grid-template-columns: 220px minmax(0, 1fr) 220px; grid-template-areas: "left main right"; }
 main.has-banners .home-main { width: 100%; max-width: 880px; margin: 0 auto; }
 @media (min-width: 1480px) {
-  main.has-banners .home-layout { grid-template-columns: 260px minmax(0, 1fr) 260px; grid-template-areas: "banners main ."; }
+  main.has-left .home-layout { grid-template-columns: 260px minmax(0, 1fr) 260px; grid-template-areas: "left main ."; }
+  main.has-right .home-layout { grid-template-columns: 260px minmax(0, 1fr) 260px; grid-template-areas: ". main right"; }
+  main.has-left.has-right .home-layout { grid-template-areas: "left main right"; }
 }
 main.has-banners .home-main { grid-area: main; }
-main.has-banners .home-banners { grid-area: banners; }
+main.has-banners .home-banners.left { grid-area: left; }
+main.has-banners .home-banners.right { grid-area: right; }
 .home-banners { display: flex; flex-direction: column; gap: 14px; }
 .home-banner { display: block; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--panel); }
 .home-banner:hover, .home-banner:focus-visible { border-color: var(--accent); }
@@ -734,6 +740,7 @@ main.has-banners .home-banners { grid-area: banners; }
   main.has-banners { max-width: 880px; }
   main.has-banners .home-layout { display: block; }
   .home-banners { flex-direction: row; flex-wrap: wrap; justify-content: center; margin-top: 8px; }
+  .home-banners + .home-banners { margin-top: 14px; }
   .home-banner { flex: 0 1 260px; }
   .home-banner-edit { flex-basis: 100%; }
 }
