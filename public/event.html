@@ -619,7 +619,7 @@
               : starters.map((p) => {
                   const why = !p.ign ? "needs an in-game name" : p.no_activision ? "needs an Activision ID" : p.banned ? "banned" : null;
                   return el("label", { class: "check" },
-                    el("input", { type: "checkbox", value: p.id, "data-blocked": why ? "1" : "0", disabled: !!why,
+                    el("input", { type: "checkbox", class: "tick", value: p.id, "data-blocked": why ? "1" : "0", disabled: !!why,
                       // A full lineup of exactly the right size is picked for you.
                       checked: !why && starters.length === size, onchange: sync }),
                     el("span", {}, p.ign || p.username, el("span", { class: "muted" }, ` (${p.username})`), why ? el("span", { class: "error small" }, ` · ${why}`) : null));
