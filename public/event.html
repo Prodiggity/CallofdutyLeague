@@ -99,6 +99,7 @@
         <div class="row" id="discord-row"><span id="discord-status"></span>
           <span id="discord-actions" hidden><button type="button" class="small secondary" id="discord-test">Test</button>
           <button type="button" class="small secondary" id="discord-remove">Turn off</button></span></div>
+        <div class="discord-routes" id="discord-routes"></div>
         <div class="discord-picker" id="discord-picker"></div>
         <details class="howto"><summary>Use a webhook instead</summary>
         <form id="discord-form" class="row" novalidate>
@@ -1097,6 +1098,7 @@
       if (!d) return;
       document.getElementById("discord-status").replaceChildren(discordTargetText(d, "Off"));
       document.getElementById("discord-actions").hidden = !d.set;
+      discordRoutes(document.getElementById("discord-routes"), d, (body) => discordAct(() => api(`/events/${data.event.id}/discord/routes`, { method: "PUT", body }), "Saved."));
       if (!botInviteShown) {
         botInviteShown = true;
         discordChannelPicker(document.getElementById("discord-picker"), { onPick: (pick) => discordAct(() => api(`/events/${data.event.id}/discord`, { method: "PUT", body: pick }), "Saved. The bot posted a welcome message in the channel.") });
@@ -1106,7 +1108,7 @@
     function discordAct(fn, done) {
       const err = document.getElementById("discord-error"), note = document.getElementById("discord-notice");
       err.textContent = note.textContent = "";
-      return fn().then(async (r) => { await render(); note.textContent = typeof done === "function" ? done(r) : done; }).catch((e) => (err.textContent = e.message));
+      return fn().then(async (r) => { await render(); note.textContent = typeof done === "function" ? done(r) : done; return true; }).catch((e) => { err.textContent = e.message; return false; });
     }
     document.getElementById("discord-form").addEventListener("submit", (e) => {
       e.preventDefault();

@@ -173,6 +173,7 @@
         <div class="row" id="discord-row"><span id="discord-status"></span>
           <span id="discord-actions" hidden><button type="button" class="small secondary" id="discord-test">Test</button>
           <button type="button" class="small secondary" id="discord-remove">Turn off</button></span></div>
+        <div class="discord-routes" id="discord-routes"></div>
         <div class="discord-picker" id="discord-picker"></div>
         <details class="howto"><summary>Use a webhook instead</summary>
         <form id="discord-form" class="row" novalidate>
@@ -408,6 +409,7 @@
           const d = data.team.discord || { set: false };
           $("discord-status").replaceChildren(discordTargetText(d, "Off"));
           $("discord-actions").hidden = !d.set;
+          discordRoutes($("discord-routes"), d, (body) => discordAct(() => api(`/teams/${encodeURIComponent(teamId)}/discord/routes`, { method: "PUT", body }), "Saved."));
           if (!discordPickerShown) {
             discordPickerShown = true;
             discordChannelPicker($("discord-picker"), { onPick: (pick) => discordAct(() => api(`/teams/${encodeURIComponent(teamId)}/discord`, { method: "PUT", body: pick }), "Saved. The bot posted a welcome message in the channel.") });

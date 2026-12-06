@@ -4,7 +4,7 @@ import type { Context } from "hono";
 import { REQUIRE_ACTIVISION_ID, bannedMessage, isBanned, requireUser, verificationProblem } from "./auth";
 import { expireNoShows } from "./schedule";
 import { CHECKIN_WINDOWS, checkinForStart, checkinState, checkinWindow, dropUnchecked } from "./checkin";
-import { eventAlert, teamAlert, webhookSummary } from "./discord";
+import { alertSummary, eventAlert, teamAlert } from "./discord";
 import type { AppEnv, User } from "./types";
 import { fail, readJson } from "./util";
 import { dependents, doubleElimination, finalMatch, resolvePlayoffs, singleElimination, srcToText } from "./playoffs";
@@ -87,6 +87,7 @@ export interface EventRow {
   checkin_reminded_at: number | null;
   checkin_closed_at: number | null;
   discord_webhook: string | null; // the host's Discord channel webhook ("id/token"); never sent to browsers
+  discord_routes: string | null; // where each type of Discord alert goes (JSON, src/discord.ts); host only
 }
 
 export interface MatchRow {
@@ -613,7 +614,7 @@ events.post("/events", requireUser, async (c) => {
            UNION SELECT t.captain_id FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?5
          ) WHERE u IS NOT NULL`,
       ).bind(row!.id, message, link, Date.now(), parent.id),
-      ...teamIds.results.map((t) => teamAlert(c.env.DB, t.team_id, row!.id, message, link)),
+      ...teamIds.results.map((t) => teamAlert(c.env.DB, "signups", t.team_id, row!.id, message, link)),
     ]);
   }
   // series_id lets the form put the logo on a series it just created, too.
@@ -718,7 +719,7 @@ events.get("/events/:id", async (c) => {
     : null;
 
   return c.json({
-    event: (({ discord_webhook: _hook, ...rest }) => ({ ...rest, series_logo_at: seriesLogoAt, organizer: organizer?.username ?? "unknown", partner: !!organizer?.is_partner }))(event),
+    event: (({ discord_webhook: _hook, discord_routes: _routes, ...rest }) => ({ ...rest, series_logo_at: seriesLogoAt, organizer: organizer?.username ?? "unknown", partner: !!organizer?.is_partner }))(event),
     // The host's series this event is a season of, with every season for the season switcher.
     series: event.parent_event_id ? null : await seriesInfo(db, event),
     // Minor tournaments: the league this one belongs to, or (for a league) the minors inside it.
@@ -769,7 +770,7 @@ events.get("/events/:id", async (c) => {
       solo_entry_id: soloId !== undefined && registered.has(soloId) ? soloId : null,
       has_ign: !!user?.ign,
       // Only the host sees whether the event's Discord channel is set up (never the webhook itself).
-      discord: isOwner(user, event) ? webhookSummary(event.discord_webhook) : null,
+      discord: isOwner(user, event) ? alertSummary("event", event.discord_webhook, event.discord_routes) : null,
     },
   });
 });
@@ -924,7 +925,7 @@ events.post("/events/:id/teams", requireUser, async (c) => {
            SELECT u, ?1, ?2, ?3, ?4 FROM (SELECT organizer_id AS u FROM events WHERE id = ?1 UNION SELECT user_id FROM event_admins WHERE event_id = ?1)`,
         )
         .bind(event.id, message, link, Date.now()),
-      eventAlert(db, event.id, `**${team.name}** wants to sign up for **${event.name}** and is waiting for approval.`, link),
+      eventAlert(db, "staff", event.id, `**${team.name}** wants to sign up for **${event.name}** and is waiting for approval.`, link),
     ]);
     return c.json({ ok: true, pending: true }, 201);
   }
@@ -974,7 +975,7 @@ function notifyTeamLeads(db: D1Database, teamId: number, eventId: number, messag
          SELECT u, ?1, ?2, ?3, ?4 FROM (SELECT owner_id AS u FROM teams WHERE id = ?5 UNION SELECT captain_id FROM teams WHERE id = ?5) WHERE u IS NOT NULL`,
       )
       .bind(eventId, message, link, Date.now(), teamId),
-    teamAlert(db, teamId, eventId, message, link),
+    teamAlert(db, "signups", teamId, eventId, message, link),
   ];
 }
 
@@ -1194,7 +1195,7 @@ events.post("/events/:id/start", requireUser, async (c) => {
     await insertPlayoffPlan(db, event.id, doubleElimination(seeded, [], !!event.playoff_reset)).run();
   await markReady(db, { ...event, status: "in_progress" });
   await eventAlert(
-    db, event.id,
+    db, "news", event.id,
     `**${event.name}** has started with ${seeded.length} ${event.kind === "tournament" && event.team_size === 1 ? "players" : "teams"}${checked?.drop.length ? ` (${checked.drop.length} dropped for not checking in)` : ""}. ${event.kind === "league" ? "The schedule is up." : "The bracket is up."}`,
     `/event?id=${event.id}`, false,
   ).run();
@@ -1535,7 +1536,7 @@ async function notifyDispute(c: Context<AppEnv>, event: EventRow, match: MatchRo
          SELECT id, ?, ?, ?, ? FROM (SELECT ? AS id UNION SELECT user_id FROM event_admins WHERE event_id = ?)`,
       )
       .bind(event.id, message, link, now, event.organizer_id, event.id),
-    eventAlert(db, event.id, message, `/match?id=${match.id}`),
+    eventAlert(db, "staff", event.id, message, `/match?id=${match.id}`),
   ]);
 }
 
@@ -1785,8 +1786,8 @@ async function notifyPlayoffsStarted(c: Context<AppEnv>, event: EventRow) {
     .bind(event.id)
     .all<{ id: number }>();
   await c.env.DB.batch([
-    ...teams.results.map((t) => teamAlert(c.env.DB, t.id, event.id, `League play in ${event.name} is over and your team made the playoffs. Check the bracket.`, `/event?id=${event.id}#playoffs`)),
-    eventAlert(c.env.DB, event.id, `League play in **${event.name}** is over. The playoff bracket is up.`, `/event?id=${event.id}#playoffs`, false),
+    ...teams.results.map((t) => teamAlert(c.env.DB, "signups", t.id, event.id, `League play in ${event.name} is over and your team made the playoffs. Check the bracket.`, `/event?id=${event.id}#playoffs`)),
+    eventAlert(c.env.DB, "news", event.id, `League play in **${event.name}** is over. The playoff bracket is up.`, `/event?id=${event.id}#playoffs`, false),
   ]);
 }
 
@@ -1896,10 +1897,34 @@ export async function afterResult(c: Context<AppEnv>, event: EventRow, matchId: 
     );
   }
   await db.batch(statements);
+  if (matchId !== null) await resultAlerts(db, event, matchId);
   const fresh = await db.prepare("SELECT * FROM events WHERE id = ?").bind(event.id).first<EventRow>();
   if (fresh) await markReady(db, fresh);
   // Players in the match may have unlocked achievements (wins, streaks, titles), now that who played is saved.
   if (matchId !== null) checkLater(c, matchPlayerIds(db, matchId).then((ids) => checkMany(db, ids)));
+}
+
+/** A final score in both teams' Discord channels and the event's (their "Results" alerts). */
+async function resultAlerts(db: D1Database, event: EventRow, matchId: number) {
+  const m = await db
+    .prepare(
+      `SELECT m.*, COALESCE(u1.username, t1.name) AS n1, COALESCE(u2.username, t2.name) AS n2
+         FROM matches m LEFT JOIN teams t1 ON t1.id = m.team1_id LEFT JOIN users u1 ON u1.id = t1.solo_user_id
+         LEFT JOIN teams t2 ON t2.id = m.team2_id LEFT JOIN users u2 ON u2.id = t2.solo_user_id
+        WHERE m.id = ? AND m.status = 'completed' AND m.is_bye = 0`,
+    )
+    .bind(matchId)
+    .first<MatchRow & { n1: string | null; n2: string | null }>();
+  if (!m || !m.team1_id || !m.team2_id || m.score1 === null || m.score2 === null) return;
+  const first = m.winner_id === m.team2_id;
+  const [wn, ln, ws, ls] = first ? [m.n2, m.n1, m.score2, m.score1] : [m.n1, m.n2, m.score1, m.score2];
+  const message = `**${event.name}** (${matchWhere(event.kind, m)}): **${wn ?? "A team"}** beat ${ln ?? "a team"} ${ws}-${ls}${m.forfeit_team_id ? " by forfeit" : ""}.`;
+  const link = `/match?id=${m.id}`;
+  await db.batch([
+    teamAlert(db, "results", m.team1_id, event.id, message, link, false),
+    teamAlert(db, "results", m.team2_id, event.id, message, link, false),
+    eventAlert(db, "results", event.id, message, link, false),
+  ]);
 }
 
 /**
@@ -1932,7 +1957,7 @@ export async function markReady(db: D1Database, event: EventRow) {
   await db.batch(
     r.results.flatMap((m) =>
       [m.team1_id!, m.team2_id!].flatMap((teamId) => [
-        teamAlert(db, teamId, event.id, readyText(m, teamId), `/match?id=${m.id}`),
+        teamAlert(db, "matches", teamId, event.id, readyText(m, teamId), `/match?id=${m.id}`),
         db
           .prepare(
             `INSERT INTO notifications (user_id, event_id, message, link, created_at)

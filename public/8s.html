@@ -271,9 +271,12 @@
       const input = el("input", { type: "url", placeholder: "https://discord.com/api/webhooks/…", "aria-label": "Discord webhook URL" });
       const picker = el("div", { class: "discord-picker" });
       discordChannelPicker(picker, { onPick: (pick) => api("/8s/webhook", { method: "PUT", body: pick }).then(() => { $("page-notice").textContent = "8s channel saved. The bot posted a welcome message there."; return loadManage(); }) });
+      const routes = el("div", { class: "discord-routes" });
+      discordRoutes(routes, h, (body) => act(() => api("/8s/routes", { method: "PUT", body }), "Saved.").then((r) => { loadManage(); return r !== undefined; }));
       $("hook").replaceChildren(
         el("div", { class: "row" }, discordTargetText(h, "Off"),
           h.set ? el("button", { type: "button", class: "small secondary", onclick: () => act(() => api("/8s/webhook", { method: "DELETE" }), "8s channel removed.").then(loadManage) }, "Remove") : null),
+        routes,
         picker,
         el("details", { class: "howto" }, el("summary", {}, "Use a webhook instead"),
           el("div", { class: "row" }, input,
