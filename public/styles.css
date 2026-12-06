@@ -816,6 +816,8 @@ main.has-banners .home-banners.right { grid-area: right; }
 .cast-controls .pill { margin-left: 0; }
 .cast-edit { display: flex; flex-direction: column; gap: 8px; }
 .cast-edit label { margin: 0; }
+.match .cast-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 0.8rem; }
+.match .cast-line .pill { margin-left: 0; }
 .link-button { background: none; border: 0; padding: 0 2px; color: var(--muted); cursor: pointer; font: inherit; }
 .link-button:hover { color: var(--danger); }
 .watch-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; }

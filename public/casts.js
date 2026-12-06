@@ -45,7 +45,7 @@ function castWatchButton(k, small = true, opts2 = {}) {
 }
 
 function castCasterList(k) {
-  if (!k.casters.length) return el("span", { class: "pill pending" }, "Needs a caster");
+  if (!k.casters.length) return el("span", { class: "pill pending" }, "🎙 Caster wanted");
   return el("span", { class: "cast-casters" }, "🎙 ",
     ...k.casters.flatMap((x, i) => [i ? (i === k.casters.length - 1 ? " & " : ", ") : null, playerLink(x.username)]));
 }
@@ -75,7 +75,11 @@ function castCard(k, opts = {}) {
     castWatchButton(k, true, { secondary: !!(opts.watchHere && k.channel) }),
     k.match && !opts.hideMatchLink ? el("a", { class: "button small secondary", href: `/match?id=${k.match.id}#watch` }, "Match page") : null,
     opts.onClaim && opts.viewer && opts.viewer.caster && !k.casters.some((x) => x.id === opts.viewer.id) && k.casters.length < 3
-      ? el("button", { type: "button", class: "small", onclick: () => opts.onClaim(k) }, k.casters.length ? "Join as caster" : "Cast this")
+      ? el("button", { type: "button", class: "small", onclick: () => opts.onClaim(k) }, k.casters.length ? "Join as caster" : "✅ Accept")
+      : null,
+    // A cast asking for a caster ("Caster wanted"): any caster can accept it straight away.
+    opts.onAccept && opts.viewer && opts.viewer.caster && k.needs_caster && !(k.match && opts.viewer.playing && opts.viewer.playing(k))
+      ? el("button", { type: "button", class: "small", onclick: () => opts.onAccept(k) }, "✅ Accept")
       : null);
   return el("div", { class: `card cast-card${k.on_air ? " on-air" : ""}${k.needs_caster ? " needs" : ""}` },
     el("div", { class: "cast-body" }, head, what, meta),

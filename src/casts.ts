@@ -14,9 +14,12 @@ import { fail, readJson } from "./util";
 // - The host, the event's admins and site admins (canManage) can feature a match or event for casting,
 //   with or without a caster ("Needs a caster"), assign casters by username, change the time and stream,
 //   and remove a cast.
-// - Players with the Caster badge (users.is_caster, from /apply or the Admin page) can claim any upcoming
-//   match themselves (unless they're playing in it), join a featured cast, change its stream and time,
-//   and leave. Up to 3 casters per cast.
+// - "Caster wanted": a match asks for a caster (a cast with no casters yet). The host can do that in any event,
+//   and in events with "Casters allowed" on (events.casters_allowed) either team's owner, captain or coach can
+//   too, once the match has a date and time. It shows on the Watch page, every caster is told, and the first
+//   player with the Caster badge (users.is_caster) to Accept casts it (no approval needed). Casters on a cast
+//   can change its stream and time, and leave. Up to 3 casters per cast (the host adds co-casters).
+// - With "Casters allowed" off, only the host and event admins can ask for a caster.
 // - Banned players can't cast, are left out of every list, and a cast with only banned casters shows as
 //   needing a caster. The Live now and Streamers tabs only list players who left "Let the site feature my
 //   Twitch stream" on in Settings (users.twitch_embed); casters' streams show on the casts they took on.
@@ -82,6 +85,7 @@ interface CastRow {
   series_id: number | null;
   series_logo_at: number | null;
   team_size: number;
+  casters_allowed: number;
   team1_id: number | null;
   team2_id: number | null;
   m_status: string | null;
@@ -107,7 +111,7 @@ interface CastRow {
 const CAST_SELECT = `
   SELECT c.id, c.event_id, c.match_id, c.title, c.starts_at, c.channel, c.stream_url, c.live_at, c.created_by,
          e.name AS event_name, e.kind AS event_kind, e.status AS event_status, e.organizer_id, e.logo_at AS event_logo_at,
-         e.series_id, s.logo_at AS series_logo_at, e.team_size,
+         e.series_id, s.logo_at AS series_logo_at, e.team_size, e.casters_allowed,
          m.team1_id, m.team2_id, m.status AS m_status, m.sched_at, m.ready_at, m.stage, m.label, m.week, m.round, m.is_bye,
          COALESCE(u1.username, t1.name) AS t1_name, t1.tag AS t1_tag, t1.logo_at AS t1_logo_at, t1.solo_user_id AS t1_solo, u1.avatar_at AS t1_avatar,
          COALESCE(u2.username, t2.name) AS t2_name, t2.tag AS t2_tag, t2.logo_at AS t2_logo_at, t2.solo_user_id AS t2_solo, u2.avatar_at AS t2_avatar
@@ -188,7 +192,7 @@ function shape(c: Context<AppEnv>, r: CastRow, casters: CasterRow[], now: number
     title: r.match_id ? null : r.title,
     event: {
       id: r.event_id, name: r.event_name, kind: r.event_kind, status: r.event_status, logo_at: r.event_logo_at,
-      series_id: r.series_id, series_logo_at: r.series_logo_at, team_size: r.team_size,
+      series_id: r.series_id, series_logo_at: r.series_logo_at, team_size: r.team_size, casters_allowed: !!r.casters_allowed,
     },
     match: r.match_id
       ? {
@@ -246,6 +250,25 @@ async function playsIn(db: D1Database, userId: number, m: Pick<MatchRow, "team1_
     .first();
   return !!r;
 }
+
+/** True if the player runs either team in the match (owner, captain or coach): they can ask for a caster. */
+async function leadsIn(db: D1Database, userId: number, m: Pick<MatchRow, "team1_id" | "team2_id">) {
+  const r = await db
+    .prepare("SELECT 1 AS x FROM teams WHERE id IN (?2, ?3) AND (owner_id = ?1 OR captain_id = ?1 OR coach_id = ?1 OR solo_user_id = ?1) LIMIT 1")
+    .bind(userId, m.team1_id ?? 0, m.team2_id ?? 0)
+    .first();
+  return !!r;
+}
+
+/**
+ * Casters only see a match once it has a date and time: a league match once the teams agree on one (or the
+ * host typed a cast time), a tournament match (one-day events) once both teams are known.
+ */
+function hasTime(event: Pick<EventRow, "kind">, m: Pick<MatchRow, "sched_at" | "team1_id" | "team2_id">, castStart: number | null = null) {
+  if (event.kind === "tournament") return !!m.team1_id && !!m.team2_id;
+  return m.sched_at !== null || castStart !== null;
+}
+const NO_TIME = "This match doesn't have a date and time yet. Casting opens once the teams agree on one.";
 
 class CastError extends Error {
   constructor(public status: 400 | 401 | 403 | 404 | 409, message: string) {
@@ -411,6 +434,8 @@ casts.get("/watch", async (c) => {
       .all<{ user_id: number; n: number }>(),
     user ? casterInfo(db, user.id) : null,
   ]);
+  // A match asking for a caster only shows once it has a date and time.
+  for (let i = list.length - 1; i >= 0; i--) if (list[i].needs_caster && list[i].match && list[i].event.kind === "league" && list[i].starts_at === null) list.splice(i, 1);
   list.sort(byTime);
   const done = new Map(castCounts.results.map((r) => [r.user_id, r.n]));
   const upcoming = new Map<number, number>();
@@ -437,43 +462,9 @@ casts.get("/watch", async (c) => {
     const cs = casters.find((y) => y.id === x.id);
     if (cs && k.live && cs.twitch && k.channel && cs.twitch.toLowerCase() === k.channel.toLowerCase()) cs.live = true;
   }
-  // Casters also get upcoming matches nobody is casting yet (not their own), soonest first.
-  let castable: unknown[] = [];
-  if (user && isCaster(user, me)) {
-    const rows = (
-      await db
-        .prepare(
-          `
-          SELECT m.id, m.event_id, m.sched_at, m.stage, m.label, m.week, m.round, e.name AS event_name, e.kind AS event_kind,
-                 e.logo_at AS event_logo_at, e.series_id, s.logo_at AS series_logo_at,
-                 m.team1_id, COALESCE(u1.username, t1.name) AS t1_name, t1.tag AS t1_tag, t1.logo_at AS t1_logo_at, t1.solo_user_id AS t1_solo, u1.avatar_at AS t1_avatar,
-                 m.team2_id, COALESCE(u2.username, t2.name) AS t2_name, t2.tag AS t2_tag, t2.logo_at AS t2_logo_at, t2.solo_user_id AS t2_solo, u2.avatar_at AS t2_avatar
-            FROM matches m JOIN events e ON e.id = m.event_id LEFT JOIN series s ON s.id = e.series_id
-            JOIN teams t1 ON t1.id = m.team1_id LEFT JOIN users u1 ON u1.id = t1.solo_user_id
-            JOIN teams t2 ON t2.id = m.team2_id LEFT JOIN users u2 ON u2.id = t2.solo_user_id
-           WHERE e.status = 'in_progress' AND m.status = 'pending' AND m.is_bye = 0
-             AND NOT EXISTS (SELECT 1 FROM casts k WHERE k.match_id = m.id)
-             AND NOT EXISTS (SELECT 1 FROM team_members tm WHERE tm.user_id = ?1 AND tm.team_id IN (m.team1_id, m.team2_id))
-             AND COALESCE(t1.solo_user_id, 0) != ?1 AND COALESCE(t2.solo_user_id, 0) != ?1
-             AND (m.sched_at IS NULL OR m.sched_at > ?2)
-           ORDER BY m.sched_at IS NULL, m.sched_at, e.id, m.round, m.slot LIMIT 40`,
-        )
-        .bind(user.id, now - 2 * HOUR)
-        .all<CastRow & { id: number }>()
-    ).results;
-    castable = rows.map((r) => ({
-      match_id: r.id,
-      starts_at: r.sched_at,
-      event: { id: r.event_id, name: r.event_name, kind: r.event_kind, logo_at: r.event_logo_at, series_id: r.series_id, series_logo_at: r.series_logo_at },
-      where: matchWhere(r.event_kind, { stage: r.stage, label: r.label, week: r.week, round: r.round ?? 0 }),
-      team1: { id: r.team1_id, name: r.t1_name, tag: r.t1_tag, logo_at: r.t1_logo_at, solo_user_id: r.t1_solo, avatar_at: r.t1_avatar },
-      team2: { id: r.team2_id, name: r.t2_name, tag: r.t2_tag, logo_at: r.t2_logo_at, solo_user_id: r.t2_solo, avatar_at: r.t2_avatar },
-    }));
-  }
   return c.json({
     now,
     twitch_enabled: enabled,
-    castable,
     viewer: user ? { id: user.id, caster: isCaster(user, me), banned: isBanned(user.banned_until), twitch: me?.twitch ?? null } : null,
     live_casts: onAir,
     casts: list.filter((k) => !k.on_air),
@@ -502,14 +493,24 @@ casts.get("/matches/:id/cast", wrap(async (c) => {
   const caster = isCaster(user, info);
   const playing = user ? await playsIn(db, user.id, match) : false;
   const mine = !!user && !!cast?.casters.some((x) => x.id === user.id);
+  const roomLeft = (cast?.casters.length ?? 0) < MAX_CASTERS;
+  const leads = user && !isBanned(user.banned_until) ? await leadsIn(db, user.id, match) : false;
+  const timed = hasTime(event, match, rows[0]?.starts_at ?? null);
   return c.json({
     cast,
     open,
+    casters_allowed: !!event.casters_allowed,
     viewer: {
       can_manage: manage && open,
       caster,
       on_cast: mine,
-      can_claim: open && caster && !playing && !mine && (cast?.casters.length ?? 0) < MAX_CASTERS,
+      // Casters accept a match that asked for a caster straight away; hosts with the badge can always put themselves on.
+      can_claim: open && caster && !playing && !mine && !isBanned(user!.banned_until) && (manage ? roomLeft : !!cast && cast.needs_caster && timed),
+      // Either team's owner, captain or coach can ask for a caster ("Casters allowed" events).
+      can_want_caster: open && !cast && leads && !manage && !!event.casters_allowed && timed,
+      // Casting opens once the match has a date and time.
+      needs_time: open && !timed && !cast && leads && !manage && !!event.casters_allowed,
+      wanted_by_me: !!user && !!cast && cast.needs_caster && rows[0]?.created_by === user.id,
       plays_in_match: playing,
       twitch: info?.twitch ?? null,
     },
@@ -525,9 +526,28 @@ casts.get("/events/:id/casts", wrap(async (c) => {
   const user = c.get("user");
   const list = (await loadCasts(c, "c.event_id = ?", [event.id], now)).sort(byTime);
   const info = user ? await casterInfo(db, user.id) : null;
+  const manage = await canManage(c, user, event);
+  const caster = isCaster(user, info);
+  // Every match in the event that has a cast (for the match boxes), even ones past their time.
+  const matchCasts = (
+    await db
+      .prepare(
+        `SELECT c.match_id, c.id AS cast_id, c.starts_at,
+                (SELECT COUNT(*) FROM cast_casters cc JOIN users u ON u.id = cc.user_id
+                  WHERE cc.cast_id = c.id AND (u.banned_until IS NULL OR u.banned_until <= ?2)) AS casters
+           FROM casts c WHERE c.event_id = ?1 AND c.match_id IS NOT NULL`,
+      )
+      .bind(event.id, now)
+      .all<{ match_id: number; cast_id: number; starts_at: number | null; casters: number }>()
+  ).results;
   return c.json({
     casts: list,
-    viewer: { can_manage: event.status !== "completed" && (await canManage(c, user, event)), caster: isCaster(user, info), id: user?.id ?? null },
+    casters_allowed: !!event.casters_allowed,
+    match_casts: matchCasts,
+    viewer: {
+      can_manage: event.status !== "completed" && manage, caster, id: user?.id ?? null,
+      banned: !!user && isBanned(user.banned_until),
+    },
     max_casters: MAX_CASTERS,
   });
 }));
@@ -566,8 +586,16 @@ casts.post("/casts", wrap(async (c) => {
   const manage = await canManage(c, user, event);
   const info = await casterInfo(db, user.id);
   const caster = isCaster(user, info);
-  if (!manage && !caster) throw new CastError(403, "Only the host, event admins and players with the Caster badge can set up casts.");
-  if (!match && !manage) throw new CastError(403, "Only the host or an event admin can add a cast of the whole event. Casters can claim single matches.");
+  // Team owners, captains and coaches can ask for a caster for their own match ("Casters allowed" events).
+  const teamAsk = !manage && !!match && !!event.casters_allowed && !body.caster && body.claim !== true && (await leadsIn(db, user.id, match));
+  if (!manage && !teamAsk)
+    throw new CastError(403, caster
+      ? "Casters accept matches that ask for a caster (\"Caster wanted\" on the Watch page)."
+      : event.casters_allowed ? "Only the host, event admins and the two teams' owners, captains and coaches can ask for a caster." : "Only the host and event admins can set up casts.");
+  if (teamAsk && !hasTime(event, match!)) throw new CastError(409, NO_TIME);
+  // Asking for a caster (no caster named) needs the match to have a date and time, so casters can plan.
+  if (match && !body.caster && body.claim !== true && !hasTime(event, match, time))
+    throw new CastError(400, "Pick a start time to ask for a caster, or wait until the teams agree on a match time.");
   const title = String(body.title ?? "").trim().slice(0, 80);
   if (!match && !title) throw new CastError(400, "Give the cast a name, like \"Grand final day\".");
   if (!match && time === null) throw new CastError(400, "Pick when the cast starts.");
@@ -583,7 +611,7 @@ casts.post("/casts", wrap(async (c) => {
     if (isBanned(p.banned_until)) throw new CastError(400, `${p.username} is banned, so they can't cast right now.`);
     casterId = p.id;
     casterName = p.username;
-  } else if (!manage || body.claim === true) {
+  } else if (body.claim === true) {
     if (!caster) throw new CastError(403, "Only players with the Caster badge can cast matches.");
     casterId = user.id;
     casterName = user.username;
@@ -593,7 +621,7 @@ casts.post("/casts", wrap(async (c) => {
 
   if (match) {
     const existing = await db.prepare("SELECT id FROM casts WHERE match_id = ?").bind(match.id).first<{ id: number }>();
-    if (existing) throw new CastError(409, "This match already has a cast. Join it or ask the host to add you.");
+    if (existing) throw new CastError(409, "This match already has a cast. Add casters to it instead.");
   }
   const row = await db
     .prepare(
@@ -613,14 +641,15 @@ casts.post("/casts", wrap(async (c) => {
     if (match) stmts.push(notifyTeams(db, event, match, `🎙 ${name} will be cast live by ${casterName}.`, link, now, [user.id, casterId]));
     stmts.push(eventAlert(db, event.id, `🎙 **${name}** will be cast live by ${casterName}.`, link, false));
   } else {
-    // Featured with no caster yet: let every caster know there's one to claim.
+    // Featured with no caster yet ("Caster wanted"): tell every caster there's one to accept.
+    if (teamAsk) stmts.push(notifyRunners(db, event, `🎙 ${user.username} asked for a caster for ${name}. Casters can accept it on the Watch page.`, link, now));
     stmts.push(
       db
         .prepare(
           `INSERT INTO notifications (user_id, event_id, message, link, created_at)
            SELECT id, ?, ?, ?, ? FROM users WHERE is_caster = 1 AND (banned_until IS NULL OR banned_until <= ?) AND id != ?`,
         )
-        .bind(event.id, `🎙 Caster wanted: ${name}. Claim it on the Watch page.`, "/watch#schedule", now, now, user.id),
+        .bind(event.id, `🎙 Caster wanted: ${name}. Accept it on the Watch page.`, "/watch#schedule", now, now, user.id),
     );
   }
   if (stmts.length) await db.batch(stmts);
@@ -640,13 +669,18 @@ casts.post("/casts/:id/claim", wrap(async (c) => {
   if (match && (await playsIn(db, user.id, match))) throw new CastError(400, "You're playing in this match, so you can't cast it.");
   if (await onCast(db, cast.id, user.id)) throw new CastError(409, "You're already casting this.");
   const count = await liveCasterCount(db, cast.id, now);
+  // A cast asking for a caster ("Caster wanted") can be accepted by any caster. Only the host (or an event
+  // admin) can add a second or third caster to a cast that already has one.
+  if (match && count === 0 && !(await canManage(c, user, event)) && !hasTime(event, match, cast.starts_at)) throw new CastError(409, NO_TIME);
+  if (count > 0 && !(await canManage(c, user, event)))
+    throw new CastError(409, "Another caster accepted this first. The host can add you as a co-caster.");
   if (count >= MAX_CASTERS) throw new CastError(409, `This cast already has ${MAX_CASTERS} casters.`);
   const name = await castName(db, event, match, cast.title);
   const link = castLink(event, match);
   const stmts = [db.prepare("INSERT INTO cast_casters (cast_id, user_id, added_by, added_at) VALUES (?, ?, ?, ?)").bind(cast.id, user.id, user.id, now)];
-  // The host and other casters hear about it; when it was waiting for a caster, the teams do too.
+  // The host (and whoever asked for a caster) and other casters hear about it; when it was waiting for a caster, the teams do too.
   const others = (await db.prepare("SELECT user_id FROM cast_casters WHERE cast_id = ?").bind(cast.id).all<{ user_id: number }>()).results.map((r) => r.user_id);
-  stmts.push(notify(db, [event.organizer_id, ...others].filter((id) => id !== user.id), event.id, `🎙 ${user.username} is casting ${name}.`, link, now));
+  stmts.push(notify(db, [event.organizer_id, ...(cast.created_by ? [cast.created_by] : []), ...others].filter((id) => id !== user.id), event.id, `🎙 ${user.username} is casting ${name}.`, link, now));
   if (match && count === 0) stmts.push(notifyTeams(db, event, match, `🎙 ${name} will be cast live by ${user.username}.`, link, now, [user.id, event.organizer_id]));
   if (count === 0) stmts.push(eventAlert(db, event.id, `🎙 **${name}** will be cast live by ${user.username}.`, link, false));
   await db.batch(stmts);
@@ -766,7 +800,8 @@ casts.delete("/casts/:id", wrap(async (c) => {
   const db = c.env.DB;
   const now = Date.now();
   const { cast, event, match } = await loadCastRow(c);
-  if (!(await canManage(c, user, event))) throw new CastError(403, "Only the host or an event admin can remove a cast.");
+  if (!(await canManage(c, user, event)) && !(cast.created_by === user.id && (await liveCasterCount(db, cast.id, now)) === 0))
+    throw new CastError(403, "Only the host or an event admin can remove a cast.");
   const ids = (await db.prepare("SELECT user_id FROM cast_casters WHERE cast_id = ? AND user_id != ?").bind(cast.id, user.id).all<{ user_id: number }>()).results.map((r) => r.user_id);
   const name = await castName(db, event, match, cast.title);
   const stmts = [db.prepare("DELETE FROM casts WHERE id = ?").bind(cast.id)];
@@ -775,6 +810,16 @@ casts.delete("/casts/:id", wrap(async (c) => {
   await db.batch(stmts);
   return c.json({ ok: true });
 }));
+
+/** The host and the event's admins. */
+function notifyRunners(db: D1Database, event: EventRow, message: string, link: string, now: number) {
+  return db
+    .prepare(
+      `INSERT INTO notifications (user_id, event_id, message, link, created_at)
+       SELECT u, ?1, ?2, ?3, ?4 FROM (SELECT organizer_id AS u FROM events WHERE id = ?1 UNION SELECT user_id FROM event_admins WHERE event_id = ?1)`,
+    )
+    .bind(event.id, message, link, now);
+}
 
 // ---- Twitch check (called from syncTwitch) ----
 
