@@ -738,6 +738,34 @@ main.has-banners .home-banners { grid-area: banners; }
 .discord-picker h3 { margin: 6px 0 4px; font-size: 1rem; }
 .webhook-title { margin: 12px 0 6px; font-size: 0.95rem; color: var(--muted); }
 
+/* Casts (Watch page, match and event pages; public/casts.js). */
+.cast-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 14px; margin-bottom: 18px; }
+.cast-card { display: flex; flex-direction: column; gap: 8px; margin: 0; }
+.cast-card.on-air { border-color: #e91916; }
+.cast-card.needs { border-style: dashed; }
+.cast-top { display: flex; gap: 10px; align-items: flex-start; }
+.cast-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 6px; }
+.cast-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cast-head .pill { margin-left: 0; }
+.cast-match { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.cast-team { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; }
+.cast-team .tname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cast-title { font-weight: 700; font-size: 1.05rem; }
+.cast-casters { font-size: 0.92rem; }
+.cast-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
+.cast-actions a.button.small, .agent-action a.button.small, .watch-banner a.button.small { padding: 6px 10px; font-size: 0.85rem; }
+.cast-manage { border-top: 1px solid var(--border); padding-top: 8px; }
+.cast-manage > summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; }
+.cast-controls { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.cast-controls .pill { margin-left: 0; }
+.cast-edit { display: flex; flex-direction: column; gap: 8px; }
+.cast-edit label { margin: 0; }
+.link-button { background: none; border: 0; padding: 0 2px; color: var(--muted); cursor: pointer; font: inherit; }
+.link-button:hover { color: var(--danger); }
+.watch-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; }
+.watch-banner .pill { margin-left: 0; }
+.watch-banner .grow { flex: 1 1 220px; min-width: 0; }
+.twitch-frame.off { display: flex; align-items: center; justify-content: center; color: #fff; }
 /* Achievements (player profiles) */
 #ach-filter { margin-top: 10px; }
 .ach-strip { display: flex; flex-wrap: wrap; gap: 8px; }

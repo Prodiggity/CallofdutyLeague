@@ -23,6 +23,7 @@
 
     <div class="card scoreboard" id="scoreboard"></div>
     <p class="error banner" id="noshow-banner" role="status" hidden></p>
+    <div class="card watch-banner" id="watch-banner" hidden></div>
 
     <!-- Each part of the match has its own tab so the page stays short. -->
     <div class="tabs event-tabs" id="tabs" role="tablist" aria-label="Match sections"></div>
@@ -64,6 +65,16 @@
       </div>
     </section>
 
+    <section data-panel="watch" hidden>
+      <div class="card">
+        <h2>Watch live</h2>
+        <p class="error" id="cast-error" role="alert"></p>
+        <p class="notice" id="cast-notice"></p>
+        <div id="cast-player"></div>
+        <div id="cast"></div>
+      </div>
+    </section>
+
     <section data-panel="chat" hidden>
       <div class="card">
         <div class="page-head"><h2>Match chat</h2><a class="small" id="inbox-link" href="/inbox">Open in inbox</a></div>
@@ -79,6 +90,7 @@
     </section>
   </main>
   <script src="/app.js"></script>
+  <script src="/casts.js"></script>
   <script>
     const matchId = new URLSearchParams(location.search).get("id");
     const $ = (id) => document.getElementById(id);
@@ -89,6 +101,7 @@
     let dirty = false;       // the viewer has typed scores that aren't sent yet
     let renders = 0;
     let chatId = null;
+    let me = null;
 
     // ---- Small helpers ----
     const team = (id) => data.teams.find((t) => t.id === id) || null;
@@ -152,6 +165,7 @@
         list.push(["time", isLeague() ? "Match time" : "Ready & no-show"]);
       list.push(["veto", "Map veto"], ["scores", "Scores"]);
       if (!isSolo()) list.push(["lineups", "Lineups"]);
+      if (castData && (castData.cast || castData.viewer.can_manage || castData.viewer.can_claim)) list.push(["watch", castData.cast ? "Watch live" : "Cast"]);
       if (data.viewer.can_chat && data.match.team1_id && data.match.team2_id && !data.match.is_bye) list.push(["chat", "Chat"]);
       return list;
     }
@@ -747,6 +761,72 @@
       } catch (err) { $("chat-error").textContent = err.message; }
     });
 
+    // ---- Casts: "Watch live" banner and tab (public/casts.js) ----
+    let castData = null;
+    let castPlayerFor = null;
+    async function loadCast() {
+      try { castData = await api(`/matches/${encodeURIComponent(matchId)}/cast`); } catch { castData = null; }
+      if (data) { renderCast(); showTab(tab); }
+    }
+    function castNote(msg, isError) {
+      $("cast-error").textContent = isError ? msg : "";
+      $("cast-notice").textContent = isError ? "" : msg;
+    }
+    async function castAct(fn, msg) {
+      castNote("");
+      try { await fn(); await loadCast(); castNote(msg); } catch (err) { castNote(err.message, true); }
+    }
+    function renderCast() {
+      const banner = $("watch-banner");
+      if (!castData) { banner.hidden = true; return; }
+      const k = castData.cast, v = castData.viewer;
+      // Banner over the tabs whenever the match has a cast.
+      banner.hidden = !k || !castData.open && !k.on_air;
+      if (k) banner.replaceChildren(
+        el("span", { style: "font-size:1.3rem" }, "🎙"),
+        el("div", { class: "grow" },
+          el("strong", {}, k.on_air ? "Being cast live" : k.needs_caster ? "This match will be cast" : "This match will be cast live"), " ", castLiveBadge(k),
+          el("div", { class: "small muted" }, k.needs_caster ? "Waiting for a caster. " : ["by ", castCasterList(k), ". "],
+            !k.on_air && k.starts_at ? castWhen(k.starts_at) : "")),
+        castWatchButton(k),
+        el("a", { class: "button small secondary", href: "#watch", onclick: (e) => { e.preventDefault(); history.replaceState(null, "", "#watch"); showTab("watch"); } }, "Details"));
+      // The tab: the stream (when on air), the cast, and controls.
+      const showPlayer = k && k.channel && (k.live || k.on_air);
+      if (!showPlayer) { castPlayerFor = null; $("cast-player").replaceChildren(); }
+      else if (castPlayerFor !== k.channel) { castPlayerFor = k.channel; $("cast-player").replaceChildren(twitchPlayer(k.channel), el("div", { style: "height:12px" })); }
+      const parts = [];
+      if (k) {
+        parts.push(castCard(k, { hideTeams: true, hideMatchLink: true, viewer: { caster: v.can_claim, id: me && me.user.id }, onClaim: v.can_claim ? () => castAct(() => api(`/casts/${k.id}/claim`, { method: "POST", body: {} }), "You're casting this match. Both teams and the host have been told.") : null }));
+        const controls = castControls(k, { canManage: v.can_manage, me: me && me.user.id, onDone: async (msg) => { await loadCast(); castNote(msg); }, onError: (msg) => castNote(msg, true) });
+        if (controls) parts.push(controls);
+        if (v.plays_in_match && v.caster) parts.push(el("p", { class: "muted small" }, "You're playing in this match, so you can't cast it."));
+      } else if (v.can_manage || v.can_claim) {
+        // No cast yet: the host can feature it (with or without a caster), a caster can claim it.
+        const caster = el("input", { placeholder: "Caster's username (optional)", "aria-label": "Caster's username", maxlength: "40" });
+        const stream = el("input", { placeholder: v.twitch ? `${v.twitch} (your Twitch)` : "Twitch channel, or a YouTube or Kick link", "aria-label": "Stream", maxlength: "300" });
+        const time = el("input", { type: "datetime-local", "aria-label": "Start time" });
+        const myself = el("input", { type: "checkbox" });
+        const agreed = !!data.match.sched_at;
+        parts.push(el("p", { class: "muted" }, v.can_manage
+          ? "Feature this match for casting. Name a caster with the Caster badge, or leave it empty and every caster is told it's waiting for one."
+          : "Cast this match on your stream. Both teams and the host are told, and the match shows a Watch live link."),
+          el("form", { class: "cast-edit", onsubmit: (e) => {
+            e.preventDefault();
+            const body = { match_id: data.match.id, stream: stream.value };
+            if (!agreed && time.value) body.starts_at = new Date(time.value).getTime();
+            if (v.can_manage && caster.value.trim() && !myself.checked) body.caster = caster.value.trim();
+            if (!v.can_manage || myself.checked) body.claim = true;
+            castAct(() => api("/casts", { method: "POST", body }), body.claim ? "You're casting this match. Both teams and the host have been told." : body.caster ? `${body.caster} will cast this match. They've been told.` : "Featured. Casters have been told it needs a caster.");
+          } },
+            v.can_manage ? el("label", {}, "Caster", caster) : null,
+            v.can_manage && v.can_claim ? el("label", { class: "check" }, myself, "I'll cast it myself") : null,
+            el("label", {}, "Stream (optional; the caster's own Twitch is used if empty)", stream),
+            agreed ? el("p", { class: "muted small", style: "margin:0" }, `Starts at the agreed match time: ${castWhen(data.match.sched_at)}.`) : el("label", {}, "Start time (optional)", time),
+            el("div", { class: "row" }, el("button", { type: "submit", class: "small" }, v.can_manage ? "Feature for casting" : "Cast this match"))));
+      }
+      $("cast").replaceChildren(...parts);
+    }
+
     // ---- Load and refresh ----
     function render() {
       renders++;
@@ -771,6 +851,7 @@
       renderVeto();
       renderScores();
       renderLineups();
+      renderCast();
       showTab(tab);
     }
 
@@ -785,7 +866,7 @@
       const json = JSON.stringify(fresh).replace(/"now":\d+/, "");
       if (!force && json === lastJson) return;
       // Don't redraw under someone typing scores or picking a sub; the next refresh catches up.
-      if (!force && (dirty || (document.activeElement && document.activeElement.closest("#scores, #subs, #send-form, #time, #noshow")))) return;
+      if (!force && (dirty || (document.activeElement && document.activeElement.closest("#scores, #subs, #send-form, #time, #noshow, #cast")))) return;
       if (force) dirty = false;
       const changedReport = data && (data.match.report_team_id !== fresh.match.report_team_id || data.match.status !== fresh.match.status || data.match.disputed !== fresh.match.disputed);
       if (changedReport) draft = null;
@@ -796,9 +877,12 @@
     }
 
     (async () => {
-      renderNav(await getMe());
+      me = await getMe();
+      renderNav(me);
       if (!matchId) { $("page-error").textContent = "No match was given."; return; }
+      await loadCast();
       await load(true);
+      setInterval(() => { if (!document.hidden && !(document.activeElement && document.activeElement.closest("#cast"))) loadCast(); }, 60000);
       // Both teams see the veto and scores update without reloading.
       setInterval(() => { if (!document.hidden) { load(false); if (tab === "chat") loadChat(); } }, 5000);
     })();

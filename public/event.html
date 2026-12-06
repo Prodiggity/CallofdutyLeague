@@ -28,6 +28,7 @@
 
     <section data-panel="overview">
       <div class="card announce-latest" id="latest-announcement" hidden></div>
+      <div class="card watch-banner" id="watch-now" hidden></div>
 
       <div class="card checkin-card" id="checkin-card" hidden>
         <h2 id="checkin-title">Check-in</h2>
@@ -146,6 +147,25 @@
       </div>
     </section>
 
+    <section data-panel="watch" hidden>
+      <p class="error" id="cast-error" role="alert"></p>
+      <p class="notice" id="cast-notice"></p>
+      <div class="cast-grid" id="event-casts"></div>
+      <p class="muted" id="no-casts" hidden></p>
+      <div class="card" id="cast-form-card" hidden>
+        <h2>Add a cast of the event</h2>
+        <p class="muted small">For a stream that covers a day of the event, like "Grand final day". To cast one match, open the match and use its Cast tab.</p>
+        <form id="cast-form" class="cast-edit" novalidate>
+          <label>Name<input name="title" maxlength="80" placeholder="Grand final day" required></label>
+          <label>Start time<input name="starts_at" type="datetime-local" required></label>
+          <label>Caster (optional: a username with the Caster badge; empty = casters are told it needs one)<input name="caster" maxlength="40"></label>
+          <label>Stream (optional: Twitch channel, or a YouTube or Kick link; the caster's Twitch if empty)<input name="stream" maxlength="300"></label>
+          <div class="row"><button type="submit" class="small">Add cast</button></div>
+          <p class="error" role="alert"></p>
+        </form>
+      </div>
+    </section>
+
     <section data-panel="minors" hidden>
       <div class="card">
         <h2>Minor tournaments</h2>
@@ -194,12 +214,13 @@
     </section>
   </main>
   <script src="/app.js"></script>
+  <script src="/casts.js"></script>
   <script>
     const eventId = new URLSearchParams(location.search).get("id");
     const pageError = document.getElementById("page-error");
     let data;
     // What's picked on the page. Kept across refreshes after an action. The tab is also kept in the address (#standings).
-    const TABS = ["overview", "announcements", "teams", "standings", "schedule", "playoffs", "minors"];
+    const TABS = ["overview", "announcements", "teams", "standings", "schedule", "playoffs", "minors", "watch"];
     let tab = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : null;
     let groupPick = null, weekPick = null, bracketPick = null, teamsPick = null, teamsState = null;
 
@@ -509,6 +530,9 @@
         ...(league && data.group_standings ? [{ value: "standings", label: "Standings" }] : []),
         ...(group.length ? [{ value: "schedule", label: league ? "Schedule" : "Bracket" }] : []),
         ...(po.length ? [{ value: "playoffs", label: league ? "Playoffs" : "Bracket" }] : []),
+        // Casts of this event's matches or of the event itself (the host sees it to add one).
+        ...(castsData && (castsData.casts.length || castsData.viewer.can_manage)
+          ? [{ value: "watch", label: `Watch${castsData.casts.length ? ` (${castsData.casts.length})` : ""}` }] : []),
         // Leagues: minor tournaments inside them (the host sees the tab to add the first one).
         ...(league && (data.minors.length || (data.viewer.is_owner && event.status !== "completed"))
           ? [{ value: "minors", label: `Minors${data.minors.length ? ` (${data.minors.length})` : ""}` }] : []),
@@ -892,6 +916,7 @@
       renderTeams();
       renderMinors();
       renderAnnouncements();
+      await loadCasts();
       showTab(tab);
 
       document.getElementById("manage-card").hidden = !viewer.can_manage;
@@ -1057,6 +1082,52 @@
     document.getElementById("discord-remove").addEventListener("click", () => {
       if (confirm("Stop posting this event's alerts to Discord?"))
         discordAct(() => api(`/events/${data.event.id}/discord`, { method: "DELETE" }), "Discord alerts are off.");
+    });
+
+    // ---- Casts (Watch tab, and a "Watch live" card on the Overview) ----
+    let castsData = null;
+    async function loadCasts() {
+      try { castsData = await api(`/events/${encodeURIComponent(eventId)}/casts`); } catch { castsData = null; }
+      renderCasts();
+    }
+    function castNote(msg, isError) {
+      document.getElementById("cast-error").textContent = isError ? msg : "";
+      document.getElementById("cast-notice").textContent = isError ? "" : msg;
+    }
+    function renderCasts() {
+      const now = document.getElementById("watch-now");
+      if (!castsData) { now.hidden = true; return; }
+      const v = castsData.viewer;
+      const list = castsData.casts;
+      const live = list.filter((k) => k.on_air);
+      now.hidden = !live.length;
+      if (live.length) {
+        const k = live[0];
+        now.replaceChildren(el("span", { style: "font-size:1.3rem" }, "🎙"),
+          el("div", { class: "grow" }, el("strong", {}, "Live now: ", castName(k)), " ", castLiveBadge(k),
+            el("div", { class: "small muted" }, k.casters.length ? ["Cast by ", castCasterList(k)] : "", live.length > 1 ? ` · ${live.length - 1} more cast${live.length > 2 ? "s" : ""} on now` : "")),
+          castWatchButton(k),
+          el("a", { class: "button small secondary", href: "#watch", onclick: (e) => { e.preventDefault(); showTab("watch"); history.replaceState(null, "", location.pathname + location.search + "#watch"); } }, "All casts"));
+      }
+      const claim = (k) => api(`/casts/${k.id}/claim`, { method: "POST", body: {} }).then(async () => { await loadCasts(); showTab(tab); castNote(`You're casting ${castName(k)}.`); }, (err) => castNote(err.message, true));
+      document.getElementById("event-casts").replaceChildren(...list.map((k) => castCard(k, {
+        viewer: { caster: v.caster, id: v.id }, onClaim: v.caster ? claim : null,
+        extra: castControls(k, { canManage: v.can_manage, me: v.id, onDone: async (msg) => { await loadCasts(); showTab(tab); castNote(msg); }, onError: (msg) => castNote(msg, true) }),
+      })));
+      const none = document.getElementById("no-casts");
+      none.hidden = list.length > 0;
+      none.textContent = "No casts coming up for this event yet. Open a match and use its Cast tab to feature it for casting.";
+      document.getElementById("cast-form-card").hidden = !v.can_manage;
+    }
+    handleForm(document.getElementById("cast-form"), async (f) => {
+      await api("/casts", { method: "POST", body: {
+        event_id: data.event.id, title: f.title, caster: f.caster, stream: f.stream,
+        starts_at: f.starts_at ? new Date(f.starts_at).getTime() : null,
+      } });
+      document.getElementById("cast-form").reset();
+      await loadCasts();
+      showTab(tab);
+      castNote(f.caster ? `Cast added. ${f.caster} has been told.` : "Cast added. Casters have been told it needs a caster.");
     });
 
     // Links to a tab (like #standings) and the browser's back button switch tabs.

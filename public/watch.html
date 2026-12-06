@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Watch · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main class="wide">
+    <div class="page-head">
+      <h1>Watch</h1>
+    </div>
+    <p class="muted" id="intro">Matches cast live by the site's casters, and players streaming on Twitch. Times are shown in your time zone.</p>
+    <p class="error" id="page-error" role="alert"></p>
+    <p class="notice" id="page-notice"></p>
+
+    <div class="tabs" id="tabs" role="tablist" aria-label="Watch sections"></div>
+
+    <section data-panel="live">
+      <div class="card" id="player-card" hidden>
+        <div class="featured-stream">
+          <div id="player"></div>
+          <div class="stream-info" id="player-info"></div>
+        </div>
+      </div>
+      <h2 id="live-casts-title" hidden>Casts on now</h2>
+      <div class="cast-grid" id="live-casts"></div>
+      <h2 id="live-streams-title" hidden>Players live on Twitch</h2>
+      <div class="agents" id="live-streams"></div>
+      <div class="card" id="nothing-live" hidden>
+        <p style="margin:0" id="nothing-live-text">Nobody's live right now.</p>
+      </div>
+      <p class="muted small" id="twitch-note" hidden></p>
+    </section>
+
+    <section data-panel="schedule" hidden>
+      <div class="tabs sub" id="schedule-filter" role="tablist" aria-label="Show"></div>
+      <div class="cast-grid" id="schedule"></div>
+      <p class="muted" id="schedule-empty" hidden></p>
+      <div id="castable-box" hidden>
+        <h2>Matches you could cast</h2>
+        <p class="muted small">Upcoming matches in running events that nobody is casting yet. Claiming one tells both teams and the host.</p>
+        <div class="cast-grid" id="castable"></div>
+      </div>
+    </section>
+
+    <section data-panel="casters" hidden>
+      <div class="card" id="caster-cta"></div>
+      <div class="agents" id="casters"></div>
+      <p class="muted" id="casters-empty" hidden>No casters yet.</p>
+    </section>
+
+    <section data-panel="streamers" hidden>
+      <div class="card filters">
+        <label>Search<input id="streamer-search" type="search" placeholder="Player or Twitch name"></label>
+        <label class="check"><input id="streamer-live" type="checkbox"> Live now only</label>
+      </div>
+      <p class="muted small">Players who added their Twitch name under Settings &gt; Public profile and let the site feature their stream.</p>
+      <div class="agents" id="streamers"></div>
+      <p class="muted" id="streamers-empty" hidden>No streamers yet.</p>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+  <script src="/casts.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const TABS = [["live", "Live now"], ["schedule", "Cast schedule"], ["casters", "Casters"], ["streamers", "Streamers"]];
+    let tab = TABS.some(([k]) => k === location.hash.slice(1)) ? location.hash.slice(1) : null;
+    let filter = "all";
+    let data = null, me = null;
+    let playing = null; // what's in the player: { kind: "cast"|"streamer", id }
+
+    function notice(msg) { $("page-notice").textContent = msg; $("page-error").textContent = ""; }
+    function problem(msg) { $("page-error").textContent = msg; $("page-notice").textContent = ""; }
+
+    function showTab(t) {
+      tab = TABS.some(([k]) => k === t) ? t : (data && (data.live_casts.length || data.streamers.some((s) => s.live)) ? "live" : data && data.casts.length ? "schedule" : "live");
+      const counts = {
+        live: data ? data.live_casts.length + data.streamers.filter((s) => s.live).length : 0,
+        schedule: data ? data.live_casts.length + data.casts.length : 0,
+        casters: data ? data.casters.length : 0,
+      };
+      $("tabs").replaceChildren(...TABS.map(([k, label]) => el("button", {
+        type: "button", role: "tab", class: "small secondary" + (k === tab ? " active" : ""), "aria-selected": String(k === tab),
+        onclick: () => { history.replaceState(null, "", `#${k}`); showTab(k); },
+      }, label, counts[k] ? el("span", { class: "count" }, String(counts[k])) : null)));
+      document.querySelectorAll("section[data-panel]").forEach((s) => { s.hidden = s.dataset.panel !== tab; });
+    }
+
+    async function claim(k) {
+      try {
+        await api(`/casts/${k.id}/claim`, { method: "POST", body: {} });
+        await load();
+        notice(`You're casting ${castName(k)}. The host${k.match ? " and both teams" : ""} have been told.`);
+      } catch (err) { problem(err.message); }
+    }
+
+    // ---- Live now ----
+    function play(item) {
+      playing = item;
+      const card = $("player-card");
+      if (!item) { card.hidden = true; $("player").replaceChildren(); return; }
+      card.hidden = false;
+      if (item.kind === "cast") {
+        const k = data.live_casts.find((x) => x.id === item.id);
+        if (!k) return play(null);
+        $("player").replaceChildren(k.channel ? twitchPlayer(k.channel, { autoplay: true })
+          : el("div", { class: "twitch-frame off" }, el("p", {}, "This cast streams on ", k.stream_url && /kick/i.test(k.stream_url) ? "Kick" : "YouTube", ".")));
+        $("player-info").replaceChildren(
+          el("p", { class: "muted small", style: "margin:0 0 4px" }, "🎙 Cast live"),
+          el("h2", {}, castName(k), " ", castLiveBadge(k)),
+          el("p", { class: "muted small" }, el("a", { href: `/event?id=${k.event.id}` }, k.event.name), k.match ? ` · ${k.match.where}` : ""),
+          el("p", {}, castCasterList(k)),
+          el("div", { class: "row" }, castWatchButton(k), k.match ? el("a", { class: "button small secondary", href: `/match?id=${k.match.id}` }, "Match page") : null));
+      } else {
+        const s = data.streamers.find((x) => x.id === item.id);
+        if (!s) return play(null);
+        $("player").replaceChildren(twitchPlayer(s.twitch, { autoplay: true }));
+        $("player-info").replaceChildren(
+          el("p", { class: "muted small", style: "margin:0 0 4px" }, "Streaming now"),
+          el("div", { class: "who" }, picture("user", s.id, s.avatar_at, s.username, 40),
+            el("div", { style: "margin-left:8px" }, el("strong", {}, playerLink(s.username)), s.caster ? el("span", { class: "badge alt" }, "🎙 Caster") : null,
+              el("div", { class: "muted small" }, s.ign || ""))),
+          s.title ? el("p", { class: "stream-title" }, s.title) : null,
+          s.game ? el("p", { class: "muted small" }, s.game) : null,
+          el("div", { class: "row" },
+            el("a", { class: "button small", href: `https://twitch.tv/${encodeURIComponent(s.twitch)}`, target: "_blank", rel: "noopener noreferrer nofollow" }, "Watch on Twitch"),
+            el("a", { class: "button small secondary", href: `/player?u=${encodeURIComponent(s.username)}` }, "Profile")));
+      }
+    }
+
+    function streamerCard(s, { watchHere = true } = {}) {
+      return el("div", { class: "card agent" },
+        el("div", { class: "who" }, picture("user", s.id, s.avatar_at, s.username, 44),
+          el("div", { style: "margin-left:10px;min-width:0" },
+            el("strong", {}, playerLink(s.username)), s.live ? el("span", { class: "pill on-air", style: "margin-left:6px" }, "● LIVE") : null,
+            el("div", { class: "muted small" }, s.ign || ""))),
+        s.live && s.title ? el("p", { class: "agent-bio" }, s.title) : null,
+        el("div", { class: "agent-tags" },
+          s.caster ? el("span", { class: "badge alt", style: "margin-left:0" }, "🎙 Caster") : null,
+          s.live && s.game ? el("span", { class: "pill" }, s.game) : null),
+        el("div", { class: "row agent-action" },
+          s.live && watchHere ? el("button", { type: "button", class: "small", onclick: () => { history.replaceState(null, "", "#live"); showTab("live"); play({ kind: "streamer", id: s.id }); scrollTo({ top: 0, behavior: "smooth" }); } }, "Watch here") : null,
+          el("a", { class: `button small${s.live && watchHere ? " secondary" : ""}`, href: `https://twitch.tv/${encodeURIComponent(s.twitch)}`, target: "_blank", rel: "noopener noreferrer nofollow" }, `twitch.tv/${s.twitch}`)));
+    }
+
+    function renderLive() {
+      const casts = data.live_casts;
+      const live = data.streamers.filter((s) => s.live);
+      $("live-casts-title").hidden = !casts.length;
+      $("live-casts").replaceChildren(...casts.map((k) => castCard(k, { showEvent: true, watchHere: (x) => { play({ kind: "cast", id: x.id }); scrollTo({ top: 0, behavior: "smooth" }); } })));
+      $("live-streams-title").hidden = !live.length;
+      $("live-streams").replaceChildren(...live.map((s) => streamerCard(s)));
+      const nothing = !casts.length && !live.length;
+      $("nothing-live").hidden = !nothing;
+      if (nothing) {
+        const next = data.casts.find((k) => k.starts_at && !k.needs_caster);
+        $("nothing-live-text").replaceChildren("Nobody's live right now.",
+          next ? el("span", {}, " Next cast: ", el("strong", {}, castName(next)), ` on ${castWhen(next.starts_at)}. `, el("a", { href: "#schedule", onclick: (e) => { e.preventDefault(); history.replaceState(null, "", "#schedule"); showTab("schedule"); } }, "See the schedule")) : null);
+      }
+      // Without the Twitch keys the site can't tell who is live; say so to admins only.
+      $("twitch-note").hidden = data.twitch_enabled || !(me && me.user.admin_access);
+      $("twitch-note").textContent = "Admins: LIVE badges need the site's Twitch check switched on (Admin > Site settings > Featured stream has the steps).";
+      // Keep what's playing; otherwise start the first cast on Twitch (muted).
+      const still = playing && (playing.kind === "cast" ? casts.some((k) => k.id === playing.id && k.channel) : live.some((s) => s.id === playing.id));
+      if (!still) { const first = casts.find((k) => k.channel); play(first ? { kind: "cast", id: first.id } : null); }
+    }
+
+    // ---- Schedule ----
+    function renderSchedule() {
+      const v = data.viewer;
+      // Casts on now come first (with their LIVE badge), then the rest by time.
+      const all = [...data.live_casts, ...data.casts];
+      const open = all.filter((k) => k.needs_caster);
+      const mine = v ? all.filter((k) => k.casters.some((x) => x.id === v.id)) : [];
+      const options = [["all", "All casts", all.length], ["open", "Needs a caster", open.length]];
+      if (v && v.caster) options.push(["mine", "My casts", mine.length]);
+      if (!options.some(([k]) => k === filter)) filter = "all";
+      $("schedule-filter").replaceChildren(...options.map(([k, label, n]) => el("button", {
+        type: "button", role: "tab", class: "small secondary" + (k === filter ? " active" : ""), "aria-selected": String(k === filter),
+        onclick: () => { filter = k; renderSchedule(); },
+      }, label, n ? el("span", { class: "count" }, String(n)) : null)));
+      const list = filter === "open" ? open : filter === "mine" ? mine : all;
+      $("schedule").replaceChildren(...list.map((k) => castCard(k, { showEvent: true, viewer: v, onClaim: v && v.caster && !v.banned ? claim : null })));
+      $("schedule-empty").hidden = list.length > 0;
+      $("schedule-empty").textContent = filter === "open" ? "No casts are waiting for a caster." : filter === "mine" ? "You aren't casting anything coming up. Claim a match below or from any match page." : "No casts coming up yet. Hosts can feature a match for casting from its match page, and casters can claim matches.";
+      const castable = data.castable || [];
+      $("castable-box").hidden = !(v && v.caster && !v.banned && castable.length);
+      $("castable").replaceChildren(...castable.map((m) => el("div", { class: "card cast-card" },
+        el("div", { class: "cast-body" },
+          el("div", { class: "cast-head" }, el("strong", { class: "cast-time" }, m.starts_at ? castWhen(m.starts_at) : "No match time yet")),
+          el("div", { class: "cast-match" }, castTeam(m.team1), castTeam(m.team2)),
+          el("p", { class: "muted small", style: "margin:0" }, el("a", { href: `/event?id=${m.event.id}` }, m.event.name), ` · ${m.where}`)),
+        el("div", { class: "row cast-actions" },
+          el("button", { type: "button", class: "small", onclick: async () => {
+            try {
+              await api("/casts", { method: "POST", body: { match_id: m.match_id, claim: true } });
+              await load();
+              notice(`You're casting ${castName({ match: m })}. Both teams and the host have been told. Set your stream and time under "My casts" or on the match page.`);
+            } catch (err) { problem(err.message); }
+          } }, "Cast this"),
+          el("a", { class: "button small secondary", href: `/match?id=${m.match_id}` }, "Match page")))));
+    }
+
+    // ---- Casters ----
+    function renderCasters() {
+      const v = data.viewer;
+      $("caster-cta").replaceChildren(
+        v && v.caster
+          ? el("p", { style: "margin:0" }, "🎙 You're a caster. Claim matches on the ", el("a", { href: "#schedule", onclick: (e) => { e.preventDefault(); history.replaceState(null, "", "#schedule"); showTab("schedule"); } }, "Cast schedule"),
+              " tab or from any match page. ", v.twitch ? `Your casts stream on twitch.tv/${v.twitch} unless you pick another channel.` : el("span", {}, "Add your Twitch name in ", el("a", { href: "/settings" }, "Settings"), " so viewers can find your casts."))
+          : el("p", { style: "margin:0" }, "Want to cast matches on this site? ", el("a", { href: "/apply?tab=caster" }, "Apply to be a caster"), ". Approved casters get the 🎙 Caster badge and can claim matches to cast."));
+      $("casters").replaceChildren(...data.casters.map((s) => {
+        const links = [];
+        if (s.twitch) links.push(el("a", { class: "pill", href: `https://twitch.tv/${encodeURIComponent(s.twitch)}`, target: "_blank", rel: "noopener noreferrer nofollow" }, "Twitch"));
+        if (s.youtube) links.push(el("a", { class: "pill", href: `https://youtube.com/@${encodeURIComponent(s.youtube)}`, target: "_blank", rel: "noopener noreferrer nofollow" }, "YouTube"));
+        if (s.x) links.push(el("a", { class: "pill", href: `https://x.com/${encodeURIComponent(s.x)}`, target: "_blank", rel: "noopener noreferrer nofollow" }, "X"));
+        return el("div", { class: "card agent" },
+          el("div", { class: "who" }, picture("user", s.id, s.avatar_at, s.username, 48),
+            el("div", { style: "margin-left:10px;min-width:0" },
+              el("strong", {}, playerLink(s.username)), s.live ? el("span", { class: "pill on-air", style: "margin-left:6px" }, "● LIVE") : null,
+              el("div", { class: "muted small" }, s.ign || ""))),
+          el("div", { class: "agent-tags" }, el("span", { class: "badge alt", style: "margin-left:0" }, "🎙 Caster"), ...links),
+          s.bio ? el("p", { class: "agent-bio small" }, s.bio) : null,
+          el("p", { class: "muted small", style: "margin:0" }, `${s.casts_done} cast${s.casts_done === 1 ? "" : "s"} done · ${s.casts_upcoming} coming up`),
+          el("div", { class: "row agent-action" }, el("a", { class: "button small secondary", href: `/player?u=${encodeURIComponent(s.username)}` }, "Profile")));
+      }));
+      $("casters-empty").hidden = data.casters.length > 0;
+    }
+
+    // ---- Streamers ----
+    function renderStreamers() {
+      const q = $("streamer-search").value.trim().toLowerCase();
+      const liveOnly = $("streamer-live").checked;
+      const list = data.streamers.filter((s) => (!liveOnly || s.live) &&
+        (!q || s.username.toLowerCase().includes(q) || (s.twitch || "").toLowerCase().includes(q) || (s.ign || "").toLowerCase().includes(q)));
+      $("streamers").replaceChildren(...list.map((s) => streamerCard(s)));
+      $("streamers-empty").hidden = list.length > 0;
+      $("streamers-empty").textContent = data.streamers.length ? "No streamers match." : "No streamers yet. Add your Twitch name under Settings > Public profile to show up here.";
+    }
+    $("streamer-search").addEventListener("input", () => data && renderStreamers());
+    $("streamer-live").addEventListener("change", () => data && renderStreamers());
+
+    async function load() {
+      try { data = await api("/watch"); } catch (err) { problem(err.message); return; }
+      showTab(tab);
+      renderLive();
+      renderSchedule();
+      renderCasters();
+      renderStreamers();
+    }
+
+    (async () => {
+      me = await getMe();
+      renderNav(me);
+      await load();
+      // Live status changes every few minutes; check again now and then (not while typing a search).
+      setInterval(() => { if (!document.hidden && document.activeElement !== $("streamer-search")) load(); }, 120000);
+    })();
+    window.addEventListener("hashchange", () => { if (data) showTab(location.hash.slice(1)); });
+  </script>
+</body>
+</html>
