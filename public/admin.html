@@ -44,6 +44,11 @@
 
     <section id="tab-site" hidden>
     <div class="tabs sub" id="site-tabs" role="tablist" aria-label="Site settings"></div>
+    <div class="card" id="eights-card" hidden>
+      <h2>8s</h2>
+      <p class="muted">8s is run from the 8s page's Manage tab: open or close the queue, best of 3 or 5, the 8s Discord channel, disputed matches and penalties.</p>
+      <a class="button" href="/8s#manage">Open 8s Manage</a>
+    </div>
     <div class="card" id="rules-card" hidden>
       <h2>CDL rules</h2>
       <p class="muted">What players see under "CDL Rules" on the Leagues, Tournaments and event pages. When the CDL publishes new competitive settings, copy the changes in here.
@@ -208,7 +213,7 @@
     let me = null;
     const may = (perm) => canDo(me, perm);
     const PLAYER_PERMS = ["ban", "permaban", "delete_users", "email_bans", "reset_links", "hosting", "partners", "casters"];
-    const SITE_PERMS = ["rules", "banners", "sponsors", "contact", "about", "applications", "site_menu", "twitch"];
+    const SITE_PERMS = ["rules", "banners", "sponsors", "contact", "about", "applications", "site_menu", "twitch", "eights"];
     // Site settings sub-tabs: [key, label, card id, can this player use it].
     const SITE_SUBS = () => [
       ["rules", "CDL rules", "rules-card", may("rules")],
@@ -217,6 +222,7 @@
       ["footer", "Footer pages", "footer-card", may("contact") || may("about") || may("applications")],
       ["menu", "League menu tab", "menu-card", may("site_menu")],
       ["twitch", "Featured stream", "twitch-card", may("twitch")],
+      ["eights", "8s", "eights-card", may("eights")],
     ].filter((x) => x[3]);
     let siteSub = null;
     function showSiteSub(name) {
@@ -229,7 +235,7 @@
         type: "button", role: "tab", class: `small secondary${k === name ? " active" : ""}`, "aria-selected": String(k === name),
         onclick: () => { showSiteSub(k); history.replaceState(null, "", `/admin?tab=site&sub=${k}`); },
       }, label, k === "footer" ? el("span", { class: "count", id: "footer-sub-count" }) : null)));
-      for (const card of ["rules-card", "banners-card", "sponsors-card", "footer-card", "menu-card", "twitch-card"])
+      for (const card of ["rules-card", "banners-card", "sponsors-card", "footer-card", "menu-card", "twitch-card", "eights-card"])
         document.getElementById(card).hidden = !subs.some(([k, , id]) => k === name && id === card);
       if (name === "banners" && !bannersLoaded) loadBanners().catch((err) => { pageError.textContent = err.message; });
     }

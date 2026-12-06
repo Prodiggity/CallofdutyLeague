@@ -7,6 +7,7 @@ import { auth, loadUser, requireUser } from "./auth";
 import { admin } from "./admin";
 import { checkin, checkinTick } from "./checkin";
 import { discord, flushDiscord } from "./discord";
+import { eights, eightsTick } from "./eights";
 import { events } from "./events";
 import { friends } from "./friends";
 import { images } from "./images";
@@ -69,6 +70,7 @@ api.on("POST", "/teams", rateLimit("create-team", 10, HOUR));
 api.on("POST", "/teams/:id/invites", rateLimit("invites", 60, HOUR));
 api.on("POST", "/friends/requests", rateLimit("friend-requests", 30, HOUR));
 api.on("POST", "/scrims", rateLimit("scrims", 20, HOUR));
+api.on("POST", "/8s/matches/:id/chat", rateLimit("messages", 20, MINUTE));
 api.on("POST", "/events", rateLimit("create-event", 20, HOUR));
 api.on("POST", "/events/:id/announcements", rateLimit("announcements", 30, HOUR));
 api.on("POST", ["/series", "/series/:id/seasons"], rateLimit("create-series", 20, HOUR));
@@ -97,6 +99,8 @@ api.route("/", banners);
 api.route("/", sitePages);
 api.route("/", apply);
 api.route("/", checkin);
+// 8s pickup queues (public pages; joining and playing need a login, checked there).
+api.route("/", eights);
 api.route("/", announcements);
 // Host series (a host's recurring league or tournament and its seasons).
 api.route("/", series);
@@ -146,6 +150,8 @@ export default {
         await expireNoShows(env).catch((e) => console.error("cron", e?.stack ?? e));
         // Tournament check-in alerts (open, 5 minutes left, closed), then send waiting Discord alerts.
         await checkinTick(env).catch((e) => console.error("checkin", e?.stack ?? e));
+        // 8s: failed ready checks, unanswered score reports, stale matches and queue pops.
+        await eightsTick(env).catch((e) => console.error("8s", e?.stack ?? e));
         await flushDiscord(env).catch((e) => console.error("discord", e?.stack ?? e));
       })(),
     );

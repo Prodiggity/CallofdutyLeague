@@ -103,6 +103,7 @@ function renderNav(me) {
     el("a", { href: "/rankings", ...(here === "/rankings" ? { "aria-current": "page" } : {}) }, "Rankings"),
     el("a", { href: "/free-agents", ...(here === "/free-agents" ? { "aria-current": "page" } : {}) }, "Free Agents"),
     el("a", { href: "/scrims", ...(here === "/scrims" ? { "aria-current": "page" } : {}) }, "Scrim Finder"),
+    el("a", { href: "/8s", title: "8s pickup games", ...(here === "/8s" || here === "/8s-match" ? { "aria-current": "page" } : {}) }, "8s"),
     el("a", { href: "/sponsors", ...(here === "/sponsors" ? { "aria-current": "page" } : {}) }, "Sponsors"),
     el("a", { href: "/search", class: "nav-search", title: "Search players, teams and events", "aria-label": "Search",
       ...(here === "/search" ? { "aria-current": "page" } : {}) }, searchIcon()),
