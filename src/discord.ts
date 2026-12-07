@@ -60,12 +60,30 @@ export const ALERT_TYPES = {
     { key: "matches", label: "Teams", hint: "Line-ups when a match starts" },
     { key: "results", label: "Results", hint: "Final scores and disputes" },
   ],
+  // A player's own alert channel (Settings > Discord). Sorted by playerAlertType().
+  player: [
+    { key: "matches", label: "Matches", hint: "Match ready, times, scores, disputes, no-shows, check-in, 8s" },
+    { key: "events", label: "Events", hint: "Sign-ups, announcements, playoffs, casts" },
+    { key: "teams", label: "Teams & scrims", hint: "Team news and accepted scrims" },
+    { key: "other", label: "Everything else", hint: "Friends, achievements, staff and account" },
+  ],
 } as const;
 export type RouteKind = keyof typeof ALERT_TYPES;
 export type TeamAlertType = (typeof ALERT_TYPES.team)[number]["key"];
 export type EventAlertType = (typeof ALERT_TYPES.event)[number]["key"];
 export type EightsAlertType = (typeof ALERT_TYPES.eights)[number]["key"];
+export type PlayerAlertType = (typeof ALERT_TYPES.player)[number]["key"];
 
+/** Which type a player's notification is, from where it links (and check-in by its wording). */
+export function playerAlertType(link: string, message: string): PlayerAlertType {
+  if (/^\/(?:8s-match|match|8s)(?:[?#/]|$)/.test(link) || /check-?in/i.test(message)) return "matches";
+  if (/^\/(?:event|events|series|watch)(?:[?#/]|$)/.test(link)) return "events";
+  if (/^\/(?:team|scrims)(?:[?#/]|$)/.test(link)) return "teams";
+  return "other";
+}
+
+/** Where a kind's routes are kept (8s keeps them in app_state). */
+const ROUTE_COLUMN = { team: ["teams", "discord_routes"], event: ["events", "discord_routes"], player: ["users", "discord_alert_routes"] } as const;
 /** { type: "off" | bot channel value }. A type that isn't listed uses the main channel. */
 export type Routes = Record<string, string>;
 export function parseRoutes(raw: string | null | undefined): Routes {
@@ -366,17 +384,23 @@ async function setRoute(db: D1Database, kind: RouteKind, id: number, type: strin
     await db.prepare("INSERT INTO app_state (key, value) VALUES ('eights_routes', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1").bind(JSON.stringify(routes)).run();
     return true;
   }
-  const table = kind === "team" ? "teams" : "events";
+  const [table, col] = ROUTE_COLUMN[kind];
   const path = `$.${type}`;
-  const guard = "(?4 IS NULL OR json_extract(discord_routes, ?1) = ?4)";
+  const guard = `(?4 IS NULL OR json_extract(${col}, ?1) = ?4)`;
   const r = value === null
-    ? await db.prepare(`UPDATE ${table} SET discord_routes = json_remove(COALESCE(discord_routes, '{}'), ?1) WHERE id = ?2 AND ?3 IS NULL AND ${guard}`).bind(path, id, null, onlyIf ?? null).run()
-    : await db.prepare(`UPDATE ${table} SET discord_routes = json_set(COALESCE(discord_routes, '{}'), ?1, ?3) WHERE id = ?2 AND ${guard}`).bind(path, id, value, onlyIf ?? null).run();
+    ? await db.prepare(`UPDATE ${table} SET ${col} = json_remove(COALESCE(${col}, '{}'), ?1) WHERE id = ?2 AND ?3 IS NULL AND ${guard}`).bind(path, id, null, onlyIf ?? null).run()
+    : await db.prepare(`UPDATE ${table} SET ${col} = json_set(COALESCE(${col}, '{}'), ?1, ?3) WHERE id = ?2 AND ${guard}`).bind(path, id, value, onlyIf ?? null).run();
   return r.meta.changes > 0;
 }
 
-async function routeGone(db: D1Database, kind: "team" | "event", id: number, type: string) {
+async function routeGone(db: D1Database, kind: "team" | "event" | "player", id: number, type: string) {
   const what = typeLabel(kind, type);
+  if (kind === "player") {
+    await db.prepare("INSERT INTO notifications (user_id, message, link, created_at) VALUES (?, ?, '/settings#discord', ?)")
+      .bind(id, `Discord ${what.toLowerCase()} alerts are off: the bot can't post in that channel any more. Pick another in Settings > Discord.`, Date.now())
+      .run();
+    return;
+  }
   await db
     .prepare(
       kind === "team"
@@ -396,12 +420,12 @@ async function flushDms(env: Env, origin: string) {
   if (!cur) return;
   const rows = await db
     .prepare(
-      `SELECT n.id, n.message, n.link, n.created_at, u.id AS user_id, u.discord_id, u.discord_channel, u.discord_dm, u.discord_alert_channel
+      `SELECT n.id, n.message, n.link, n.created_at, u.id AS user_id, u.discord_id, u.discord_channel, u.discord_dm, u.discord_alert_channel, u.discord_alert_routes
          FROM notifications n JOIN users u ON u.id = n.user_id
         WHERE n.id > ? ORDER BY n.id LIMIT 100`,
     )
     .bind(Number(cur.value))
-    .all<{ id: number; message: string; link: string; created_at: number; user_id: number; discord_id: string | null; discord_channel: string | null; discord_dm: number; discord_alert_channel: string | null }>();
+    .all<{ id: number; message: string; link: string; created_at: number; user_id: number; discord_id: string | null; discord_channel: string | null; discord_dm: number; discord_alert_channel: string | null; discord_alert_routes: string | null }>();
   if (!rows.results.length) return;
   // Move the cursor first (only if nobody else just did), so each notification is sent once.
   const last = rows.results[rows.results.length - 1].id;
@@ -414,11 +438,16 @@ async function flushDms(env: Env, origin: string) {
   for (const n of rows.results) {
     if (!n.discord_id || now - n.created_at > STALE_MS) continue;
     if (n.discord_dm) await sendDm(env, { id: n.user_id, discord_id: n.discord_id, discord_channel: n.discord_channel }, n.message, n.link, origin);
-    // Their own alert channel (Settings > Discord), @mentioning them.
-    const ch = botChannel(n.discord_alert_channel);
-    if (ch) {
-      const sent = await sendChannel(env, ch.channel, n.message, n.link, origin, [n.discord_id]);
-      if (!sent.ok && sent.gone) await db.prepare("UPDATE users SET discord_alert_channel = NULL WHERE id = ? AND discord_alert_channel = ?").bind(n.user_id, n.discord_alert_channel).run();
+    // Their own alert channel (Settings > Discord), or the channel they picked for this type, @mentioning them.
+    if (!botChannel(n.discord_alert_channel)) continue;
+    const type = playerAlertType(n.link, n.message);
+    const target = routeTarget(n.discord_alert_channel, parseRoutes(n.discord_alert_routes), type);
+    const ch = botChannel(target);
+    if (!ch) continue;
+    const sent = await sendChannel(env, ch.channel, n.message, n.link, origin, [n.discord_id]);
+    if (!sent.ok && sent.gone) {
+      if (target === n.discord_alert_channel) await db.prepare("UPDATE users SET discord_alert_channel = NULL WHERE id = ? AND discord_alert_channel = ?").bind(n.user_id, n.discord_alert_channel).run();
+      else if (await setRoute(db, "player", n.user_id, type, "off", target!)) await routeGone(db, "player", n.user_id, type);
     }
   }
 }
@@ -448,9 +477,9 @@ discord.get("/discord/invite", (c) => c.json({ url: botInviteUrl(c.env) }));
 
 discord.get("/discord/me", async (c) => {
   const user = c.get("user")!;
-  const row = await c.env.DB.prepare("SELECT discord_id, discord_name, discord_dm, discord_msg, discord_alert_channel FROM users WHERE id = ?")
+  const row = await c.env.DB.prepare("SELECT discord_id, discord_name, discord_dm, discord_msg, discord_alert_channel, discord_alert_routes FROM users WHERE id = ?")
     .bind(user.id)
-    .first<{ discord_id: string | null; discord_name: string | null; discord_dm: number; discord_msg: number; discord_alert_channel: string | null }>();
+    .first<{ discord_id: string | null; discord_name: string | null; discord_dm: number; discord_msg: number; discord_alert_channel: string | null; discord_alert_routes: string | null }>();
   return c.json({
     can_link: linkConfigured(c.env),
     can_dm: !!c.env.DISCORD_BOT_TOKEN,
@@ -458,7 +487,7 @@ discord.get("/discord/me", async (c) => {
     dm: !!row?.discord_dm,
     msg: !!row?.discord_msg,
     bot_invite: botInviteUrl(c.env),
-    alert_channel: webhookSummary(row?.discord_alert_channel ?? null),
+    alert_channel: alertSummary("player", row?.discord_alert_channel ?? null, row?.discord_alert_routes),
   });
 });
 
@@ -550,7 +579,7 @@ discord.put("/discord/me", async (c) => {
 discord.delete("/discord/me", async (c) => {
   const id = c.get("user")!.id;
   await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE users SET discord_id = NULL, discord_name = NULL, discord_channel = NULL, discord_alert_channel = NULL WHERE id = ?").bind(id),
+    c.env.DB.prepare("UPDATE users SET discord_id = NULL, discord_name = NULL, discord_channel = NULL, discord_alert_channel = NULL, discord_alert_routes = NULL WHERE id = ?").bind(id),
     c.env.DB.prepare("DELETE FROM discord_user_guilds WHERE user_id = ?").bind(id),
   ]);
   return c.json({ ok: true });
@@ -833,11 +862,30 @@ discord.put("/discord/me/channel", async (c) => {
   if (!row?.discord_id) return fail(c, 409, "Connect your Discord account first.");
   const value = await pickChannel(c, await readJson(c), `${user.username}'s site alerts will post in this channel.`, "/dashboard");
   if (value instanceof Response) return value;
-  await c.env.DB.prepare("UPDATE users SET discord_alert_channel = ? WHERE id = ?").bind(value, user.id).run();
-  return c.json({ channel: webhookSummary(value) });
+  // A channel in another server can't keep the per-type channels (they're picked from the main channel's server).
+  const old = await c.env.DB.prepare("SELECT discord_alert_channel AS ch, discord_alert_routes AS r FROM users WHERE id = ?").bind(user.id).first<{ ch: string | null; r: string | null }>();
+  const routes = parseRoutes(old?.r);
+  const guild = botChannel(value)!.guild;
+  if (botChannel(old?.ch ?? null)?.guild !== guild)
+    for (const [k, v] of Object.entries(routes)) if (v !== "off") delete routes[k];
+  const kept = Object.keys(routes).length ? JSON.stringify(routes) : null;
+  await c.env.DB.prepare("UPDATE users SET discord_alert_channel = ?, discord_alert_routes = ? WHERE id = ?").bind(value, kept, user.id).run();
+  return c.json({ channel: alertSummary("player", value, kept) });
 });
 
 discord.delete("/discord/me/channel", async (c) => {
-  await c.env.DB.prepare("UPDATE users SET discord_alert_channel = NULL WHERE id = ?").bind(c.get("user")!.id).run();
-  return c.json({ channel: webhookSummary(null) });
+  // Removing the channel forgets the per-type channels too.
+  await c.env.DB.prepare("UPDATE users SET discord_alert_channel = NULL, discord_alert_routes = NULL WHERE id = ?").bind(c.get("user")!.id).run();
+  return c.json({ channel: alertSummary("player", null, null) });
+});
+
+// Which of a player's alerts post in their alert channel, and which go to another channel in the same server.
+discord.put("/discord/me/routes", async (c) => {
+  const user = c.get("user")!;
+  const row = await c.env.DB.prepare("SELECT discord_id, discord_alert_channel FROM users WHERE id = ?").bind(user.id).first<{ discord_id: string | null; discord_alert_channel: string | null }>();
+  if (!row?.discord_id) return fail(c, 409, "Connect your Discord account first.");
+  const err = await saveRoute(c, "player", user.id, `${user.username}'s alerts`, row.discord_alert_channel, "/dashboard");
+  if (err) return err;
+  const fresh = await c.env.DB.prepare("SELECT discord_alert_routes AS r FROM users WHERE id = ?").bind(user.id).first<{ r: string | null }>();
+  return c.json({ channel: alertSummary("player", row.discord_alert_channel, fresh?.r) });
 });
