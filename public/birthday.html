@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Add your date of birth · CoD Amateur League</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">CoD <span>Amateur</span> League</a>
+    <nav></nav>
+  </header>
+  <main>
+    <div class="card narrow">
+      <h1>One quick thing</h1>
+      <p>Players must be 13 or older to use CoD Amateur League. Please add your date of birth to keep using your account.</p>
+      <form id="birthday" novalidate>
+        <div class="field">
+          <label for="birth_date">Date of birth</label>
+          <input id="birth_date" name="birth_date" type="date" required min="1900-01-01" autocomplete="bday">
+          <p class="muted small">Private: it's never shown on your profile or to other players. You can't change it later yourself, so please check it's right.</p>
+        </div>
+        <button type="submit">Save and continue</button>
+        <p class="error" role="alert"></p>
+      </form>
+      <p class="muted small" style="margin-top:12px"><a href="#" id="logout">Log out instead</a></p>
+    </div>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    (async () => {
+      const me = await requireLogin();
+      renderNav(me);
+      // Already added (or not needed): carry on.
+      if (!me.user.needs_birth_date) { location.replace(safeNext()); return; }
+      document.getElementById("birth_date").max = todayIso();
+      const form = document.getElementById("birthday");
+      handleForm(form, async ({ birth_date }) => {
+        if (!birth_date) throw new Error("Please enter your date of birth.");
+        try {
+          await api("/auth/birth-date", { method: "POST", body: { birth_date } });
+        } catch (err) {
+          // Under age: the account is locked and logged out.
+          if (err.status === 403) { form.replaceChildren(el("p", { class: "error" }, err.message)); document.getElementById("logout").hidden = true; renderNav(null); return; }
+          throw err;
+        }
+        location.href = safeNext();
+      });
+      document.getElementById("logout").addEventListener("click", async (e) => {
+        e.preventDefault();
+        await api("/auth/logout", { method: "POST", body: {} });
+        location.href = "/";
+      });
+    })();
+  </script>
+</body>
+</html>

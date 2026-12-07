@@ -365,6 +365,18 @@
         return el("div", { class: "manage" }, ...parts);
       }
 
+      // Date of birth (private: full admins see the date, staff only the age). Full admins can clear it,
+      // which also unlocks an under-age lock, so the player is asked again on their next visit.
+      const isFullAdmin = data.viewer.is_admin || data.viewer.is_owner;
+      parts.push(el("div", { class: "row" }, el("strong", {}, "Age:"),
+        el("span", {}, u.age === null ? el("span", { class: "muted" }, "Not given yet (asked on their next visit)")
+          : `${u.age}${u.birth_date ? ` (born ${u.birth_date})` : ""}`),
+        u.under_age ? el("span", { class: "pill banned" }, "Under 13: locked") : null,
+        isFullAdmin && u.age !== null ? el("button", { class: "small secondary", type: "button", onclick: () => {
+          if (confirm(`Clear ${u.username}'s date of birth? They'll be asked for it again next time they visit.${u.under_age ? " This also unlocks their account." : ""}`))
+            act(() => api(`/admin/users/${u.id}/birth-date/clear`, { method: "POST", body: {} }), `${u.username}'s date of birth was cleared.`);
+        } }, u.under_age ? "Unlock and ask again" : "Clear date of birth") : null));
+
       // Password reset link, for a player locked out of their account (sent to them another way).
       const linkBox = el("span", {});
       if (may("reset_links")) parts.push(el("div", { class: "row" }, el("strong", {}, "Password:"),
@@ -431,6 +443,7 @@
             u.is_owner ? el("span", { class: "badge" }, "Owner") : u.is_admin ? el("span", { class: "badge" }, "Admin") : u.has_admin_powers ? el("span", { class: "badge" }, "Staff") : null,
             u.is_partner ? partnerBadge() : null,
             u.banned_until ? el("span", { class: "pill banned" }, "Banned") : null,
+            u.under_age ? el("span", { class: "pill banned" }, "Under 13") : null,
             u.activision_id ? el("div", { class: "muted small" }, u.activision_id) : null),
           showEmail ? el("td", {}, u.email, data.email_enabled && !u.email_verified ? el("span", { class: "pill" }, "Unconfirmed") : null) : null,
           el("td", {}, formatDate(u.created_at)),

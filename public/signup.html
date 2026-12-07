@@ -30,6 +30,11 @@
           <input id="email" name="email" type="email" autocomplete="email" required>
         </div>
         <div class="field">
+          <label for="birth_date">Date of birth</label>
+          <input id="birth_date" name="birth_date" type="date" required min="1900-01-01" autocomplete="bday">
+          <p class="muted small">You must be 13 or older to join. Your date of birth is private: it's never shown on your profile or to other players.</p>
+        </div>
+        <div class="field">
           <label for="password">Password (at least 8 characters)</label>
           <input id="password" name="password" type="password" autocomplete="new-password" required minlength="8">
         </div>
@@ -47,9 +52,11 @@
   <script>
     renderNav(null);
     document.getElementById("login-link").href = "/login" + location.search;
-    handleForm(document.getElementById("signup"), async ({ username, ign, email, password, confirm }) => {
+    document.getElementById("birth_date").max = todayIso();
+    handleForm(document.getElementById("signup"), async ({ username, ign, email, birth_date, password, confirm }) => {
+      if (!birth_date) throw new Error("Please enter your date of birth.");
       if (password !== confirm) throw new Error("Passwords don't match.");
-      await api("/auth/signup", { method: "POST", body: { username, ign, email, password } });
+      await api("/auth/signup", { method: "POST", body: { username, ign, email, birth_date, password } });
       location.href = safeNext();
     });
   </script>
