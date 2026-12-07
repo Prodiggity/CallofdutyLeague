@@ -8,6 +8,7 @@ import { emailEnabled, sendEmail } from "./email";
 import { HOUR, hit, rateLimit } from "./ratelimit";
 import type { AppEnv, Env, User } from "./types";
 import { readJson, fail } from "./util";
+import { AGE_BLOCK_COOKIE, AGE_BLOCK_SECONDS, LOCKED_MESSAGE, MIN_AGE, UNDER_AGE_MESSAGE, ageOn, birthDateProblem, cleanBirthDate } from "./age";
 
 export const SESSION_COOKIE = "session";
 const SESSION_DAYS = 30;
@@ -76,14 +77,18 @@ export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (token) {
     const id = await sha256Hex(token);
     const row = await c.env.DB.prepare(
-      `SELECT u.id, u.username, u.email, u.is_admin, u.is_owner, u.can_host_leagues, u.can_host_tournaments, u.is_partner, u.banned_until, u.ban_reason, u.ign, u.email_verified_at, u.activision_id, u.last_seen_at, r.permissions, s.expires_at
+      `SELECT u.id, u.username, u.email, u.is_admin, u.is_owner, u.can_host_leagues, u.can_host_tournaments, u.is_partner, u.banned_until, u.ban_reason, u.ign, u.email_verified_at, u.activision_id, u.last_seen_at, u.birth_date, u.under_age_at, r.permissions, s.expires_at
          FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN staff_roles r ON r.id = u.staff_role_id
         WHERE s.id = ?`,
     )
       .bind(id)
-      .first<{ id: number; username: string; email: string; is_admin: number; is_owner: number; can_host_leagues: number; can_host_tournaments: number; is_partner: number; banned_until: number | null; ban_reason: string | null; ign: string | null; email_verified_at: number | null; activision_id: string | null; last_seen_at: number | null; permissions: string | null; expires_at: number }>();
+      .first<{ id: number; username: string; email: string; is_admin: number; is_owner: number; can_host_leagues: number; can_host_tournaments: number; is_partner: number; banned_until: number | null; ban_reason: string | null; ign: string | null; email_verified_at: number | null; activision_id: string | null; last_seen_at: number | null; birth_date: string | null; under_age_at: number | null; permissions: string | null; expires_at: number }>();
     // Banned players stay logged in; they just can't take part in events (see events.ts).
-    if (row && row.expires_at > Date.now()) {
+    if (row && row.under_age_at) {
+      // Locked for being under the minimum age: treated as logged out (see /birth-date below).
+      await c.env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(row.id).run();
+      deleteCookie(c, SESSION_COOKIE, { path: "/" });
+    } else if (row && row.expires_at > Date.now()) {
       c.set("user", {
         id: row.id,
         username: row.username,
@@ -100,6 +105,8 @@ export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
         email_verified: !!row.email_verified_at,
         activision_id: row.activision_id,
         perms: decodePerms(row.permissions),
+        birth_date: row.birth_date,
+        needs_birth_date: !row.birth_date,
       });
       // Remember when they were last on the site (friends see "Online now"), at most every 2 minutes.
       const now = Date.now();
@@ -193,11 +200,19 @@ auth.post("/signup", rateLimit("signup", 5, HOUR, "ip"), async (c) => {
   const email = String(body.email ?? "").trim().toLowerCase();
   const password = String(body.password ?? "");
   const ign = cleanIgn(body.ign);
+  const birthDate = cleanBirthDate(body.birth_date);
 
+  // Someone who failed the age check can't just try again with another date straight away.
+  if (getCookie(c, AGE_BLOCK_COOKIE)) return fail(c, 403, UNDER_AGE_MESSAGE);
   if (!USERNAME_RE.test(username))
     return fail(c, 400, "Username must be 3 to 20 characters: letters, numbers and underscores only.");
   if (!ign) return fail(c, 400, IGN_HELP);
   if (!EMAIL_RE.test(email) || email.length > 254) return fail(c, 400, "Please enter a valid email address.");
+  if (!birthDate) return fail(c, 400, birthDateProblem(body.birth_date));
+  if (ageOn(birthDate) < MIN_AGE) {
+    blockAgeRetry(c);
+    return fail(c, 403, UNDER_AGE_MESSAGE);
+  }
   const weak = passwordProblem(password);
   if (weak) return fail(c, 400, weak);
 
@@ -218,9 +233,9 @@ auth.post("/signup", rateLimit("signup", 5, HOUR, "ip"), async (c) => {
   let userId: number;
   try {
     const res = await c.env.DB.prepare(
-      "INSERT INTO users (username, email, password_hash, created_at, ign) VALUES (?, ?, ?, ?, ?) RETURNING id",
+      "INSERT INTO users (username, email, password_hash, created_at, ign, birth_date) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
     )
-      .bind(username, email, passwordHash, Date.now(), ign)
+      .bind(username, email, passwordHash, Date.now(), ign, birthDate)
       .first<{ id: number }>();
     userId = res!.id;
   } catch {
@@ -243,9 +258,9 @@ auth.post("/login", rateLimit("login", 30, FAILED_LOGIN_WINDOW_MS, "ip"), async 
   const db = c.env.DB;
   const now = Date.now();
   const user = await db
-    .prepare("SELECT id, username, email, password_hash FROM users WHERE username = ? OR email = ?")
+    .prepare("SELECT id, username, email, password_hash, under_age_at FROM users WHERE username = ? OR email = ?")
     .bind(login, login.toLowerCase())
-    .first<{ id: number; username: string; email: string; password_hash: string }>();
+    .first<{ id: number; username: string; email: string; password_hash: string; under_age_at: number | null }>();
   // Failed tries are counted per account (whether they typed the username or the email), or per
   // typed name when there's no such account.
   const key = user ? `#${user.id}` : login;
@@ -264,10 +279,46 @@ auth.post("/login", rateLimit("login", 30, FAILED_LOGIN_WINDOW_MS, "ip"), async 
     ]);
     return fail(c, 401, "Wrong username/email or password.");
   }
+  // Only said after the right password, so it can't be used to find out about someone's account.
+  if (user.under_age_at) return fail(c, 403, LOCKED_MESSAGE);
 
   await db.prepare("DELETE FROM sessions WHERE user_id = ? AND expires_at < ?").bind(user.id, now).run();
   await startSession(c, user.id);
   return c.json({ user: { id: user.id, username: user.username, email: user.email } });
+});
+
+/** Remembers (for a day, in this browser) that someone failed the age check. */
+function blockAgeRetry(c: Context<AppEnv>) {
+  setCookie(c, AGE_BLOCK_COOKIE, "1", {
+    httpOnly: true,
+    secure: new URL(c.req.url).protocol === "https:",
+    sameSite: "Lax",
+    path: "/",
+    maxAge: AGE_BLOCK_SECONDS,
+  });
+}
+
+// ---- Date of birth for accounts made before the age check (asked once, on their next visit) ----
+// It can't be changed afterwards by the player; a full admin can clear it so they're asked again.
+auth.post("/birth-date", requireUser, rateLimit("birth-date", 10, HOUR), async (c) => {
+  const user = c.get("user")!;
+  if (user.birth_date) return fail(c, 409, "Your date of birth is already saved. Ask a site admin if it's wrong.");
+  const raw = (await readJson(c)).birth_date;
+  const birthDate = cleanBirthDate(raw);
+  if (!birthDate) return fail(c, 400, birthDateProblem(raw));
+  const db = c.env.DB;
+  if (ageOn(birthDate) < MIN_AGE) {
+    // Under age: the account is locked and logged out everywhere until an admin looks at it.
+    await db.batch([
+      db.prepare("UPDATE users SET birth_date = ?, under_age_at = ? WHERE id = ?").bind(birthDate, Date.now(), user.id),
+      db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id),
+    ]);
+    deleteCookie(c, SESSION_COOKIE, { path: "/" });
+    blockAgeRetry(c);
+    return fail(c, 403, `${UNDER_AGE_MESSAGE} Your account has been locked. If that was a mistake, send us a message from the Contact Us page.`);
+  }
+  await db.prepare("UPDATE users SET birth_date = ? WHERE id = ? AND birth_date IS NULL").bind(birthDate, user.id).run();
+  return c.json({ ok: true });
 });
 
 auth.post("/logout", async (c) => {

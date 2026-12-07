@@ -61,12 +61,25 @@ function canDo(me, perm) {
 }
 
 async function getMe() {
+  let me;
   try {
-    return await api("/me");
+    me = await api("/me");
   } catch (err) {
     if (err.status === 401) return null;
     throw err;
   }
+  // Accounts made before the age check are asked for their date of birth once, on their next visit.
+  if (me && me.user && me.user.needs_birth_date && location.pathname !== "/birthday") {
+    location.href = `/birthday?next=${encodeURIComponent(location.pathname + location.search)}`;
+    return new Promise(() => {}); // stop the page while redirecting
+  }
+  return me;
+}
+
+/** Today's date as YYYY-MM-DD in the visitor's own time zone (for date inputs). */
+function todayIso() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 /** Sends logged-out visitors to the login page, then back here afterwards. */

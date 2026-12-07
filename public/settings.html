@@ -120,6 +120,11 @@
 
     <section data-panel="account" hidden>
     <div class="card">
+      <h2>Date of birth</h2>
+      <p id="birth-date-status"></p>
+      <p class="muted small">Private: never shown on your profile or to other players. To fix a wrong date, send us a message from the Contact Us page.</p>
+    </div>
+    <div class="card">
       <h2>Email</h2>
       <p id="email-status"></p>
       <button class="small secondary" id="resend-verify" type="button" hidden>Send a new confirmation link</button>
@@ -331,6 +336,9 @@
 
     // ---- Account & security ----
     function renderAccount(me) {
+      document.getElementById("birth-date-status").replaceChildren(me.user.birth_date
+        ? el("strong", {}, new Date(`${me.user.birth_date}T12:00:00Z`).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }))
+        : el("span", { class: "muted" }, "Not added yet."));
       const status = document.getElementById("email-status");
       const verified = me.user.email_verified;
       status.replaceChildren(

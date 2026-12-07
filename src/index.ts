@@ -40,6 +40,14 @@ const api = new Hono<AppEnv>();
 api.use("*", csrf());
 api.use("*", secureHeaders());
 api.use("*", loadUser);
+// Older accounts must give their date of birth before they can change anything (they can still
+// look around, log out, and use the account routes).
+api.use("*", async (c, next) => {
+  const user = c.get("user");
+  if (user?.needs_birth_date && !["GET", "HEAD", "OPTIONS"].includes(c.req.method) && !c.req.path.startsWith("/api/auth/"))
+    return c.json({ error: "Please add your date of birth first.", code: "birth_date_required" }, 403);
+  await next();
+});
 // After any change, send its Discord alerts straight away (the cron catches anything left over).
 api.use("*", async (c, next) => {
   await next();

@@ -49,6 +49,10 @@ export interface User {
   activision_id: string | null;
   /** Admin permissions from the player's Staff role (see perms.ts). Empty for full admins too: use can(). */
   perms: import("./perms").Perm[];
+  /** Date of birth (YYYY-MM-DD), private. Null for older accounts until they add it. */
+  birth_date: string | null;
+  /** True until an older account gives its date of birth; until then it can only look around (see index.ts). */
+  needs_birth_date: boolean;
 }
 
 export type AppEnv = {
