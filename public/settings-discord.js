@@ -39,19 +39,29 @@
       parts.push(el("p", { class: "muted small" }, "Discord linking isn't switched on yet."));
     }
     // Your own alert channel: everything you'd get as a DM also posts in a channel of your server, @mentioning you.
-    let picker = null;
+    // Once it's set, a switch per type of alert, and a channel for each in the same server.
+    let picker = null, routes = null;
     if (d.linked && d.can_dm) {
       picker = el("div", { class: "discord-picker" });
+      routes = el("div", { class: "discord-routes" });
       parts.push(el("div", { class: "alert-channel" },
         el("h3", {}, "Alert channel"),
         el("p", { class: "muted small" }, "Also post my alerts in a channel of my server."),
         el("div", { class: "row" }, discordTargetText(d.alert_channel, "Not set."),
           d.alert_channel && d.alert_channel.set ? el("button", { type: "button", class: "small secondary", onclick: () => act(() => api("/discord/me/channel", { method: "DELETE" }), "Alert channel removed.") }, "Remove") : null),
-        picker));
+        routes, picker));
     }
     if (d.bot_invite && !picker) parts.push(el("div", { class: "row" },
       el("a", { class: "button small secondary", href: d.bot_invite, target: "_blank", rel: "noopener" }, "Add our bot to your server")));
     body.replaceChildren(...parts);
+    if (routes) discordRoutes(routes, d.alert_channel, async (body) => {
+      errorBox.textContent = notice.textContent = "";
+      try {
+        await api("/discord/me/routes", { method: "PUT", body });
+        notice.textContent = body.channel_id ? "Saved. The bot posted a test message in that channel." : "Saved.";
+        return true;
+      } catch (err) { errorBox.textContent = err.message; return false; }
+    });
     if (picker) discordChannelPicker(picker, { onPick: (pick) => act(() => api("/discord/me/channel", { method: "PUT", body: pick }), "Saved. The bot posted a test message in that channel.") });
   }
 
