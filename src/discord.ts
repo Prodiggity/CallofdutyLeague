@@ -218,11 +218,18 @@ export const botChannelValue = (guild: string, channel: string, label: string) =
 /** Posts one message in a channel as the site's bot. 403/404 (bot removed, no access, channel gone) counts as gone. */
 export async function sendChannel(env: Env, channel: string, message: string, link: string, origin: string, mentions: string[] = []): Promise<Sent> {
   if (!env.DISCORD_BOT_TOKEN) return { ok: false, retry: false, gone: false, status: 0 };
-  const sent = await post(`${api(env)}/channels/${channel}/messages`, {
-    content: mentions.length ? mentions.map((id) => `<@${id}>`).join(" ") : undefined,
-    embeds: [embed(message, link, origin)],
-    allowed_mentions: { parse: [], users: mentions.slice(0, 100) },
-  }, `Bot ${env.DISCORD_BOT_TOKEN}`);
+  const url = `${api(env)}/channels/${channel}/messages`;
+  const auth = `Bot ${env.DISCORD_BOT_TOKEN}`;
+  const ping = mentions.length ? mentions.map((id) => `<@${id}>`).join(" ") : "";
+  const allowed = { parse: [], users: mentions.slice(0, 100) };
+  let sent = await post(url, { content: ping || undefined, embeds: [embed(message, link, origin)], allowed_mentions: allowed }, auth);
+  if (!sent.ok && sent.status === 403) {
+    // The bot can often send messages but not "Embed Links" (servers that added it with the first
+    // invite link never got that one). Send the same alert as plain text instead.
+    const full = link && origin ? `${origin}${link}` : "";
+    const text = [ping, message, full ? `<${full}>` : ""].filter(Boolean).join("\n").slice(0, 2000);
+    sent = await post(url, { content: text, allowed_mentions: allowed }, auth);
+  }
   if (!sent.ok && (sent.status === 403 || sent.status === 404)) return { ...sent, gone: true };
   return sent;
 }
@@ -470,7 +477,7 @@ const linkConfigured = (env: Env) => !!(env.DISCORD_CLIENT_ID && env.DISCORD_CLI
  */
 export function botInviteUrl(env: Env) {
   if (!env.DISCORD_CLIENT_ID || !env.DISCORD_BOT_TOKEN) return null;
-  return `https://discord.com/oauth2/authorize?${new URLSearchParams({ client_id: env.DISCORD_CLIENT_ID, scope: "bot", permissions: "3072" })}`;
+  return `https://discord.com/oauth2/authorize?${new URLSearchParams({ client_id: env.DISCORD_CLIENT_ID, scope: "bot", permissions: String(BOT_PERMS) })}`;
 }
 
 discord.get("/discord/invite", (c) => c.json({ url: botInviteUrl(c.env) }));
@@ -758,6 +765,73 @@ for (const kind of ["team", "event"] as const) {
 
 const MANAGE_GUILD = 0x20n;
 const ADMINISTRATOR = 0x8n;
+const VIEW_CHANNEL = 0x400n;
+const SEND_MESSAGES = 0x800n;
+const EMBED_LINKS = 0x4000n;
+/** What the "Add our bot" link asks for: View Channel, Send Messages, Embed Links. */
+const BOT_PERMS = VIEW_CHANNEL | SEND_MESSAGES | EMBED_LINKS;
+
+type Overwrite = { id: string; type: number | string; allow: string; deny: string };
+
+/**
+ * Works out the bot's permissions in a channel the way Discord does (server roles, then the
+ * channel's @everyone, role and member overrides), so a failed test can say exactly what's missing.
+ * Returns null if Discord won't tell us.
+ */
+async function botChannelPerms(env: Env, guildId: string, channelId: string) {
+  const auth = { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` };
+  const get = async <T>(path: string) => {
+    const r = await fetch(`${api(env)}${path}`, { headers: auth });
+    return r.ok ? ((await r.json()) as T) : null;
+  };
+  try {
+    const me = await get<{ id: string }>("/users/@me");
+    if (!me) return null;
+    const [guild, member, roles, channel] = await Promise.all([
+      get<{ owner_id: string }>(`/guilds/${guildId}`),
+      get<{ roles: string[] }>(`/guilds/${guildId}/members/${me.id}`),
+      get<{ id: string; name: string; permissions: string; managed?: boolean }[]>(`/guilds/${guildId}/roles`),
+      get<{ type: number; permission_overwrites?: Overwrite[] }>(`/channels/${channelId}`),
+    ]);
+    if (!guild || !member || !roles || !channel) return null;
+    const ALL = (1n << 64n) - 1n;
+    if (guild.owner_id === me.id) return { perms: ALL, botRole: null as string | null, announcement: channel.type === 5 };
+    const byId = new Map(roles.map((r) => [r.id, r]));
+    let perms = BigInt(byId.get(guildId)?.permissions ?? "0");
+    for (const id of member.roles) perms |= BigInt(byId.get(id)?.permissions ?? "0");
+    const botRole = member.roles.map((id) => byId.get(id)).find((r) => r?.managed)?.name ?? member.roles.map((id) => byId.get(id)?.name).find(Boolean) ?? null;
+    const announcement = channel.type === 5;
+    if (perms & ADMINISTRATOR) return { perms: ALL, botRole, announcement };
+    const ow = channel.permission_overwrites ?? [];
+    const everyone = ow.find((o) => o.id === guildId);
+    if (everyone) perms = (perms & ~BigInt(everyone.deny)) | BigInt(everyone.allow);
+    let allow = 0n, deny = 0n;
+    for (const o of ow) if (o.id !== guildId && (o.type === 0 || o.type === "role") && member.roles.includes(o.id)) { allow |= BigInt(o.allow); deny |= BigInt(o.deny); }
+    perms = (perms & ~deny) | allow;
+    const mine = ow.find((o) => o.id === me.id && (o.type === 1 || o.type === "member"));
+    if (mine) perms = (perms & ~BigInt(mine.deny)) | BigInt(mine.allow);
+    return { perms, botRole, announcement };
+  } catch {
+    return null;
+  }
+}
+
+/** A plain-words reason the bot couldn't post in a channel, with the Discord steps to fix it. */
+async function cantPostMessage(env: Env, guildId: string, channelId: string, name: string) {
+  const info = await botChannelPerms(env, guildId, channelId);
+  const who = info?.botRole ? `the "${info.botRole}" role` : "the bot";
+  const steps = `In Discord, right-click #${name} > Edit Channel > Permissions > add ${who}, and set View Channel and Send Messages to the green tick. Then try again.`;
+  if (!info) return `The bot can't post in #${name}. ${steps}`;
+  const missing = [
+    !(info.perms & VIEW_CHANNEL) && "View Channel",
+    !(info.perms & SEND_MESSAGES) && "Send Messages",
+  ].filter(Boolean) as string[];
+  if (!missing.length) return `Discord stopped the bot posting in #${name}. Check that #${name} isn't locked to certain roles, then try again.`;
+  const why = info.announcement && missing.includes("Send Messages") && !missing.includes("View Channel")
+    ? ` #${name} is an announcement channel, and Discord only lets admins post in those unless you allow it.`
+    : "";
+  return `The bot can't post in #${name}: it's missing ${missing.join(" and ")} there.${why} ${steps}`;
+}
 
 /** Saves the servers a player can manage, from their Discord login (needs the "guilds" scope). */
 export async function saveManagedGuilds(db: D1Database, userId: number, accessToken: string, env: Env) {
@@ -850,7 +924,7 @@ export async function pickChannel(c: Context<AppEnv>, body: Record<string, unkno
   const sent = await sendChannel(c.env, channel, welcome, link, new URL(c.req.url).origin);
   if (!sent.ok)
     return fail(c, 400, sent.status === 403
-      ? `The bot can't post in #${ch.name}. In Discord, give the bot (or its role) View Channel and Send Messages there, then try again.`
+      ? await cantPostMessage(c.env, guild, channel, ch.name)
       : "Discord didn't accept a test message. Try again in a minute.");
   return botChannelValue(guild, channel, `${g.name} #${ch.name}`);
 }
