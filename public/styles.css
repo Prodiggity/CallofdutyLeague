@@ -203,6 +203,8 @@ tr.manage-row td { white-space: normal; background: var(--panel-2); }
 .who { display: inline-flex; align-items: center; }
 .badge.partner { white-space: nowrap; vertical-align: middle; letter-spacing: 0.02em; }
 h1 .badge.partner { font-size: 0.8rem; position: relative; top: -2px; }
+.badge.adults { background: #b3261e; color: #fff; white-space: nowrap; vertical-align: middle; letter-spacing: 0.02em; }
+h1 .badge.adults { font-size: 0.8rem; position: relative; top: -2px; }
 .badge.alt { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
 .lineup select { width: auto; }
 .page-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }

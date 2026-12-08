@@ -77,6 +77,7 @@
         </div>
         <label class="check" id="approval-toggle" hidden><input type="checkbox" id="approval-check"> Sign-ups need host approval</label>
         <p class="pending-note" id="pending-alert" hidden></p>
+        <label class="check" id="adults-toggle" hidden><input type="checkbox" id="adults-check"> 18+ only <span class="muted small">(every player must be 18 or over; can't be turned on while a signed-up team doesn't meet it)</span></label>
         <label class="check" id="casters-toggle" hidden><input type="checkbox" id="casters-check"> Casters allowed <span class="muted small">(teams can request a caster for their matches, and casters accept)</span></label>
         <div class="row">
           <button id="start" type="button" hidden>Close sign-ups and start</button>
@@ -681,6 +682,8 @@
             } }, "Withdraw"));
         } else if (full) {
           body.replaceChildren(el("p", { class: "muted" }, "This tournament is full."));
+        } else if (event.adults_only && !viewer.is_adult) {
+          body.replaceChildren(el("p", { class: "muted" }, "This tournament is 18+ only, so you can't enter it."));
         } else {
           body.replaceChildren(el("p", { class: "muted" }, "This is a 1v1, so you enter on your own. No team needed."),
             el("button", { type: "button", onclick: () => act(() => api(`/events/${event.id}/teams`, { method: "POST", body: {} })) }, "Sign up"));
@@ -691,6 +694,9 @@
       const mine = viewer.captain_teams.filter((t) => t.registered);
       const waiting = viewer.captain_teams.filter((t) => t.pending);
       const parts = [];
+      if (event.adults_only) parts.push(el("p", { class: "muted" }, size
+        ? "This tournament is 18+ only: every player you pick must be 18 or over."
+        : "This league is 18+ only: everyone on your team's active roster (starters and subs) must be 18 or over, and stay that way while the league runs."));
       if (event.signup_approval) parts.push(el("p", { class: "muted" }, "The host approves each sign-up. Your team isn't officially in until it's approved, and you'll get a notification either way."));
       if (size) parts.push(el("p", { class: "muted" }, `This is a ${size}v${size} tournament. Pick the ${size} players from your starting lineup who will play. Subs aren't allowed, and only the players you pick get this tournament's results and trophies on their profiles.`));
       if (mine.length) parts.push(el("p", { class: "notice" }, `Signed up: ${mine.map((t) => t.name).join(", ")}`));
@@ -720,7 +726,7 @@
             ...(starters.length < size
               ? [el("p", { class: "error" }, `${team.name} has ${starters.length} player${starters.length === 1 ? "" : "s"} in its starting lineup and needs at least ${size}. Set the lineup on the team page.`)]
               : starters.map((p) => {
-                  const why = !p.ign ? "needs an in-game name" : p.no_activision ? "needs an Activision ID" : p.banned ? "banned" : null;
+                  const why = !p.ign ? "needs an in-game name" : p.no_activision ? "needs an Activision ID" : p.banned ? "banned" : p.under_18 ? "not 18+" : null;
                   return el("label", { class: "check" },
                     el("input", { type: "checkbox", class: "tick", value: p.id, "data-blocked": why ? "1" : "0", disabled: !!why,
                       // A full lineup of exactly the right size is picked for you.
@@ -732,7 +738,7 @@
         select.addEventListener("change", drawPicks);
         button.addEventListener("click", () =>
           act(() => api(`/events/${event.id}/teams`, { method: "POST", body: { teamId: Number(select.value), ...(size ? { players: chosen() } : {}) } })));
-        parts.push(el("div", { class: "row" }, select), picks, size ? count : null, el("div", { class: "row" }, button));
+        parts.push(el("div", { class: "row" }, select), picks, ...(size ? [count] : []), el("div", { class: "row" }, button));
         drawPicks();
       }
       body.replaceChildren(...parts);
@@ -988,7 +994,7 @@
       }
       const statusClass = { registration: "pill open", in_progress: "pill live", completed: "pill" }[event.status];
       document.getElementById("event-logo").replaceChildren(eventLogo({ ...event, series_id: sr ? sr.id : event.series_id }, 64));
-      document.getElementById("title").replaceChildren(event.name, event.partner ? partnerBadge() : "", el("span", { class: statusClass }, EVENT_STATUS[event.status]));
+      document.getElementById("title").replaceChildren(event.name, event.partner ? partnerBadge() : "", event.adults_only ? adultsBadge() : "", el("span", { class: statusClass }, EVENT_STATUS[event.status]));
       const leagueBits = event.kind === "league" ? [
         event.groups > 1 ? `${event.groups} groups` : null,
         event.round_robins > 1 ? `teams play each other ${event.round_robins === 2 ? "twice" : `${event.round_robins} times`}` : null,
@@ -1059,6 +1065,8 @@
       pendingAlert.replaceChildren(`${pendingN} sign-up${pendingN === 1 ? " is" : "s are"} waiting for your approval. `,
         el("button", { type: "button", class: "small secondary", onclick: () => { teamsState = "pending"; renderTeams(); showTab("teams"); } }, "Review"),
         pendingN ? " Teams still pending when you start won't play." : "");
+      document.getElementById("adults-toggle").hidden = event.status !== "registration";
+      document.getElementById("adults-check").checked = !!event.adults_only;
       document.getElementById("casters-toggle").hidden = event.status === "completed";
       document.getElementById("casters-check").checked = !!event.casters_allowed;
       renderHostCheckin();
@@ -1152,6 +1160,13 @@
       act(async () => {
         await api(`/events/${encodeURIComponent(eventId)}/casters-allowed`, { method: "POST", body: { on: e.target.checked } });
         alertBox(e.target.checked ? "Casters allowed: teams can now request a caster for their matches." : "Teams can no longer request a caster. Matches already asking for one stay on the Watch page.");
+      }));
+    document.getElementById("adults-check").addEventListener("change", (e) =>
+      act(async () => {
+        try {
+          await api(`/events/${encodeURIComponent(eventId)}/adults-only`, { method: "POST", body: { on: e.target.checked } });
+        } catch (ex) { e.target.checked = !e.target.checked; throw ex; }
+        alertBox(e.target.checked ? "18+ only is on: every player must be 18 or over to sign up." : "18+ only is off.");
       }));
     document.getElementById("approval-check").addEventListener("change", (e) =>
       act(() => api(`/events/${encodeURIComponent(eventId)}/signup-approval`, { method: "POST", body: { on: e.target.checked } })));

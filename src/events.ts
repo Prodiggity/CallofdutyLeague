@@ -1,6 +1,7 @@
 import { can } from "./perms";
 import { Hono } from "hono";
 import type { Context } from "hono";
+import { isAdult } from "./age";
 import { REQUIRE_ACTIVISION_ID, bannedMessage, isBanned, requireUser, verificationProblem } from "./auth";
 import { expireNoShows } from "./schedule";
 import { CHECKIN_WINDOWS, checkinForStart, checkinState, checkinWindow, dropUnchecked } from "./checkin";
@@ -65,6 +66,8 @@ export interface EventRow {
   signup_approval: number;
   /** "Casters allowed": the teams can ask for a caster for their matches (see casts.ts). */
   casters_allowed: number;
+  /** "18+ only": every player who plays (league active roster, tournament picks) must be 18 or over. */
+  adults_only: number;
   description: string;
   max_teams: number;
   best_of: number;
@@ -462,7 +465,7 @@ events.get("/events", async (c) => {
     : null;
   const rows = await c.env.DB.prepare(
     `SELECT e.id, e.kind, e.name, e.game, e.max_teams, e.best_of, e.starts_at, e.status, e.created_at,
-            e.groups, e.weeks, e.round_robins, e.signup_approval, e.casters_allowed, e.playoff_format, e.team_size, e.game_mode, u.username AS organizer,
+            e.groups, e.weeks, e.round_robins, e.signup_approval, e.casters_allowed, e.adults_only, e.playoff_format, e.team_size, e.game_mode, u.username AS organizer,
             u.is_partner AS partner, e.series_id, e.series_season, sr.name AS series_name,
             e.parent_event_id, pe.name AS parent_name, e.logo_at, sr.logo_at AS series_logo_at,
             (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
@@ -580,6 +583,8 @@ events.post("/events", requireUser, async (c) => {
   const signupApproval = kind === "league" && (body.signup_approval === true || body.signup_approval === 1 || body.signup_approval === "1") ? 1 : 0;
   // "Casters allowed" (leagues and tournaments): teams can ask for a caster. Off unless switched on.
   const castersAllowed = body.casters_allowed === true || body.casters_allowed === 1 || body.casters_allowed === "1" ? 1 : 0;
+  // "18+ only" (leagues and tournaments). A minor of an 18+ league is always 18+ too.
+  const adultsOnly = parent?.adults_only || body.adults_only === true || body.adults_only === 1 || body.adults_only === "1" ? 1 : 0;
   if (kind === "league") {
     scoring = String(body.scoring ?? "points") === "wins" ? "wins" : "points";
     minorBonus = scoring === "points" && body.minor_bonus !== false && body.minor_bonus !== 0 && body.minor_bonus !== "0" ? 1 : 0;
@@ -602,8 +607,8 @@ events.post("/events", requireUser, async (c) => {
   const row = await c.env.DB.prepare(
     `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
                          groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode, checkin_minutes, series_id, series_season, parent_event_id, league_teams_only,
-                         scoring, minor_bonus, minor_seeding, round_robins, signup_approval, casters_allowed)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+                         scoring, minor_bonus, minor_seeding, round_robins, signup_approval, casters_allowed, adults_only)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
     .bind(
       kind, name, game, description, maxTeams, bestOf, startsAt, user.id, Date.now(),
@@ -611,7 +616,7 @@ events.post("/events", requireUser, async (c) => {
       league?.reset ?? tourneyReset, finalBestOf, teamSize, gameMode, checkinMinutes,
       inSeries?.id ?? null, inSeries?.season ?? null,
       parent?.id ?? null, parent && (minorSeeding || (body.league_teams_only !== false && body.league_teams_only !== 0)) ? 1 : 0,
-      scoring, minorBonus, minorSeeding ? 1 : 0, league?.robins ?? 1, signupApproval, castersAllowed,
+      scoring, minorBonus, minorSeeding ? 1 : 0, league?.robins ?? 1, signupApproval, castersAllowed, adultsOnly,
     )
     .first<{ id: number }>();
   if (minorSeeding && parent) {
@@ -716,18 +721,20 @@ events.get("/events/:id", async (c) => {
   const pendingIds = new Set(pendingRows.results.map((t) => t.id));
   const matches = matchRows.results;
   // Starters of the viewer's teams, so the sign-up box can ask which of them will play (team tournaments).
-  const starters: Record<number, { id: number; username: string; ign: string | null; banned: boolean; no_activision: boolean }[]> = {};
+  const starters: Record<number, { id: number; username: string; ign: string | null; banned: boolean; no_activision: boolean; under_18: boolean }[]> = {};
   if (event.kind === "tournament" && event.team_size > 1 && event.status === "registration" && myTeams.results.length) {
     const rows = await db
       .prepare(
-        `SELECT m.team_id, u.id, u.username, u.ign, u.activision_id, u.banned_until FROM team_members m JOIN users u ON u.id = m.user_id
+        `SELECT m.team_id, u.id, u.username, u.ign, u.activision_id, u.banned_until, u.birth_date FROM team_members m JOIN users u ON u.id = m.user_id
           WHERE m.roster_role = 'starter' AND m.team_id IN (SELECT value FROM json_each(?)) ORDER BY u.username`,
       )
       .bind(JSON.stringify(myTeams.results.map((t) => t.id)))
-      .all<{ team_id: number; id: number; username: string; ign: string | null; activision_id: string | null; banned_until: number | null }>();
+      .all<{ team_id: number; id: number; username: string; ign: string | null; activision_id: string | null; banned_until: number | null; birth_date: string | null }>();
     for (const r of rows.results)
       (starters[r.team_id] ??= []).push({
         id: r.id, username: r.username, ign: r.ign, banned: isBanned(r.banned_until), no_activision: REQUIRE_ACTIVISION_ID && !r.activision_id,
+        // Only said in 18+ events, and only to the team's own owner or captain.
+        under_18: !!event.adults_only && !isAdult(r.birth_date),
       });
   }
   const soloId = user ? (await db.prepare("SELECT id FROM teams WHERE solo_user_id = ?").bind(user.id).first<{ id: number }>())?.id : undefined;
@@ -793,6 +800,8 @@ events.get("/events/:id", async (c) => {
       // 1v1: whether the viewer has entered on their own, and their entry's id.
       solo_entry_id: soloId !== undefined && registered.has(soloId) ? soloId : null,
       has_ign: !!user?.ign,
+      // 1v1 in an 18+ event: whether the viewer can enter.
+      is_adult: !!user && isAdult(user.birth_date),
       // Only the host sees whether the event's Discord channel is set up (never the webhook itself).
       discord: isOwner(user, event) ? alertSummary("event", event.discord_webhook, event.discord_routes) : null,
     },
@@ -807,7 +816,7 @@ const BLOCK_TEAMS_WITH_BANNED_PLAYERS = true;
  * League sign-up checks on a team's active roster (starters and subs): in-game names, Activision IDs
  * and bans. Returns what's wrong, or null. Run again when the host approves a pending sign-up.
  */
-async function leagueRosterProblem(db: D1Database, team: { id: number; name: string }): Promise<string | null> {
+async function leagueRosterProblem(db: D1Database, team: { id: number; name: string }, event: { adults_only: number }): Promise<string | null> {
   // Everyone on the active roster needs an in-game name so opponents can check the lobby.
   const noIgn = await db
     .prepare(
@@ -840,7 +849,24 @@ async function leagueRosterProblem(db: D1Database, team: { id: number; name: str
     if (banned?.names)
       return `${team.name} can't sign up while a banned player is on its active roster (${banned.names}). Take them off the starters and subs, or wait for the ban to end.`;
   }
+  if (event.adults_only) {
+    const young = await under18OnRoster(db, team.id);
+    if (young.length) return adultsOnlyMessage(team.name, young, "active roster (starters and subs)");
+  }
   return null;
+}
+
+/** Usernames on a team's active roster (starters and subs) who aren't 18+ (or have no date of birth on file). */
+export async function under18OnRoster(db: D1Database, teamId: number) {
+  const rows = await db
+    .prepare("SELECT u.username, u.birth_date FROM team_members m JOIN users u ON u.id = m.user_id WHERE m.team_id = ? AND m.roster_role IS NOT NULL")
+    .bind(teamId)
+    .all<{ username: string; birth_date: string | null }>();
+  return rows.results.filter((r) => !isAdult(r.birth_date)).map((r) => r.username);
+}
+
+export function adultsOnlyMessage(teamName: string, names: string[], where: string) {
+  return `This event is 18+ only, so everyone on ${teamName}'s ${where} must be 18 or over. Not 18+ (or no date of birth on file): ${names.join(", ")}.`;
 }
 
 // ---- Sign up: a team (owner or captain picks who plays in a tournament), or yourself for a 1v1 ----
@@ -872,6 +898,7 @@ events.post("/events/:id/teams", requireUser, async (c) => {
         .bind(leagueOnly, user.id).first()))
       return fail(c, 403, `Only players on teams in ${leagueName} can enter this minor tournament.`);
     if (REQUIRE_ACTIVISION_ID && !user.activision_id) return fail(c, 403, "Add your Activision ID in Settings (Game IDs) before signing up.");
+    if (event.adults_only && !isAdult(user.birth_date)) return fail(c, 403, "This tournament is 18+ only.");
     if (await full()) return fail(c, 409, "This tournament is full.");
     const teamId = await soloTeam(db, user);
     const r = await db
@@ -907,11 +934,11 @@ events.post("/events/:id/teams", requireUser, async (c) => {
       return fail(c, 400, `Pick exactly ${size} starters to play in this ${size}v${size} tournament.`);
     const rows = await db
       .prepare(
-        `SELECT u.id, u.username, u.ign, u.activision_id, u.banned_until FROM team_members m JOIN users u ON u.id = m.user_id
+        `SELECT u.id, u.username, u.ign, u.activision_id, u.banned_until, u.birth_date FROM team_members m JOIN users u ON u.id = m.user_id
           WHERE m.team_id = ? AND m.roster_role = 'starter' AND u.id IN (SELECT value FROM json_each(?))`,
       )
       .bind(team.id, JSON.stringify(players))
-      .all<{ id: number; username: string; ign: string | null; activision_id: string | null; banned_until: number | null }>();
+      .all<{ id: number; username: string; ign: string | null; activision_id: string | null; banned_until: number | null; birth_date: string | null }>();
     if (rows.results.length !== size)
       return fail(c, 400, `Only players in ${team.name}'s starting lineup can play. Subs aren't allowed in tournaments.`);
     const noIgn = rows.results.filter((r) => !r.ign).map((r) => r.username);
@@ -920,13 +947,15 @@ events.post("/events/:id/teams", requireUser, async (c) => {
     if (noAct.length) return fail(c, 403, `Every picked player needs an Activision ID on their profile first (Settings > Game IDs). Missing: ${noAct.join(", ")}.`);
     const banned = rows.results.filter((r) => isBanned(r.banned_until)).map((r) => r.username);
     if (banned.length) return fail(c, 403, `Banned players can't play (${banned.join(", ")}). Pick someone else or wait for the ban to end.`);
+    const young = event.adults_only ? rows.results.filter((r) => !isAdult(r.birth_date)).map((r) => r.username) : [];
+    if (young.length) return fail(c, 403, `This tournament is 18+ only, so every picked player must be 18 or over. Not 18+ (or no date of birth on file): ${young.join(", ")}.`);
     const taken = await db
       .prepare("SELECT GROUP_CONCAT(u.username, ', ') AS names FROM event_players p JOIN users u ON u.id = p.user_id WHERE p.event_id = ? AND p.user_id IN (SELECT value FROM json_each(?))")
       .bind(event.id, JSON.stringify(players))
       .first<{ names: string | null }>();
     if (taken?.names) return fail(c, 409, `Already playing in this tournament for another entry: ${taken.names}.`);
   } else {
-    const problem = await leagueRosterProblem(db, team);
+    const problem = await leagueRosterProblem(db, team, event);
     if (problem) return fail(c, 403, problem);
   }
 
@@ -1031,7 +1060,7 @@ events.post("/events/:id/requests/:teamId/approve", requireUser, async (c) => {
     .bind(event.id, teamId)
     .first<{ id: number; name: string }>();
   if (!team) return fail(c, 404, "That team has no sign-up waiting for approval.");
-  const problem = await leagueRosterProblem(db, team);
+  const problem = await leagueRosterProblem(db, team, event);
   if (problem) return fail(c, 409, `${problem} Decline it, or wait until the team fixes it.`);
   const count = await db.prepare("SELECT COUNT(*) AS n FROM event_teams WHERE event_id = ?").bind(event.id).first<{ n: number }>();
   if (event.max_teams > 0 && (count?.n ?? 0) >= event.max_teams)
@@ -1086,6 +1115,47 @@ events.post("/events/:id/signup-approval", requireUser, async (c) => {
   const on = body.on === true || body.on === 1 || body.on === "1" ? 1 : 0;
   await c.env.DB.prepare("UPDATE events SET signup_approval = ? WHERE id = ?").bind(on, event.id).run();
   return c.json({ ok: true, signup_approval: !!on });
+});
+
+// The host turns "18+ only" on or off while sign-ups are open. Turning it on is refused while any
+// signed-up or pending team (or 1v1 player) doesn't meet it, so nobody is let in who shouldn't be.
+events.post("/events/:id/adults-only", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!(await canManage(c, user, event))) return fail(c, 403, "Only the host or an event admin can change this.");
+  if (event.status !== "registration") return fail(c, 409, "18+ only can only be changed while sign-ups are open.");
+  const body = await readJson(c);
+  const on = body.on === true || body.on === 1 || body.on === "1" ? 1 : 0;
+  const db = c.env.DB;
+  if (on && event.kind === "league") {
+    const teams = await db
+      .prepare(
+        `SELECT t.id, t.name FROM teams t
+          WHERE t.id IN (SELECT team_id FROM event_teams WHERE event_id = ?1 UNION SELECT team_id FROM event_signup_requests WHERE event_id = ?1)`,
+      )
+      .bind(event.id)
+      .all<{ id: number; name: string }>();
+    const bad: string[] = [];
+    for (const t of teams.results) if ((await under18OnRoster(db, t.id)).length) bad.push(t.name);
+    if (bad.length)
+      return fail(c, 409, `Can't turn on 18+ only yet: ${bad.join(", ")} ${bad.length === 1 ? "has" : "have"} a player on the active roster who isn't 18+ (or has no date of birth on file). Remove ${bad.length === 1 ? "that team" : "those teams"} first, or leave it off.`);
+  } else if (on) {
+    // Tournaments: only the players picked to play (the player themselves in a 1v1) count.
+    const rows = await db
+      .prepare(
+        `SELECT COALESCE(su.username, t.name) AS name, u.birth_date FROM event_players p
+           JOIN users u ON u.id = p.user_id JOIN teams t ON t.id = p.team_id LEFT JOIN users su ON su.id = t.solo_user_id
+          WHERE p.event_id = ?`,
+      )
+      .bind(event.id)
+      .all<{ name: string; birth_date: string | null }>();
+    const bad = [...new Set(rows.results.filter((r) => !isAdult(r.birth_date)).map((r) => r.name))];
+    if (bad.length)
+      return fail(c, 409, `Can't turn on 18+ only yet: ${bad.join(", ")} ${bad.length === 1 ? "has" : "have"} a picked player who isn't 18+ (or has no date of birth on file). Remove ${bad.length === 1 ? "that entry" : "those entries"} first, or leave it off.`);
+  }
+  await db.prepare("UPDATE events SET adults_only = ? WHERE id = ?").bind(on, event.id).run();
+  return c.json({ ok: true, adults_only: !!on });
 });
 
 // The host turns "Casters allowed" on or off (any time before the event is finished). Turning it off
