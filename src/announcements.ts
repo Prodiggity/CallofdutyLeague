@@ -93,7 +93,7 @@ announcements.post("/events/:id/announcements", requireUser, async (c) => {
            ) WHERE u IS NOT NULL AND u != ?5`,
         )
         .bind(event.id, `📣 ${event.name}: ${a.title}`, link, now, user.id),
-      eventAlert(db, "news", event.id, `📣 **${event.name}: ${a.title}**\n${preview}`, link, false),
+      eventAlert(db, "news_announcements", event.id, `📣 **${event.name}: ${a.title}**\n${preview}`, link, false),
     ]);
     notified = sent.meta.changes ?? 0;
   }

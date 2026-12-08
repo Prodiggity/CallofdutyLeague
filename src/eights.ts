@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { REQUIRE_ACTIVISION_ID, bannedMessage, isBanned, verificationProblem } from "./auth";
-import { alertSummary, parseWebhook, pickChannel, saveRoute, sendWebhook, webhookSummary } from "./discord";
+import { alertSummary, parentType, parseWebhook, pickChannel, saveRoute, sendWebhook, webhookSummary } from "./discord";
 import type { EightsAlertType } from "./discord";
 import { can, notifyStaff } from "./perms";
 import { PER_PAGE } from "./profiles";
@@ -120,9 +120,10 @@ function channelPost(db: D1Database, type: EightsAlertType, matchId: number, mes
     .prepare(
       `INSERT INTO discord_outbox (kind, target_id, event_id, message, link, mention, alert_type, created_at)
        SELECT 'eights', 0, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM app_state WHERE key = 'eights_webhook')
+          AND COALESCE((SELECT json_extract(value, '$.' || ?) FROM app_state WHERE key = 'eights_routes'), '') != 'off'
           AND COALESCE((SELECT json_extract(value, '$.' || ?) FROM app_state WHERE key = 'eights_routes'), '') != 'off'`,
     )
-    .bind(matchId, message, link(matchId), mention ? 1 : 0, type, Date.now(), type);
+    .bind(matchId, message, link(matchId), mention ? 1 : 0, type, Date.now(), parentType(type), type);
 }
 
 async function matchPlayers(db: D1Database, matchId: number) {
@@ -380,7 +381,7 @@ async function finalize(db: D1Database, matchId: number, maps: [number, number][
         .bind(p.user_id, `8s match #${matchId} final: ${won ? "you won" : "you lost"} ${mine}-${theirs}. 8s rating ${d > 0 ? "+" : ""}${d}.`, link(matchId), now),
     );
   }
-  stmts.push(channelPost(db, "results", matchId, `**8s match #${matchId}** final: Team ${winner} wins ${Math.max(a, b)}-${Math.min(a, b)}.`, false));
+  stmts.push(channelPost(db, "results_finals", matchId, `**8s match #${matchId}** final: Team ${winner} wins ${Math.max(a, b)}-${Math.min(a, b)}.`, false));
   await db.batch(stmts);
   // 8s achievements (wins, streaks, rating).
   await checkMany(db, players.map((p) => p.user_id));
@@ -726,7 +727,7 @@ eights.post("/8s/matches/:id{[0-9]+}/report", async (c) => {
     db.prepare("UPDATE eights_matches SET counter_maps = ?, disputed = 1 WHERE id = ? AND status = 'playing'").bind(json, r.m.id),
     ...notifyMany(db, players.map((p) => p.user_id), `8s match #${r.m.id} scores are disputed: the two teams reported different scores. Staff will settle it.`, link(r.m.id), now),
     notifyStaff(db, "eights", `Disputed 8s match #${r.m.id}: the teams reported different scores. Settle it on the match page.`, link(r.m.id), now),
-    channelPost(db, "results", r.m.id, `**8s match #${r.m.id}** scores are disputed. Staff will settle it.`, false),
+    channelPost(db, "results_disputes", r.m.id, `**8s match #${r.m.id}** scores are disputed. Staff will settle it.`, false),
   ]);
   return c.json({ ok: true, status: "disputed" });
 });
