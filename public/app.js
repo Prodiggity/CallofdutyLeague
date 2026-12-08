@@ -1,7 +1,7 @@
 // Shared helpers for every page.
 
 /** The site's name, used in the footer. (The name in each page's top bar and <title> is in that page's HTML.) */
-const SITE_NAME = "CoD Amateur League";
+const SITE_NAME = "Crowned Arena";
 
 /** Call the site's API. Throws an Error with a friendly message if the request fails. */
 async function api(path, { method = "GET", body } = {}) {

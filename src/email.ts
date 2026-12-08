@@ -5,7 +5,7 @@ import type { Env } from "./types";
 // Variables and Secrets):
 //   RESEND_API_KEY  - resend.com (needs your own domain verified there)
 //   BREVO_API_KEY   - brevo.com (can send from a single verified address, no domain needed)
-// plus EMAIL_FROM, the sender, e.g. "CoD Amateur League <noreply@yourdomain.com>".
+// plus EMAIL_FROM, the sender, e.g. "Crowned Arena <noreply@yourdomain.com>".
 // With neither key set, the site still works: nothing is emailed, email verification isn't
 // required, and admins can make password reset links by hand on the Admin page.
 
@@ -15,7 +15,7 @@ export function emailEnabled(env: Env) {
 
 function parseFrom(from: string) {
   const m = from.match(/^\s*(.*?)\s*<([^>]+)>\s*$/);
-  return m ? { name: m[1].replace(/^"|"$/g, "") || "CoD Amateur League", email: m[2] } : { name: "CoD Amateur League", email: from.trim() };
+  return m ? { name: m[1].replace(/^"|"$/g, "") || "Crowned Arena", email: m[2] } : { name: "Crowned Arena", email: from.trim() };
 }
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
@@ -23,7 +23,7 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCode
 /** A plain email with one button. Returns true if the email service accepted it. */
 export async function sendEmail(env: Env, to: string, subject: string, lines: string[], button?: { text: string; url: string }) {
   if (!emailEnabled(env)) return false;
-  const text = [...lines, ...(button ? ["", `${button.text}: ${button.url}`] : []), "", "CoD Amateur League"].join("\n");
+  const text = [...lines, ...(button ? ["", `${button.text}: ${button.url}`] : []), "", "Crowned Arena"].join("\n");
   const html =
     `<div style="font-family:system-ui,sans-serif;font-size:15px;line-height:1.5;color:#111">` +
     lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("") +
@@ -31,7 +31,7 @@ export async function sendEmail(env: Env, to: string, subject: string, lines: st
       ? `<p><a href="${escapeHtml(button.url)}" style="display:inline-block;background:#f5b301;color:#111;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600">${escapeHtml(button.text)}</a></p>` +
         `<p style="color:#666;font-size:13px">Or copy this link: ${escapeHtml(button.url)}</p>`
       : "") +
-    `<p style="color:#666;font-size:13px">CoD Amateur League</p></div>`;
+    `<p style="color:#666;font-size:13px">Crowned Arena</p></div>`;
   // Local testing only (.dev.vars): print the email instead of sending it.
   if (env.EMAIL_DEV_LOG === "1" && !env.RESEND_API_KEY && !env.BREVO_API_KEY) {
     console.log(`[email] to=${to} subject=${subject}\n${text}`);

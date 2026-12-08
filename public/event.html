@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Event · CoD Amateur League</title>
+  <title>Event · Crowned Arena</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="icon" href="/favicon.ico" sizes="48x48">
   <link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
@@ -961,7 +961,7 @@
         return;
       }
       const { event, teams, viewer } = data;
-      document.title = `${event.name} · CoD Amateur League`;
+      document.title = `${event.name} · Crowned Arena`;
       const back = document.getElementById("back");
       back.href = event.kind === "tournament" ? "/tournaments" : "/leagues";
       back.textContent = event.kind === "tournament" ? "← All tournaments" : "← All leagues";

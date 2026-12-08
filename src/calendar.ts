@@ -302,10 +302,10 @@ export function buildIcs(items: CalendarItem[], origin: string, now = Date.now()
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
-    "PRODID:-//CoD Amateur League//My Schedule//EN",
+    "PRODID:-//Crowned Arena//My Schedule//EN",
     "CALSCALE:GREGORIAN",
     "METHOD:PUBLISH",
-    "X-WR-CALNAME:CoD Amateur League",
+    "X-WR-CALNAME:Crowned Arena",
     "X-WR-CALDESC:Your matches\\, events\\, scrims and casts",
     "REFRESH-INTERVAL;VALUE=DURATION:PT1H",
     "X-PUBLISHED-TTL:PT1H",
@@ -342,7 +342,7 @@ calendar.get("/calendar/:file", async (c) => {
   const items = await scheduleFor(c.env.DB, user.id, now - 60 * DAY, now + AHEAD);
   return c.body(buildIcs(items, origin, now), 200, {
     "Content-Type": "text/calendar; charset=utf-8",
-    "Content-Disposition": 'inline; filename="cod-amateur-league.ics"',
+    "Content-Disposition": 'inline; filename="crowned-arena.ics"',
     "Cache-Control": "private, max-age=900",
     // The address is the key: don't let it leak through the Referer header or search engines.
     "Referrer-Policy": "no-referrer",

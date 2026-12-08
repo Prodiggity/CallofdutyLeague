@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Player · CoD Amateur League</title>
+  <title>Player · Crowned Arena</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="icon" href="/favicon.ico" sizes="48x48">
   <link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
@@ -129,7 +129,7 @@
         return;
       }
       const p = d.player;
-      document.title = `${p.username} · CoD Amateur League`;
+      document.title = `${p.username} · Crowned Arena`;
       $("head").hidden = false;
       $("avatar").replaceChildren(picture("user", p.id, p.avatar_at, p.username, 96));
       $("name").textContent = p.username;

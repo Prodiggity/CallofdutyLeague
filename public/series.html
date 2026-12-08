@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Series · CoD Amateur League</title>
+  <title>Series · Crowned Arena</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="icon" href="/favicon.ico" sizes="48x48">
   <link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
@@ -258,7 +258,7 @@
         return;
       }
       const s = data.series;
-      document.title = `${s.name} · CoD Amateur League`;
+      document.title = `${s.name} · Crowned Arena`;
       const back = document.getElementById("back");
       back.href = `/${s.kind === "league" ? "leagues" : "tournaments"}?tab=series`;
       back.textContent = `← All ${s.kind} series`;

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Leagues · CoD Amateur League</title>
+  <title>Leagues · Crowned Arena</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="icon" href="/favicon.ico" sizes="48x48">
   <link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
@@ -267,7 +267,7 @@
 
     const word = pageKind === "league" ? "league" : "tournament";
     document.getElementById("page-title").textContent = pageKind === "league" ? "Leagues" : "Tournaments";
-    document.title = `${pageKind === "league" ? "Leagues" : "Tournaments"} · CoD Amateur League`;
+    document.title = `${pageKind === "league" ? "Leagues" : "Tournaments"} · Crowned Arena`;
     document.getElementById("page-intro").textContent = pageKind === "league"
       ? "Teams play everyone in their group (once or more, the host decides), ranked in a table, with optional playoffs at the end."
       : "Single elimination: lose once and you're out.";
@@ -317,7 +317,7 @@
       const plural = pageKind === "league" ? "Leagues" : "Tournaments";
       const name = hostInfo ? hostInfo.username : hostFilter;
       document.getElementById("page-title").replaceChildren(`${plural} hosted by ${name} `, hostInfo && hostInfo.partner ? partnerBadge() : null);
-      document.title = `${plural} hosted by ${name} · CoD Amateur League`;
+      document.title = `${plural} hosted by ${name} · Crowned Arena`;
       const box = document.getElementById("host-view");
       box.hidden = false;
       box.replaceChildren(

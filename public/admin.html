@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Admin · CoD Amateur League</title>
+  <title>Admin · Crowned Arena</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="icon" href="/favicon.ico" sizes="48x48">
   <link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
@@ -176,7 +176,7 @@
         <p><strong>Not switched on yet.</strong> The site needs a free Twitch app to see who is live:</p>
         <ol class="muted small">
           <li>Go to <a href="https://dev.twitch.tv/console/apps" target="_blank" rel="noopener noreferrer">dev.twitch.tv/console/apps</a>, log in with Twitch and click <strong>Register Your Application</strong>.</li>
-          <li>Name: anything (e.g. "CoD Amateur League"). OAuth Redirect URL: <code>http://localhost</code>. Category: Website Integration. Client type: Confidential. Click Create.</li>
+          <li>Name: anything (e.g. "Crowned Arena"). OAuth Redirect URL: <code>http://localhost</code>. Category: Website Integration. Client type: Confidential. Click Create.</li>
           <li>Click <strong>Manage</strong>, copy the <strong>Client ID</strong>, then click <strong>New Secret</strong> and copy the secret.</li>
           <li>In Cloudflare, open Workers &amp; Pages &gt; cod-amateur-league &gt; Settings &gt; Variables and Secrets, and add two secrets: <code>TWITCH_CLIENT_ID</code> and <code>TWITCH_CLIENT_SECRET</code>.</li>
         </ol>

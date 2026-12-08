@@ -170,7 +170,7 @@ async function sendVerification(c: Context<AppEnv>, user: { id: number; username
   return sendEmail(
     c.env,
     user.email,
-    "Confirm your email for CoD Amateur League",
+    "Confirm your email for Crowned Arena",
     [`Hi ${user.username},`, "Please confirm this is your email address. The link works for 48 hours.", "If you didn't make an account, you can ignore this email."],
     { text: "Confirm my email", url: `${new URL(c.req.url).origin}/verify?token=${token}` },
   );
@@ -353,7 +353,7 @@ auth.post("/forgot", rateLimit("forgot", 5, HOUR, "ip"), async (c) => {
     await sendEmail(
       c.env,
       user.email,
-      "Reset your CoD Amateur League password",
+      "Reset your Crowned Arena password",
       [`Hi ${user.username},`, "Someone (hopefully you) asked to reset your password. The link works for 1 hour and only once.", "If it wasn't you, ignore this email and your password stays the same."],
       { text: "Choose a new password", url: `${new URL(c.req.url).origin}/reset?token=${token}` },
     );
@@ -483,7 +483,7 @@ auth.post("/email", requireUser, rateLimit("password", 10, FAILED_LOGIN_WINDOW_M
   }
   // Let the old address know, in case someone else made the change.
   c.executionCtx.waitUntil(
-    sendEmail(c.env, user.email, "Your CoD Amateur League email was changed", [
+    sendEmail(c.env, user.email, "Your Crowned Arena email was changed", [
       `Hi ${user.username},`,
       `The email on your account was changed to ${email}. If you didn't do this, contact a site admin straight away.`,
     ]),

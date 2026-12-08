@@ -1,4 +1,4 @@
-# CoD Amateur League
+# Crowned Arena
 
 A hub where amateur Call of Duty players sign up, build teams, and compete in leagues and tournaments.
 
@@ -123,7 +123,7 @@ Whenever a new file is added to `migrations/`, run `npm run db:migrate:remote` a
 
 Team and event channel webhooks work with no setup. To let players connect Discord (for @mentions) and get DMs:
 
-1. Go to https://discord.com/developers/applications, press **New Application** and name it (e.g. "CoD Amateur League").
+1. Go to https://discord.com/developers/applications, press **New Application** and name it (e.g. "Crowned Arena").
 2. **OAuth2** page: copy the **Client ID**, press **Reset Secret** and copy the **Client Secret**. Under **Redirects** add `https://<your site>/api/discord/callback` (e.g. `https://cod-amateur-league.<your-subdomain>.workers.dev/api/discord/callback`).
 3. For DMs: **Bot** page, press **Reset Token** and copy the token. A bot can only DM people it shares a server with, so make (or use) a Discord server for the site and invite the bot to it: **OAuth2 > URL Generator**, tick `bot`, open the link and pick the server. Then in Discord turn on Developer Mode (User Settings > Advanced), right-click the server and **Copy Server ID**.
 4. In Cloudflare: Workers & Pages > cod-amateur-league > Settings > Variables and Secrets, add these as **Secrets**: `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, and for DMs `DISCORD_BOT_TOKEN` and `DISCORD_GUILD_ID` (the server ID). With the server ID set, connecting Discord also adds the player to that server so DMs reach them.
