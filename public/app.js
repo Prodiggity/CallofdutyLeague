@@ -707,10 +707,14 @@ async function discordChannelPicker(box, { onPick, button = "Use this channel" }
   box.replaceChildren(...parts);
 }
 
+/** Which alert types have their sub-alert list open (kept across re-renders of the page). */
+const discordRoutesOpen = new Set();
+
 /**
- * Under a team's, event's or 8s Discord channel: a switch per type of alert, and (when the main channel
- * was picked from the list) a channel for it in the same server. save({ type, on, channel_id }) saves
- * one change and resolves truthy when it worked.
+ * Under a team's, event's, 8s or player's Discord channel: a switch per type of alert, and (when the
+ * main channel was picked from the list) a channel for it in the same server. Each type can open a
+ * list of its sub-alerts: each follows the type's channel unless given its own channel, or switched off.
+ * save({ type, on, channel_id }) saves one change and resolves truthy when it worked.
  */
 async function discordRoutes(box, d, save) {
   if (!d || !d.set || !d.routes) { box.replaceChildren(); return; }
@@ -718,16 +722,21 @@ async function discordRoutes(box, d, save) {
   if (d.kind === "channel") {
     try { channels = (await api(`/discord/servers/${d.guild_id}/channels`)).channels; } catch { channels = []; }
   }
-  const rows = d.routes.map((r) => {
-    const toggle = el("input", { type: "checkbox", checked: r.on });
+  const mainName = d.kind === "channel" ? (channels.find((ch) => ch.id === d.channel_id)?.name || d.label.split(" #").pop()) : "";
+  const channelList = (r) => {
+    const list = channels.filter((ch) => ch.id !== d.channel_id);
+    if (r.channel && r.channel.channel_id !== d.channel_id && !list.some((ch) => ch.id === r.channel.channel_id))
+      list.unshift({ id: r.channel.channel_id, name: r.channel.label.split(" #").pop() });
+    return list;
+  };
+  // One switch (and channel menu) that saves itself. first = the menu's default option.
+  const control = (r, label, first, extra, aria) => {
+    const toggle = el("input", { type: "checkbox", checked: r.on, "aria-label": aria });
     let select = null;
     if (d.kind === "channel") {
-      const list = channels.filter((ch) => ch.id !== d.channel_id);
-      if (r.channel && !list.some((ch) => ch.id === r.channel.channel_id))
-        list.unshift({ id: r.channel.channel_id, name: r.channel.label.split(" #").pop() });
-      select = el("select", { "aria-label": `Channel for ${r.label.toLowerCase()}`, disabled: !r.on },
-        el("option", { value: "" }, "Main channel"),
-        ...list.map((ch) => el("option", { value: ch.id, selected: !!r.channel && r.channel.channel_id === ch.id }, `#${ch.name}`)));
+      select = el("select", { "aria-label": `Channel for ${aria.toLowerCase()}`, disabled: !r.on },
+        el("option", { value: "" }, first),
+        ...extra.map((o) => el("option", { value: o.id, selected: !!r.channel && r.channel.channel_id === o.id }, o.name)));
     }
     const was = { on: r.on, channel: select ? select.value : "" };
     const send = async () => {
@@ -735,14 +744,42 @@ async function discordRoutes(box, d, save) {
       if (select) select.disabled = true;
       const ok = await save({ type: r.type, on: toggle.checked, channel_id: select && toggle.checked ? select.value : "" });
       if (!ok) { toggle.checked = was.on; if (select) select.value = was.channel; }
+      else { was.on = toggle.checked; if (select) was.channel = select.value; }
       toggle.disabled = false;
       if (select) select.disabled = !toggle.checked;
+      toggle.dispatchEvent(new CustomEvent("saved"));
     };
     toggle.addEventListener("change", send);
     if (select) select.addEventListener("change", send);
-    return el("div", { class: "route-row" },
-      el("label", { class: "check" }, toggle, el("span", {}, el("strong", {}, r.label), el("span", { class: "muted small route-hint" }, r.hint))),
-      select);
+    return { toggle, select, row: el("div", { class: "route-row" }, el("label", { class: "check" }, toggle, label), select) };
+  };
+  const rows = d.routes.map((r) => {
+    const main = control(r, el("span", {}, el("strong", {}, r.label), el("span", { class: "muted small route-hint" }, r.hint)),
+      "Main channel", channelList(r).map((ch) => ({ id: ch.id, name: `#${ch.name}` })), r.label);
+    const subs = r.subs || [];
+    if (!subs.length) return main.row;
+    const set = subs.filter((s) => !s.on || s.channel).length;
+    const panel = el("div", { class: "route-subs", hidden: !discordRoutesOpen.has(r.type) || !r.on },
+      el("p", { class: "muted small" }, d.kind === "channel"
+        ? `Each one goes where ${r.label} go unless you pick its own channel.`
+        : "Switch off any you don't want."),
+      ...subs.map((s) => control(s, el("span", {}, s.label), `Same as ${r.label}`,
+        [...(d.kind === "channel" ? [{ id: d.channel_id, name: `#${mainName} (main)` }] : []), ...channelList(s).map((ch) => ({ id: ch.id, name: `#${ch.name}` }))],
+        `${r.label}: ${s.label}`).row));
+    const more = el("button", { type: "button", class: "link-button route-more", "aria-expanded": String(!panel.hidden), disabled: !r.on },
+      `${panel.hidden ? "▸" : "▾"} Sub-alerts${set ? ` (${set} changed)` : ""}`);
+    more.addEventListener("click", () => {
+      panel.hidden = !panel.hidden;
+      if (panel.hidden) discordRoutesOpen.delete(r.type); else discordRoutesOpen.add(r.type);
+      more.setAttribute("aria-expanded", String(!panel.hidden));
+      more.textContent = `${panel.hidden ? "▸" : "▾"} Sub-alerts${set ? ` (${set} changed)` : ""}`;
+    });
+    // Switching the whole type off hides its sub-alerts (they're all off with it).
+    main.toggle.addEventListener("saved", () => {
+      more.disabled = !main.toggle.checked;
+      if (!main.toggle.checked) { panel.hidden = true; more.setAttribute("aria-expanded", "false"); more.textContent = `▸ Sub-alerts${set ? ` (${set} changed)` : ""}`; }
+    });
+    return el("div", { class: "route-group" }, main.row, more, panel);
   });
   box.replaceChildren(el("h3", {}, "Alerts"), ...rows,
     ...(d.kind === "channel" ? [] : [el("p", { class: "muted small" }, "Pick the main channel from the list to send each type to its own channel.")]),

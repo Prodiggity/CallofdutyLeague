@@ -109,7 +109,7 @@ async function tellLastSeasonsTeams(db: D1Database, prevEventId: number, newEven
          ) WHERE u IS NOT NULL`,
       )
       .bind(newEventId, message, link, now, prevEventId),
-    ...teams.results.map((t) => teamAlert(db, "signups", t.team_id, newEventId, message, link)),
+    ...teams.results.map((t) => teamAlert(db, "signups_seasons", t.team_id, newEventId, message, link)),
   ]);
 }
 

@@ -44,41 +44,134 @@ const webhookUrl = (env: Env, hook: string) => `${api(env)}/webhooks/${hook}?wai
 
 // ---- Alert types: each can go to the main channel, its own channel, or be off ----
 
+// Each type can be split further: a sub-alert (key "<type>_<sub>", e.g. "matches_ready") can go to
+// its own channel or be off. A sub-alert that isn't set follows its type, which follows the main channel.
+// Each type can be split further: a sub-alert (key "<type>_<sub>", e.g. "matches_ready") can go to
+// its own channel or be off. A sub-alert that isn't set follows its type, which follows the main channel.
 export const ALERT_TYPES = {
   team: [
-    { key: "matches", label: "Match alerts", hint: "Match ready, match times, no-shows, check-in" },
-    { key: "results", label: "Results", hint: "Final scores of your matches" },
-    { key: "signups", label: "Sign-ups", hint: "Event entries, approvals, playoffs, new seasons" },
+    { key: "matches", label: "Match alerts", hint: "Match ready, match times, no-shows, check-in", subs: [
+      { key: "ready", label: "Match ready" },
+      { key: "times", label: "Match times" },
+      { key: "noshows", label: "No-shows and forfeits" },
+      { key: "checkin", label: "Check-in" },
+    ] },
+    { key: "results", label: "Results", hint: "Final scores of your matches", subs: [
+      { key: "wins", label: "Wins" },
+      { key: "losses", label: "Losses" },
+    ] },
+    { key: "signups", label: "Sign-ups", hint: "Event entries, approvals, playoffs, new seasons", subs: [
+      { key: "entries", label: "Entries and approvals" },
+      { key: "playoffs", label: "Made the playoffs" },
+      { key: "seasons", label: "New seasons" },
+    ] },
   ],
   event: [
-    { key: "news", label: "Announcements", hint: "Announcements, start, check-in open, playoffs, casts" },
-    { key: "results", label: "Results", hint: "Every final score" },
-    { key: "staff", label: "Host alerts", hint: "Disputes, no-shows, sign-up requests (@mentions you and event admins)" },
+    { key: "news", label: "Announcements", hint: "Announcements, start, check-in open, playoffs, casts", subs: [
+      { key: "announcements", label: "Announcements" },
+      { key: "start", label: "Event start and playoffs" },
+      { key: "checkin", label: "Check-in open" },
+      { key: "casts", label: "Casts" },
+    ] },
+    { key: "results", label: "Results", hint: "Every final score", subs: [
+      { key: "regular", label: "League weeks" },
+      { key: "bracket", label: "Playoffs and brackets" },
+    ] },
+    { key: "staff", label: "Host alerts", hint: "Disputes, no-shows, sign-up requests (@mentions you and event admins)", subs: [
+      { key: "disputes", label: "Score disputes" },
+      { key: "noshows", label: "No-show disputes" },
+      { key: "signups", label: "Sign-up requests" },
+      { key: "checkin", label: "Check-in closed" },
+    ] },
   ],
   eights: [
-    { key: "pops", label: "Queue pops", hint: "@mentions the 8 players" },
-    { key: "matches", label: "Teams", hint: "Line-ups when a match starts" },
-    { key: "results", label: "Results", hint: "Final scores and disputes" },
+    { key: "pops", label: "Queue pops", hint: "@mentions the 8 players", subs: [] },
+    { key: "matches", label: "Teams", hint: "Line-ups when a match starts", subs: [] },
+    { key: "results", label: "Results", hint: "Final scores and disputes", subs: [
+      { key: "finals", label: "Final scores" },
+      { key: "disputes", label: "Disputes" },
+    ] },
   ],
   // A player's own alert channel (Settings > Discord). Sorted by playerAlertType().
   player: [
-    { key: "matches", label: "Matches", hint: "Match ready, times, scores, disputes, no-shows, check-in, 8s" },
-    { key: "events", label: "Events", hint: "Sign-ups, announcements, playoffs, casts" },
-    { key: "teams", label: "Teams & scrims", hint: "Team news and accepted scrims" },
-    { key: "other", label: "Everything else", hint: "Friends, achievements, staff and account" },
+    { key: "matches", label: "Matches", hint: "Match ready, times, scores, disputes, no-shows, check-in, 8s", subs: [
+      { key: "ready", label: "Match ready" },
+      { key: "times", label: "Match times" },
+      { key: "scores", label: "Scores and disputes" },
+      { key: "noshows", label: "No-shows and forfeits" },
+      { key: "checkin", label: "Check-in" },
+      { key: "eights", label: "8s" },
+    ] },
+    { key: "events", label: "Events", hint: "Sign-ups, announcements, playoffs, casts", subs: [
+      { key: "signups", label: "Sign-ups and approvals" },
+      { key: "announcements", label: "Announcements" },
+      { key: "playoffs", label: "Event start and playoffs" },
+      { key: "casts", label: "Casts" },
+    ] },
+    { key: "teams", label: "Teams & scrims", hint: "Team news and accepted scrims", subs: [
+      { key: "news", label: "Team news" },
+      { key: "scrims", label: "Scrims" },
+    ] },
+    { key: "other", label: "Everything else", hint: "Friends, achievements, staff and account", subs: [
+      { key: "friends", label: "Friends" },
+      { key: "achievements", label: "Achievements" },
+      { key: "staff", label: "Staff and applications" },
+      { key: "account", label: "Account" },
+    ] },
   ],
 } as const;
 export type RouteKind = keyof typeof ALERT_TYPES;
-export type TeamAlertType = (typeof ALERT_TYPES.team)[number]["key"];
-export type EventAlertType = (typeof ALERT_TYPES.event)[number]["key"];
-export type EightsAlertType = (typeof ALERT_TYPES.eights)[number]["key"];
-export type PlayerAlertType = (typeof ALERT_TYPES.player)[number]["key"];
+type Entry<K extends RouteKind> = (typeof ALERT_TYPES)[K][number];
+/** A type ("matches") or one of its sub-alerts ("matches_ready"). */
+export type RouteKey<K extends RouteKind> = Entry<K> extends infer E
+  ? E extends { key: infer P extends string; subs: readonly (infer S)[] }
+    ? P | (S extends { key: infer Q extends string } ? `${P}_${Q}` : never)
+    : never
+  : never;
+export type TeamAlertType = RouteKey<"team">;
+export type EventAlertType = RouteKey<"event">;
+export type EightsAlertType = RouteKey<"eights">;
+export type PlayerAlertType = RouteKey<"player">;
 
-/** Which type a player's notification is, from where it links (and check-in by its wording). */
+/** The main type of a route key: "matches_ready" -> "matches". */
+export const parentType = (type: string) => type.split("_")[0];
+
+/** Is this a type or sub-alert of this kind? */
+export function isRouteKey(kind: RouteKind, type: string) {
+  const [p, sub, extra] = type.split("_");
+  if (extra !== undefined) return false;
+  const t = (ALERT_TYPES[kind] as readonly { key: string; subs: readonly { key: string }[] }[]).find((x) => x.key === p);
+  return !!t && (sub === undefined || t.subs.some((s) => s.key === sub));
+}
+
+/** Which type (and sub-alert) a player's notification is, from where it links and its wording. */
 export function playerAlertType(link: string, message: string): PlayerAlertType {
-  if (/^\/(?:8s-match|match|8s)(?:[?#/]|$)/.test(link) || /check-?in/i.test(message)) return "matches";
-  if (/^\/(?:event|events|series|watch)(?:[?#/]|$)/.test(link)) return "events";
-  if (/^\/(?:team|scrims)(?:[?#/]|$)/.test(link)) return "teams";
+  const m = message;
+  if (/^\/(?:8s-match|8s)(?:[?#/]|$)/.test(link)) return "matches_eights";
+  if (/check-?in/i.test(m)) return "matches_checkin";
+  if (/^\/match(?:[?#/]|$)/.test(link)) {
+    if (/🎙|\bcast/i.test(m)) return "events_casts";
+    if (/no-show|forfeit|didn't show/i.test(m)) return "matches_noshows";
+    if (/match time|proposed/i.test(m)) return "matches_times";
+    if (/\bready\b|veto/i.test(m)) return "matches_ready";
+    if (/score|report|confirm|disput|\bbeat\b|\bwon\b|result/i.test(m)) return "matches_scores";
+    return "matches";
+  }
+  if (/^\/(?:event|events|series|watch)(?:[?#/]|$)/.test(link)) {
+    if (/#announcements/.test(link) || m.startsWith("📣")) return "events_announcements";
+    if (/^\/watch/.test(link) || /🎙|\bcast/i.test(m)) return "events_casts";
+    if (/no-show|forfeit/i.test(m)) return "matches_noshows";
+    if (/disput|score/i.test(m)) return "matches_scores";
+    if (/sign(?:-| )?up|approv|declin|entered|registration/i.test(m)) return "events_signups";
+    if (/playoff|bracket|has started|started/i.test(m)) return "events_playoffs";
+    return "events";
+  }
+  if (/^\/scrims(?:[?#/]|$)/.test(link)) return "teams_scrims";
+  if (/^\/team(?:[?#/]|$)/.test(link)) return "teams_news";
+  if (/^\/friends(?:[?#/]|$)/.test(link) || /friend request/i.test(m)) return "other_friends";
+  if (/#achievements/.test(link) || /achievement/i.test(m)) return "other_achievements";
+  if (/^\/(?:admin|apply|contact|sponsors)(?:[?#/]|$)/.test(link)) return "other_staff";
+  if (/^\/(?:settings|dashboard)(?:[?#/]|$)/.test(link) || /\bban|password|email|username/i.test(m)) return "other_account";
   return "other";
 }
 
@@ -95,14 +188,25 @@ export function parseRoutes(raw: string | null | undefined): Routes {
   }
 }
 
-/** Where one type of alert goes: the main channel, its own channel, or nowhere (null). */
-export function routeTarget(main: string | null, routes: Routes, type: string | null): string | null {
-  if (!main) return null;
-  const r = type ? routes[type] : undefined;
-  if (r === "off") return null;
-  if (r && botChannel(r)) return r;
-  return main;
+/**
+ * Where one alert goes, and which route key picked it (null = the main channel): a sub-alert's own
+ * channel, else its type's channel, else the main channel. Off (the type or the sub-alert) = nowhere.
+ */
+export function resolveRoute(main: string | null, routes: Routes, type: string | null): { target: string | null; key: string | null } {
+  if (!main || !type) return { target: main, key: null };
+  const parent = parentType(type);
+  if (routes[parent] === "off" || routes[type] === "off") return { target: null, key: null };
+  for (const key of type === parent ? [parent] : [type, parent]) {
+    const r = routes[key];
+    if (r && botChannel(r)) return { target: r, key };
+  }
+  return { target: main, key: null };
 }
+export const routeTarget = (main: string | null, routes: Routes, type: string | null) => resolveRoute(main, routes, type).target;
+
+/** SQL: neither the alert's type nor its sub-alert is switched off. ?A = parent, ?B = full key. */
+const notOff = (col: string, parent: string, full: string) =>
+  `COALESCE(json_extract(${col}, '$.' || ${parent}), '') != 'off' AND COALESCE(json_extract(${col}, '$.' || ${full}), '') != 'off'`;
 
 /** Post in a team's Discord channel, if the team has one. Linked owner, captain, coach (and a tournament's picked players) are @mentioned. */
 export function teamAlert(db: D1Database, type: TeamAlertType, teamId: number, eventId: number | null, message: string, link: string, mention = true) {
@@ -110,9 +214,9 @@ export function teamAlert(db: D1Database, type: TeamAlertType, teamId: number, e
     .prepare(
       `INSERT INTO discord_outbox (kind, target_id, event_id, message, link, mention, alert_type, created_at)
        SELECT 'team', id, ?, ?, ?, ?, ?, ? FROM teams WHERE id = ? AND discord_webhook IS NOT NULL
-          AND COALESCE(json_extract(discord_routes, '$.' || ?), '') != 'off'`,
+          AND ${notOff("discord_routes", "?", "?")}`,
     )
-    .bind(eventId, message, link, mention ? 1 : 0, type, Date.now(), teamId, type);
+    .bind(eventId, message, link, mention ? 1 : 0, type, Date.now(), teamId, parentType(type), type);
 }
 
 /** Post in an event's Discord channel, if the host added one. mention = @ the host and event admins. */
@@ -121,9 +225,9 @@ export function eventAlert(db: D1Database, type: EventAlertType, eventId: number
     .prepare(
       `INSERT INTO discord_outbox (kind, target_id, event_id, message, link, mention, alert_type, created_at)
        SELECT 'event', id, id, ?, ?, ?, ?, ? FROM events WHERE id = ? AND discord_webhook IS NOT NULL
-          AND COALESCE(json_extract(discord_routes, '$.' || ?), '') != 'off'`,
+          AND ${notOff("discord_routes", "?", "?")}`,
     )
-    .bind(message, link, mention ? 1 : 0, type, Date.now(), eventId, type);
+    .bind(message, link, mention ? 1 : 0, type, Date.now(), eventId, parentType(type), type);
 }
 
 /** A Discord DM for something that isn't an on-site notification (team invites). Only queued for linked players. */
@@ -328,20 +432,20 @@ async function flushOutbox(env: Env, origin: string) {
       const st = await db.prepare("SELECT key, value FROM app_state WHERE key IN ('eights_webhook', 'eights_routes')").all<{ key: string; value: string }>();
       const main = st.results.find((x) => x.key === "eights_webhook")?.value ?? null;
       const routes = parseRoutes(st.results.find((x) => x.key === "eights_routes")?.value);
-      const target = routeTarget(main, routes, row.alert_type);
+      const { target, key } = resolveRoute(main, routes, row.alert_type);
       if (!target) continue;
       const mentions = !row.mention || !row.event_id ? [] : (await db
         .prepare("SELECT u.discord_id FROM eights_match_players p JOIN users u ON u.id = p.user_id WHERE p.match_id = ? AND u.discord_id IS NOT NULL")
         .bind(row.event_id).all<{ discord_id: string }>()).results.map((x) => x.discord_id);
       sent = await sendTarget(env, target, row.message, row.link, origin, mentions);
       if (!sent.ok && sent.gone) {
-        if (target === main) await db.prepare("DELETE FROM app_state WHERE key = 'eights_webhook' AND value = ?").bind(main).run();
-        else await setRoute(db, "eights", 0, row.alert_type!, "off", target);
+        if (!key) await db.prepare("DELETE FROM app_state WHERE key = 'eights_webhook' AND value = ?").bind(main).run();
+        else await setRoute(db, "eights", 0, key, "off", target);
       }
     } else {
       const table = row.kind === "team" ? "teams" : "events";
       const t = await db.prepare(`SELECT discord_webhook AS h, discord_routes AS r FROM ${table} WHERE id = ?`).bind(row.target_id).first<{ h: string | null; r: string | null }>();
-      const target = routeTarget(t?.h ?? null, parseRoutes(t?.r), row.alert_type);
+      const { target, key } = resolveRoute(t?.h ?? null, parseRoutes(t?.r), row.alert_type);
       if (!target) continue;
       const mentions = !row.mention ? []
         : row.kind === "team" ? await teamMentions(db, row.target_id, row.event_id)
@@ -349,8 +453,8 @@ async function flushOutbox(env: Env, origin: string) {
       sent = await sendTarget(env, target, row.message, row.link, origin, mentions);
       // The webhook was deleted in Discord (or the bot lost the channel): stop using it and tell whoever set it up.
       if (!sent.ok && sent.gone) {
-        if (target === t!.h) await webhookGone(db, row.kind, row.target_id, target);
-        else if (await setRoute(db, row.kind, row.target_id, row.alert_type!, "off", target)) await routeGone(db, row.kind, row.target_id, row.alert_type!);
+        if (!key) await webhookGone(db, row.kind, row.target_id, target);
+        else if (await setRoute(db, row.kind, row.target_id, key, "off", target)) await routeGone(db, row.kind, row.target_id, key);
       }
     }
     if (!sent.ok && sent.retry && row.tries < 3) retry.push(row.id);
@@ -376,7 +480,14 @@ async function webhookGone(db: D1Database, kind: "team" | "event", id: number, h
     .run();
 }
 
-const typeLabel = (kind: RouteKind, type: string) => ALERT_TYPES[kind].find((t) => t.key === type)?.label ?? type;
+/** "Match alerts" for a type, "match alerts (match ready)" style for a sub-alert. */
+function typeLabel(kind: RouteKind, type: string) {
+  const [p, sub] = type.split("_");
+  const t = (ALERT_TYPES[kind] as readonly { key: string; label: string; subs: readonly { key: string; label: string }[] }[]).find((x) => x.key === p);
+  if (!t) return type;
+  const s = sub ? t.subs.find((x) => x.key === sub) : undefined;
+  return s ? `${t.label} (${s.label.toLowerCase()})` : t.label;
+}
 
 /**
  * Changes one type's route. value null = back to the main channel. With onlyIf, it only changes
@@ -448,13 +559,13 @@ async function flushDms(env: Env, origin: string) {
     // Their own alert channel (Settings > Discord), or the channel they picked for this type, @mentioning them.
     if (!botChannel(n.discord_alert_channel)) continue;
     const type = playerAlertType(n.link, n.message);
-    const target = routeTarget(n.discord_alert_channel, parseRoutes(n.discord_alert_routes), type);
+    const { target, key } = resolveRoute(n.discord_alert_channel, parseRoutes(n.discord_alert_routes), type);
     const ch = botChannel(target);
     if (!ch) continue;
     const sent = await sendChannel(env, ch.channel, n.message, n.link, origin, [n.discord_id]);
     if (!sent.ok && sent.gone) {
-      if (target === n.discord_alert_channel) await db.prepare("UPDATE users SET discord_alert_channel = NULL WHERE id = ? AND discord_alert_channel = ?").bind(n.user_id, n.discord_alert_channel).run();
-      else if (await setRoute(db, "player", n.user_id, type, "off", target!)) await routeGone(db, "player", n.user_id, type);
+      if (!key) await db.prepare("UPDATE users SET discord_alert_channel = NULL WHERE id = ? AND discord_alert_channel = ?").bind(n.user_id, n.discord_alert_channel).run();
+      else if (await setRoute(db, "player", n.user_id, key, "off", target!)) await routeGone(db, "player", n.user_id, key);
     }
   }
 }
@@ -618,16 +729,21 @@ export const webhookSummary = (hook: string | null) => {
   return { set: true, kind: "webhook", id_end: hook.split("/")[0].slice(-4) };
 };
 
-/** The main channel plus where each type of alert goes, for the settings box. */
+function routeState(routes: Routes, key: string) {
+  const r = routes[key];
+  const ch = r && r !== "off" ? botChannel(r) : null;
+  return { type: key, on: r !== "off", channel: ch ? { label: ch.label, channel_id: ch.channel } : null };
+}
+
+/** The main channel plus where each type of alert (and each sub-alert) goes, for the settings box. */
 export function alertSummary(kind: RouteKind, hook: string | null, routesRaw: string | null | undefined) {
   const routes = parseRoutes(routesRaw);
   return {
     ...webhookSummary(hook),
-    routes: ALERT_TYPES[kind].map((t) => {
-      const r = routes[t.key];
-      const ch = r && r !== "off" ? botChannel(r) : null;
-      return { type: t.key, label: t.label, hint: t.hint, on: r !== "off", channel: ch ? { label: ch.label, channel_id: ch.channel } : null };
-    }),
+    routes: ALERT_TYPES[kind].map((t) => ({
+      ...routeState(routes, t.key), label: t.label, hint: t.hint,
+      subs: t.subs.map((s: { key: string; label: string }) => ({ ...routeState(routes, `${t.key}_${s.key}`), label: s.label })),
+    })),
   };
 }
 
@@ -639,16 +755,19 @@ export function alertSummary(kind: RouteKind, hook: string | null, routesRaw: st
 export async function saveRoute(c: Context<AppEnv>, kind: RouteKind, id: number, name: string, main: string | null, link: string): Promise<Response | void> {
   const body = await readJson(c);
   const type = String(body.type ?? "");
-  const info = ALERT_TYPES[kind].find((t) => t.key === type);
-  if (!info) return fail(c, 400, "Unknown alert type.");
+  if (!isRouteKey(kind, type)) return fail(c, 400, "Unknown alert type.");
+  const isSub = type !== parentType(type);
   if (!main) return fail(c, 409, "Pick the main channel first.");
   const db = c.env.DB;
   if (!body.on) return void (await setRoute(db, kind, id, type, "off"));
   const mainCh = botChannel(main);
   const channel = body.channel_id ? String(body.channel_id) : "";
-  if (!channel || (mainCh && channel === mainCh.channel)) return void (await setRoute(db, kind, id, type, null));
+  // A type set to the main channel just follows it. A sub-alert with no channel follows its type;
+  // one set to the main channel is kept, so it stays there even when its type goes elsewhere.
+  if (!channel || (!isSub && mainCh && channel === mainCh.channel)) return void (await setRoute(db, kind, id, type, null));
   if (!mainCh) return fail(c, 409, "Separate channels need the main channel picked from the list (not a webhook).");
-  const value = await pickChannel(c, { guild_id: mainCh.guild, channel_id: channel }, `**${name}**: ${info.label.toLowerCase()} will post in this channel.`, link);
+  if (channel === mainCh.channel) return void (await setRoute(db, kind, id, type, main));
+  const value = await pickChannel(c, { guild_id: mainCh.guild, channel_id: channel }, `**${name}**: ${typeLabel(kind, type).toLowerCase()} alerts will post in this channel.`, link);
   if (value instanceof Response) return value;
   await setRoute(db, kind, id, type, value);
 }
@@ -745,11 +864,12 @@ for (const kind of ["team", "event"] as const) {
     // Each separate channel gets one too, naming the alerts that go there.
     const routes = parseRoutes(t.routes);
     const failed: string[] = [];
-    for (const info of ALERT_TYPES[kind]) {
-      const r = routes[info.key];
-      if (!r || r === "off" || !botChannel(r)) continue;
-      const s = await sendTarget(c.env, r, `Test alert for **${t.name}** (${info.label.toLowerCase()}). Everything's working.`, link, origin);
-      if (!s.ok) failed.push(info.label);
+    const tested = new Set([t.hook]);
+    for (const [key, r] of Object.entries(routes)) {
+      if (r === "off" || !botChannel(r) || tested.has(r) || !isRouteKey(kind, key) || resolveRoute(t.hook, routes, key).target !== r) continue;
+      tested.add(r);
+      const s = await sendTarget(c.env, r, `Test alert for **${t.name}** (${typeLabel(kind, key).toLowerCase()}). Everything's working.`, link, origin);
+      if (!s.ok) failed.push(typeLabel(kind, key));
     }
     if (failed.length) return fail(c, 502, `The main channel worked, but the bot couldn't post the ${failed.join(", ").toLowerCase()} test. Check that channel's permissions.`);
     return c.json({ ok: true, mentioned: mentions.length });

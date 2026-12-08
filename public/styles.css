@@ -971,7 +971,16 @@ ul.list li.cal-item { flex-wrap: nowrap; justify-content: flex-start; align-item
 .route-row select { width: auto; flex: 0 1 200px; min-width: 150px; }
 .route-row strong { color: var(--text); }
 .discord-routes h3.route-main { margin-top: 14px; }
-@media (max-width: 600px) { .route-row select { flex: 1 1 100%; margin-left: 50px; } }
+.route-group { border-top: 1px solid var(--border); }
+.route-group:first-of-type { border-top: 0; }
+.route-group > .route-row { border-top: 0; }
+.route-more { margin: -2px 0 8px 50px; font-size: 0.8rem; color: var(--accent); text-decoration: none; }
+.route-more:disabled { color: var(--muted); opacity: 0.6; cursor: default; }
+.route-subs { margin: 0 0 10px 50px; padding: 4px 12px; border-left: 2px solid var(--border); }
+.route-subs > p { margin: 4px 0; }
+.route-subs .route-row { padding: 6px 0; }
+.route-subs .route-row:first-of-type { border-top: 1px solid var(--border); }
+@media (max-width: 600px) { .route-row select { flex: 1 1 100%; margin-left: 50px; } .route-subs { margin-left: 12px; } .route-more { margin-left: 12px; } }
 
 /* League playoff weeks (event page) */
 .bracket .round h3 .round-week { text-transform: none; letter-spacing: 0; font-weight: normal; margin-top: 2px; }

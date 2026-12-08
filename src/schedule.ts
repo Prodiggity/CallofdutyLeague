@@ -131,9 +131,9 @@ async function teamNames(db: D1Database, match: Pick<MatchRow, "team1_id" | "tea
  * Notifies a team about its match: the owner, captain and coach, plus (tournaments) the players
  * picked to play, since in a one-day event they're the ones who need to get in the lobby.
  */
-function notifyTeam(db: D1Database, event: EventRow, match: MatchRow, teamId: number, message: string, now = Date.now()) {
+function notifyTeam(db: D1Database, event: EventRow, match: MatchRow, teamId: number, message: string, sub: "times" | "noshows", now = Date.now()) {
   return [
-    teamAlert(db, "matches", teamId, event.id, message, `/match?id=${match.id}`),
+    teamAlert(db, `matches_${sub}`, teamId, event.id, message, `/match?id=${match.id}`),
     db
     .prepare(
       `INSERT INTO notifications (user_id, event_id, message, link, created_at)
@@ -149,7 +149,7 @@ function notifyTeam(db: D1Database, event: EventRow, match: MatchRow, teamId: nu
 /** The host and the event's admins, as for a disputed score. */
 function notifyOfficials(db: D1Database, event: EventRow, match: MatchRow, message: string) {
   return [
-    eventAlert(db, "staff", event.id, message, `/match?id=${match.id}`),
+    eventAlert(db, "staff_noshows", event.id, message, `/match?id=${match.id}`),
     db
     .prepare(
       `INSERT INTO notifications (user_id, event_id, message, link, created_at)
@@ -191,8 +191,7 @@ schedule.post(
     if (!r.meta.changes) return fail(c, 409, "This match just changed. Refresh the page.");
     await db.batch(notifyTeam(
       db, event, match, otherTeam(match, mine),
-      `${name(mine)} proposed a ${match.sched_at ? "new " : ""}match time for ${name(mine)} vs ${name(otherTeam(match, mine))} in ${where(event, match)}. Open the match to accept it or suggest another.`,
-    ));
+      `${name(mine)} proposed a ${match.sched_at ? "new " : ""}match time for ${name(mine)} vs ${name(otherTeam(match, mine))} in ${where(event, match)}. Open the match to accept it or suggest another.`, "times"));
     return c.json({ ok: true, state: "proposed" });
   }),
 );
@@ -211,7 +210,7 @@ async function agree(c: Context<AppEnv>, event: EventRow, match: MatchRow, mine:
     .run();
   if (!r.meta.changes) throw new ResultError(409, "That proposal just changed. Refresh the page.");
   const statements = [
-    ...notifyTeam(db, event, match, match.sched_prop_team!, `${name(mine)} accepted your match time for ${name(match.sched_prop_team)} vs ${name(mine)} in ${where(event, match)}.`),
+    ...notifyTeam(db, event, match, match.sched_prop_team!, `${name(mine)} accepted your match time for ${name(match.sched_prop_team)} vs ${name(mine)} in ${where(event, match)}.`, "times"),
   ];
   if (match.noshow_team_id !== null && match.noshow_disputed)
     statements.push(...notifyOfficials(db, event, match, `The no-show dispute in ${where(event, match)} (${name(match.team1_id)} vs ${name(match.team2_id)}) is settled: both teams agreed a new match time.`));
@@ -248,7 +247,7 @@ schedule.delete(
     await db.prepare("UPDATE matches SET sched_prop_at = NULL, sched_prop_team = NULL, updated_at = ? WHERE id = ?").bind(Date.now(), match.id).run();
     if (match.sched_prop_team !== mine) {
       const name = await teamNames(db, match);
-      await db.batch(notifyTeam(db, event, match, match.sched_prop_team!, `${name(mine)} turned down your proposed match time in ${where(event, match)}. Suggest another one.`));
+      await db.batch(notifyTeam(db, event, match, match.sched_prop_team!, `${name(mine)} turned down your proposed match time in ${where(event, match)}. Suggest another one.`, "times"));
     }
     return c.json({ ok: true });
   }),
@@ -295,7 +294,7 @@ schedule.post(
         .run();
       if (!r.meta.changes) return fail(c, 409, "The time to answer their report has run out. Refresh the page.");
       await db.batch([
-        ...notifyTeam(db, event, match, them, `${name(mine)} says your team didn't show either in ${where(event, match)}. The host or an event admin will decide.`),
+        ...notifyTeam(db, event, match, them, `${name(mine)} says your team didn't show either in ${where(event, match)}. The host or an event admin will decide.`, "noshows"),
         ...notifyOfficials(db, event, match, `No-show dispute in ${where(event, match)}: ${name(match.team1_id)} and ${name(match.team2_id)} each say the other didn't show. Open the match to decide.`),
       ]);
       return c.json({ ok: true, state: "disputed" });
@@ -316,8 +315,7 @@ schedule.post(
       event.kind === "league"
         ? `${name(mine)} reported your team as a no-show in ${where(event, match)}. You have 24 hours to dispute it and pick a new match time, or you forfeit the match.`
         : `${name(mine)} reported you as a no-show in ${where(event, match)}. You have 15 minutes to dispute it and play the match, or you forfeit.`,
-      now,
-    ));
+      "noshows", now));
     return c.json({ ok: true, state: "reported" });
   }),
 );
@@ -357,8 +355,7 @@ schedule.post(
         db, event, match, match.noshow_team_id,
         event.kind === "league"
           ? `${name(mine)} disputed your no-show report in ${where(event, match)} and proposed a new match time. Accept it to replay the match, or the host or an event admin will decide.`
-          : `${name(mine)} disputed your no-show report in ${where(event, match)}. Play the match now and report the score, or the host or an event admin will decide.`,
-      ),
+          : `${name(mine)} disputed your no-show report in ${where(event, match)}. Play the match now and report the score, or the host or an event admin will decide.`, "noshows"),
       ...notifyOfficials(db, event, match, `No-show dispute in ${where(event, match)}: ${name(match.noshow_team_id)} reported ${name(mine)} as a no-show and ${name(mine)} disputes it. Open the match to decide.`),
     ]);
     return c.json({ ok: true, state: "disputed" });
@@ -392,8 +389,7 @@ schedule.delete(
       db, event, match, them,
       byReporter
         ? `${name(match.noshow_team_id)} withdrew their no-show report against your team in ${where(event, match)}.`
-        : `The host dropped the no-show report against your team in ${where(event, match)}. The match goes ahead.`,
-    ));
+        : `The host dropped the no-show report against your team in ${where(event, match)}. The match goes ahead.`, "noshows"));
     return c.json({ ok: true });
   }),
 );
@@ -426,8 +422,8 @@ async function forfeit(c: Context<AppEnv>, event: EventRow, match: MatchRow, los
   const name = await teamNames(db, match);
   const winner = otherTeam(match, loser);
   await db.batch([
-    ...notifyTeam(db, event, match, loser, `Your team forfeited ${name(match.team1_id)} vs ${name(match.team2_id)} in ${where(event, match)} (no-show, ${why}).`),
-    ...notifyTeam(db, event, match, winner, `You won ${name(match.team1_id)} vs ${name(match.team2_id)} in ${where(event, match)} by forfeit: ${name(loser)} was a no-show (${why}).`),
+    ...notifyTeam(db, event, match, loser, `Your team forfeited ${name(match.team1_id)} vs ${name(match.team2_id)} in ${where(event, match)} (no-show, ${why}).`, "noshows"),
+    ...notifyTeam(db, event, match, winner, `You won ${name(match.team1_id)} vs ${name(match.team2_id)} in ${where(event, match)} by forfeit: ${name(loser)} was a no-show (${why}).`, "noshows"),
   ]);
 }
 

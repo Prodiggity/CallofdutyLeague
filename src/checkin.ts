@@ -57,7 +57,7 @@ function teamNotice(db: D1Database, eventId: number, teamId: number, message: st
            UNION SELECT user_id FROM event_players WHERE event_id = ?1 AND team_id = ?5) WHERE uid IS NOT NULL`,
       )
       .bind(eventId, message, link, Date.now(), teamId),
-    teamAlert(db, "matches", teamId, eventId, message, link),
+    teamAlert(db, "matches_checkin", teamId, eventId, message, link),
   ];
 }
 
@@ -71,7 +71,7 @@ function officialsNotice(db: D1Database, event: Pick<EventRow, "id" | "organizer
          SELECT id, ?, ?, ?, ? FROM (SELECT ? AS id UNION SELECT user_id FROM event_admins WHERE event_id = ?)`,
       )
       .bind(event.id, message, link, Date.now(), event.organizer_id, event.id),
-    eventAlert(db, "staff", event.id, message, link),
+    eventAlert(db, "staff_checkin", event.id, message, link),
   ];
 }
 
@@ -234,7 +234,7 @@ export async function checkinTick(env: Env) {
     const msg = `Check-in for ${e.name} is open. Check in on the event page in the next ${left} minutes or your entry is dropped when the tournament starts.`;
     await db.batch([
       ...teams.results.flatMap((t) => teamNotice(db, e.id, t.team_id, msg)),
-      eventAlert(db, "news", e.id, `Check-in for **${e.name}** is open for the next ${left} minutes. Teams that don't check in are dropped before the bracket is drawn.`, `/event?id=${e.id}`, false),
+      eventAlert(db, "news_checkin", e.id, `Check-in for **${e.name}** is open for the next ${left} minutes. Teams that don't check in are dropped before the bracket is drawn.`, `/event?id=${e.id}`, false),
     ]);
   }
 
