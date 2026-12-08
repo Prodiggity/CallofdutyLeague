@@ -1000,3 +1000,8 @@ ul.list li.notif-item { flex-wrap: nowrap; align-items: flex-start; }
 .notif-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 button.notif-clear { background: transparent; border: 1px solid var(--border); color: var(--muted); width: 30px; height: 30px; padding: 0; font-size: 1.1rem; line-height: 1; border-radius: 6px; cursor: pointer; }
 button.notif-clear:hover, button.notif-clear:focus-visible { color: var(--danger); border-color: var(--danger); }
+
+/* Minor weeks (Host tools) and per-group minor brackets (Minors tab) */
+.minor-weeks { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
+.minor-weeks .locked { opacity: 0.6; }
+.minor-groups { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }

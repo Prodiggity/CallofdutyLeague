@@ -62,6 +62,12 @@
               <label class="check"><input type="radio" name="minor_kind" value="fun"> Just for fun: teams sign up, no points</label>
             </div>
             <p class="muted small" id="minor-kind-note"></p>
+            <label class="check" id="per-group-check" hidden><input type="checkbox" name="per_group" value="1" checked> <span>One bracket per league group, all played at the same time. Each group's teams play each other, and every group's top 4 earn bonus points.</span></label>
+            <div id="minor-week-field" hidden style="margin-top:10px">
+              <label for="minor_week">When</label>
+              <select id="minor_week" name="minor_week"></select>
+              <p class="muted small" id="minor-week-help"></p>
+            </div>
             <label class="check" id="league-only-check"><input type="checkbox" name="league_teams_only" value="1" checked> Only teams in this league can sign up</label>
           </div>
           <div class="field" id="series-field">
@@ -134,14 +140,15 @@
             </select>
           </div>
           <div class="field" id="t-final-field" hidden>
-            <label for="t_final_best_of">Grand final is</label>
+            <label for="t_final_best_of" id="t-final-label">Grand final is</label>
             <select id="t_final_best_of" name="t_final_best_of">
+              <option value="" data-single-only>Same as the other rounds</option>
               <option value="1">Best of 1</option>
               <option value="3">Best of 3</option>
               <option value="5" selected>Best of 5</option>
               <option value="7">Best of 7</option>
             </select>
-            <label class="check"><input type="checkbox" name="t_reset" value="1" checked> Bracket reset: if the losers-bracket team wins the grand final, play it again</label>
+            <label class="check" id="t-reset-check"><input type="checkbox" name="t_reset" value="1" checked> Bracket reset: if the losers-bracket team wins the grand final, play it again</label>
           </div>
           <div class="field" id="checkin-field" hidden>
             <label for="checkin_minutes">Check-in</label>
@@ -392,7 +399,10 @@
         // The league's host can add a minor even without tournament hosting rights.
         try {
           const p = await api(`/events/${encodeURIComponent(minorOf)}`);
-          if (p.event.kind === "league" && p.viewer.is_owner) minorParent = p.event;
+          if (p.event.kind === "league" && p.viewer.is_owner) {
+            minorParent = p.event;
+            minorLeagueWeeks = Math.max(0, ...p.matches.filter((m) => m.stage !== "playoff").map((m) => m.week ?? m.round));
+          }
         } catch { /* league gone: plain create form */ }
         if (minorParent) {
           canCreateHere = true;
@@ -411,6 +421,14 @@
             : p.scoring !== "points" || !p.minor_bonus ? "This league doesn't give bonus points for minors, so this one is just for fun."
             : p.status === "registration" ? "Minors that count for seeding can be added once the league has started (when its teams are set). This one is just for fun."
             : "League play is over, so this minor is just for fun.";
+          // Quickest format for a mid-league minor (Richard, 2026-12-08): single elimination, best of 3, best of 5 final.
+          if (canSeed) {
+            $("best_of").value = "3";
+            $("game_mode").value = "all";
+            $("t_format").value = "single";
+            $("t_final_best_of").value = "5";
+          }
+          fillMinorWeeks();
           syncForm();
         }
       }
@@ -462,7 +480,14 @@
       }
       // Tournaments: single or double elimination; double has its own grand final length.
       $("t-format-field").hidden = league;
-      $("t-final-field").hidden = league || $("t_format").value !== "double";
+      // Single elimination can give the final its own length (e.g. Bo3 rounds and a Bo5 final).
+      const single = $("t_format").value !== "double";
+      $("t-final-field").hidden = league;
+      $("t-final-label").textContent = single ? "Final is" : "Grand final is";
+      $("t-reset-check").hidden = single;
+      const sameOpt = $("t_final_best_of").querySelector("[data-single-only]");
+      sameOpt.hidden = sameOpt.disabled = !single;
+      if (!single && !$("t_final_best_of").value) $("t_final_best_of").value = "5";
       // Tournaments: check-in before the start. Teams that don't check in are dropped before the seeds are drawn.
       $("checkin-field").hidden = league;
       $("checkin-help").textContent = $("checkin_minutes").value === "0"
@@ -528,6 +553,11 @@
         $("team_size").value = "4";
         $("format-field").hidden = true;
       }
+      // Seeding minors in a league with groups: one bracket per group (the team count comes from the groups).
+      const perGroup = seedingMinor && minorParent && minorParent.groups > 1;
+      $("per-group-check").hidden = !perGroup;
+      $("max_teams").closest(".field").hidden = !!(perGroup && document.querySelector("input[name=per_group]").checked);
+      if (minorParent) syncMinorWeek();
       // Series: a new series needs a name; picking one fills in the next season's name.
       const sid = $("series_id").value;
       $("new-series-field").hidden = sid !== "new";
@@ -574,6 +604,52 @@
     document.getElementById("create-event").addEventListener("input", syncForm);
     syncForm();
 
+    // ---- Minor week: the league takes a week off after league week N and the minor is played in it ----
+    let minorLeagueWeeks = 0;
+    let minorWeekAsked = new URLSearchParams(location.search).get("minor_week");
+    function localInput(ms) {
+      const d = new Date(ms);
+      return new Date(ms - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    }
+    /** The minor week choices: every league week that hasn't ended yet, existing minor weeks marked. */
+    function fillMinorWeeks() {
+      const p = minorParent;
+      const sel = $("minor_week");
+      const on = minorWeeksOf(p);
+      const opts = [el("option", { value: "" }, "Not in a minor week (pick any start time)")];
+      if (p.status === "in_progress" && p.phase !== "playoffs")
+        for (let w = 1; w <= minorLeagueWeeks; w++) {
+          const win = minorWeekWindow({ ...p, minor_weeks: JSON.stringify(on.includes(w) ? on : [...on, w]) }, w);
+          if (win.start <= Date.now()) continue;
+          opts.push(el("option", { value: String(w) }, `Minor week after week ${w} (${weekRangeText(win.start)})${on.includes(w) ? "" : " · adds a week off"}`));
+        }
+      sel.replaceChildren(...opts);
+      const pick = minorWeekAsked ?? on.find((w) => opts.some((o) => o.value === String(w)));
+      if (pick !== undefined && opts.some((o) => o.value === String(pick))) sel.value = String(pick);
+      $("minor-week-field").hidden = opts.length < 2;
+    }
+    /** Keeps the start time inside the picked minor week (7 PM on its first day if it isn't). */
+    function syncMinorWeek(changed) {
+      const p = minorParent;
+      const w = Number($("minor_week").value);
+      if (!w) { $("minor-week-help").textContent = ""; return; }
+      const on = minorWeeksOf(p);
+      const win = minorWeekWindow({ ...p, minor_weeks: JSON.stringify(on.includes(w) ? on : [...on, w]) }, w);
+      const at = $("starts_at").value ? new Date($("starts_at").value).getTime() : null;
+      const outside = at !== null && (at < win.start || at >= win.end);
+      if (at === null || (changed && outside)) {
+        const d = new Date(win.start);
+        d.setHours(19, 0, 0, 0);
+        if (d.getTime() < win.start) d.setDate(d.getDate() + 1);
+        $("starts_at").value = localInput(d.getTime());
+      }
+      const again = $("starts_at").value ? new Date($("starts_at").value).getTime() : null;
+      $("minor-week-help").textContent = (again !== null && (again < win.start || again >= win.end) ? `The start time must be inside the minor week (${weekRangeText(win.start)}). ` : "") + (on.includes(w)
+        ? `League play takes a break after week ${w}. Pick a start time inside the minor week.`
+        : `League play will take a break after week ${w}: week ${w + 1} and every later week (and the playoffs) move back 7 days. The teams are told.`);
+    }
+    $("minor_week").addEventListener("change", () => { minorWeekAsked = $("minor_week").value; syncMinorWeek(true); });
+
     handleForm(document.getElementById("create-event"), async (f) => {
       const league = f.kind === "league";
       const body = {
@@ -586,6 +662,9 @@
         body.minor_of = minorParent.id;
         body.minor_seeding = f.minor_kind === "seeding" && !document.getElementById("minor-kind").hidden;
         body.league_teams_only = body.minor_seeding || f.league_teams_only === "1";
+        body.per_group = body.minor_seeding && !$("per-group-check").hidden && f.per_group === "1";
+        if (body.per_group) body.max_teams = 2; // each group's bracket takes the group's teams
+        if (!$("minor-week-field").hidden && f.minor_week) body.minor_week = Number(f.minor_week);
       }
       else if (f.series_id === "new") body.new_series = f.new_series;
       else if (f.series_id) body.series_id = Number(f.series_id);
@@ -596,6 +675,7 @@
         body.game_mode = f.game_mode;
         body.playoff_format = f.t_format;
         if (f.t_format === "double") Object.assign(body, { final_best_of: Number(f.t_final_best_of), playoff_reset: f.t_reset === "1" });
+        else if (f.t_final_best_of) body.final_best_of = Number(f.t_final_best_of);
       }
       if (league) Object.assign(body, {
         scoring: f.scoring, minor_bonus: f.scoring === "points" && f.minor_bonus === "1", signup_approval: f.signup_approval === "1",
@@ -609,13 +689,14 @@
       // The logo goes up once the event exists. A brand-new series gets it too, so later seasons show it.
       if (eventLogoBlob) {
         try {
-          await uploadImage(`/events/${event.id}/logo`, eventLogoBlob);
+          for (const id of event.ids || [event.id]) await uploadImage(`/events/${id}/logo`, eventLogoBlob);
           if (event.new_series && event.series_id) await uploadImage(`/series/${event.series_id}/logo`, eventLogoBlob);
         } catch (err) {
           try { sessionStorage.setItem("event-create-problem", `The event was created, but the logo didn't upload: ${err.message} Try again in Host tools.`); } catch {}
         }
       }
-      location.href = `/event?id=${event.id}`;
+      // A set of group brackets opens on the league's Minors tab, where they're listed together.
+      location.href = (event.ids || []).length > 1 ? `/event?id=${minorParent.id}#minors` : `/event?id=${event.id}`;
     });
 
     load().catch((err) => (document.getElementById("page-error").textContent = err.message));

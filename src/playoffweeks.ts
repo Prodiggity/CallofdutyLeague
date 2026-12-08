@@ -141,14 +141,50 @@ export function weekOfMatch(rounds: PlayoffRound[], pkey: string): number | null
  * highest week of the league-play matches. Null when the league hasn't started.
  */
 export function playoffStart(
-  e: { kind: string; status: string; starts_at: number | null; started_at: number | null; created_at: number; playoffs_at?: number | null },
+  e: LeagueClock & { kind: string; status: string; playoffs_at?: number | null },
   lastWeek: number,
 ) {
   if (e.kind !== "league") return null;
   if (e.playoffs_at) return e.playoffs_at;
   if (e.status === "registration" || !lastWeek) return null;
-  const anchor = Math.max(e.starts_at ?? 0, e.started_at ?? e.created_at);
-  return anchor + lastWeek * WEEK;
+  // The end of the last league week, after any minor weeks.
+  return leagueWeekStart(e, lastWeek + 1);
+}
+
+// ---- Minor weeks ----
+// A league can pause for a "minor week" after any league week, so a minor tournament is played
+// between two league weeks (Richard, 2026-12-08). events.minor_weeks lists the weeks that are
+// followed by one, e.g. [3]: week 1, 2, 3, minor week, week 4 ... Every later week (and the
+// playoffs) starts 7 days later for each minor week before it.
+
+export type LeagueClock = { starts_at: number | null; started_at: number | null; created_at: number; minor_weeks?: string | null };
+export const MAX_MINOR_WEEKS = 10;
+
+/** The weeks followed by a minor week, in order. */
+export function minorWeeksOf(e: { minor_weeks?: string | null }): number[] {
+  try {
+    const list = JSON.parse(e.minor_weeks || "[]");
+    return Array.isArray(list) ? [...new Set(list.map(Number).filter((n) => Number.isInteger(n) && n >= 1))].sort((a, b) => a - b) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** When league week 1 starts: the later of the start date and when the host pressed Start. */
+export function leagueAnchor(e: LeagueClock) {
+  return Math.max(e.starts_at ?? 0, e.started_at ?? e.created_at);
+}
+
+/** When a league week starts, after the minor weeks before it. */
+export function leagueWeekStart(e: LeagueClock, week: number) {
+  const breaks = minorWeeksOf(e).filter((b) => b < week).length;
+  return leagueAnchor(e) + (week - 1 + breaks) * WEEK;
+}
+
+/** The minor week that follows league week `after`: it starts when that week ends. */
+export function minorWeekWindow(e: LeagueClock, after: number) {
+  const start = leagueWeekStart(e, after) + WEEK;
+  return { start, end: start + WEEK };
 }
 
 export { DAY as PLAYOFF_DAY, WEEK as PLAYOFF_WEEK };

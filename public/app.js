@@ -439,6 +439,28 @@ function partnerBadge() {
   return el("span", { class: "badge partner", title: "Partnered host" }, "★ Partner");
 }
 
+// ---- League weeks and minor weeks (same rules as src/playoffweeks.ts) ----
+// A league can pause for a "minor week" after any league week (events.minor_weeks, e.g. [3]), so a
+// minor tournament is played between two league weeks. Every later week starts 7 days later.
+const WEEK_MS = 7 * 86400000;
+function minorWeeksOf(e) {
+  try { return [...new Set((JSON.parse(e.minor_weeks || "[]") || []).map(Number))].filter((n) => n >= 1).sort((a, b) => a - b); } catch { return []; }
+}
+function leagueWeekStart(e, week) {
+  const anchor = Math.max(e.starts_at || 0, e.started_at || e.created_at);
+  return anchor + (week - 1 + minorWeeksOf(e).filter((b) => b < week).length) * WEEK_MS;
+}
+/** The minor week after league week `after`: it starts when that week ends. */
+function minorWeekWindow(e, after) {
+  const start = leagueWeekStart(e, after) + WEEK_MS;
+  return { start, end: start + WEEK_MS };
+}
+/** "Dec 14 – Dec 20" in the viewer's time zone. */
+function weekRangeText(start) {
+  const day = (ms) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return `${day(start)} – ${day(start + WEEK_MS - 60000)}`;
+}
+
 const EVENT_STATUS = { registration: "Sign-ups open", in_progress: "In progress", completed: "Finished" };
 const EVENT_KIND = { league: "League", tournament: "Tournament" };
 
