@@ -158,7 +158,7 @@
       if (nothing) {
         const next = data.casts.find((k) => k.starts_at && !k.needs_caster);
         $("nothing-live-text").replaceChildren("Nobody's live right now.",
-          next ? el("span", {}, " Next cast: ", el("strong", {}, castName(next)), ` on ${castWhen(next.starts_at)}. `, el("a", { href: "#schedule", onclick: (e) => { e.preventDefault(); history.replaceState(null, "", "#schedule"); showTab("schedule"); } }, "See the schedule")) : null);
+          next ? el("span", {}, " Next cast: ", el("strong", {}, castName(next)), ` on ${castWhen(next.starts_at)}. `, el("a", { href: "#schedule", onclick: (e) => { e.preventDefault(); history.replaceState(null, "", "#schedule"); showTab("schedule"); } }, "See the schedule")) : "");
       }
       // Without the Twitch keys the site can't tell who is live; say so to admins only.
       $("twitch-note").hidden = data.twitch_enabled || !(me && me.user.admin_access);
