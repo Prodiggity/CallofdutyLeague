@@ -92,7 +92,7 @@
       <button type="button" class="small secondary" aria-label="Close" id="apply-close">✕</button>
     </div>
     <div id="apply-body">
-      <p class="muted small">Tell us about you and what you'd like to offer. The site admins will look it over and get back to you.</p>
+      <p class="muted small">Tell us about you. The site admins will look it over and get back to you.</p>
       <form id="apply-form" novalidate>
         <div class="field">
           <label for="ap-name">Name</label>
@@ -108,11 +108,6 @@
             <div class="logo-preview" id="ap-preview">No logo chosen</div>
             <button type="button" class="secondary small" id="ap-pick">Choose logo…</button>
           </div>
-        </div>
-        <div class="field">
-          <label for="ap-offer">What would you like to offer?</label>
-          <textarea id="ap-offer" name="offer" maxlength="2000" rows="5" required
-            placeholder="For example: prize money, gear or products for winners, discount codes for players, paid promotion…"></textarea>
         </div>
         <div class="grid-2">
           <div class="field">
@@ -311,8 +306,7 @@
             el("a", { href: `mailto:${a.contact_email}` }, a.contact_email),
             a.discord ? ` · Discord: ${a.discord}` : "",
             a.username ? [" · Player: ", playerLink(a.username)] : "",
-            ` · ${formatDateTime(a.created_at)}`),
-          el("p", { class: "app-offer" }, a.offer)),
+            ` · ${formatDateTime(a.created_at)}`)),
         el("div", { class: "row" },
           el("button", { type: "button", class: "small", onclick: async () => {
             try {
