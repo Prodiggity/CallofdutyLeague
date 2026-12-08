@@ -120,7 +120,7 @@
 
     <div class="card" id="menu-card" hidden>
       <h2>League tab in the top menu</h2>
-      <p class="muted">Add the site's own league to the top menu for everyone, phone menu included. Pick a league series to always open its series page,
+      <p class="muted">Add the site's own league, and partnered hosts' leagues, to the top menu for everyone, phone menu included. Pick a league series to always open its series page,
         which shows the current season and moves on by itself when you start the next one. Or pick a single league that isn't in a series.</p>
       <form id="menu-form" novalidate>
         <div class="field">
@@ -130,6 +130,16 @@
         <div class="field">
           <label for="menu-label">Menu name (optional)</label>
           <input id="menu-label" maxlength="24" placeholder="Uses the league's name if left empty">
+        </div>
+        <h3 style="margin-top:20px">Partnered hosts' leagues</h3>
+        <p class="muted small">Switch on partnered hosts to show their leagues in the top menu too, next to the league above (or on their own if you pick no league).
+          Each one opens the Leagues page showing only that host's leagues and league series. One host is a single gold tab; two or more become a gold dropdown.
+          Removing someone's partner status takes them off the menu by itself.</p>
+        <div id="menu-partners"></div>
+        <p class="muted small" id="menu-partners-empty" hidden>No partnered hosts yet. Make a player a partnered host under Manage on the Players tab.</p>
+        <div class="field" id="menu-partners-label-field">
+          <label for="menu-partners-label">Partner menu name (optional)</label>
+          <input id="menu-partners-label" maxlength="24" placeholder="Partner Leagues">
         </div>
         <div class="row">
           <button type="submit">Save menu tab</button>
@@ -700,7 +710,7 @@
 
     // ---- League tab in the top menu ----
     async function loadSiteMenu() {
-      const { current, series, leagues } = await api("/admin/site-menu");
+      const { current, series, leagues, partners, default_partners_label } = await api("/admin/site-menu");
       const hostText = (x) => (x.is_owner ? " (yours)" : ` (hosted by ${x.host})`);
       const select = document.getElementById("menu-target");
       select.replaceChildren(
@@ -713,6 +723,17 @@
       select.value = current?.series_id ? `series:${current.series_id}` : current?.event_id ? `event:${current.event_id}` : "";
       if (!select.value) select.value = ""; // the saved league was deleted
       document.getElementById("menu-label").value = current?.label || "";
+      const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+      document.getElementById("menu-partners").replaceChildren(...partners.map((p) =>
+        el("label", { class: "check" },
+          el("input", { type: "checkbox", value: String(p.id), checked: p.picked }),
+          el("span", {}, el("strong", {}, p.username), " ", partnerBadge(),
+            el("span", { class: "muted small" }, ` · ${plural(p.league_count, "league")}, ${p.series_count} league series`)))));
+      document.getElementById("menu-partners-empty").hidden = partners.length > 0;
+      document.getElementById("menu-partners-label-field").hidden = partners.length === 0;
+      const pl = document.getElementById("menu-partners-label");
+      pl.placeholder = default_partners_label;
+      pl.value = current?.partners_label || "";
       document.getElementById("menu-updated").textContent = current?.updated_at
         ? `Last changed ${formatDateTime(current.updated_at)} by ${current.updated_by || "unknown"}.` : "";
     }
@@ -722,12 +743,14 @@
       box.textContent = "";
       try {
         const target = document.getElementById("menu-target").value;
-        await api("/admin/site-menu", { method: "PUT", body: { target, label: document.getElementById("menu-label").value } });
+        const partners = [...document.querySelectorAll("#menu-partners input:checked")].map((x) => Number(x.value));
+        await api("/admin/site-menu", { method: "PUT", body: { target, label: document.getElementById("menu-label").value,
+          partners, partners_label: document.getElementById("menu-partners-label").value } });
         await loadSiteMenu();
-        try { sessionStorage.removeItem("siteTab"); } catch { /* storage blocked */ }
+        try { sessionStorage.removeItem("siteMenu"); } catch { /* storage blocked */ }
         siteTabChecked = false;
         renderNav((me = await getMe()));
-        pageNotice.textContent = target ? "Menu tab saved. Everyone now sees it in the top menu." : "Menu tab removed.";
+        pageNotice.textContent = target || partners.length ? "Menu saved. Everyone now sees it in the top menu." : "Menu tabs removed.";
       } catch (err) { box.textContent = err.message; }
     });
     // ---- Featured Twitch stream ----

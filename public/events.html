@@ -17,6 +17,7 @@
       <button type="button" class="secondary" onclick="showRules()">CDL Rules</button>
     </div>
     <p class="muted" id="page-intro"></p>
+    <p class="muted host-view" id="host-view" hidden></p>
     <p class="error" id="page-error" role="alert"></p>
 
     <div class="tabs" id="tabs" role="tablist">
@@ -256,6 +257,9 @@
     let minorParent = null;
     const askedTab = minorOf ? "create" : new URLSearchParams(location.search).get("tab");
     let tab = TABS[askedTab] || askedTab === "create" || askedTab === "series" ? askedTab : "open";
+    // ?host=<username>: only that host's events and series (the partner leagues links in the top menu open this).
+    const hostFilter = (new URLSearchParams(location.search).get("host") || "").trim();
+    let hostInfo = null;
 
     const word = pageKind === "league" ? "league" : "tournament";
     document.getElementById("page-title").textContent = pageKind === "league" ? "Leagues" : "Tournaments";
@@ -304,10 +308,24 @@
         el("a", { class: "button small secondary", href: `/series?id=${s.id}` }, s.latest_status === "registration" ? "View & sign up" : "View"));
     }
 
+    /** The "Leagues hosted by X" heading and a way back to everyone's leagues. */
+    function drawHostView() {
+      const plural = pageKind === "league" ? "Leagues" : "Tournaments";
+      const name = hostInfo ? hostInfo.username : hostFilter;
+      document.getElementById("page-title").replaceChildren(`${plural} hosted by ${name} `, hostInfo && hostInfo.partner ? partnerBadge() : null);
+      document.title = `${plural} hosted by ${name} · CoD Amateur League`;
+      const box = document.getElementById("host-view");
+      box.hidden = false;
+      box.replaceChildren(
+        hostInfo ? el("a", { href: `/player?u=${encodeURIComponent(hostInfo.username)}` }, `${hostInfo.username}'s profile`) : el("span", { class: "error" }, `There's no player called ${hostFilter}.`),
+        " · ",
+        el("a", { href: location.pathname }, `Show all ${plural.toLowerCase()}`));
+    }
+
     function draw() {
       const mine = all.filter((e) => e.kind === pageKind);
-      if (tab === "create" && !canCreateHere) tab = "open";
-      document.getElementById("create-tab").hidden = !canCreateHere;
+      if (tab === "create" && (!canCreateHere || hostFilter)) tab = "open";
+      document.getElementById("create-tab").hidden = !canCreateHere || !!hostFilter;
       document.querySelectorAll("#tabs button").forEach((b) => {
         const on = b.dataset.tab === tab;
         b.classList.toggle("active", on);
@@ -329,21 +347,33 @@
         document.getElementById("series-list").replaceChildren(...seriesList.map(seriesItem));
         const none = document.getElementById("series-empty");
         none.hidden = seriesList.length > 0;
-        none.textContent = `No ${word} series yet.`;
+        none.textContent = hostFilter ? `${hostInfo ? hostInfo.username : hostFilter} has no ${word} series yet.` : `No ${word} series yet.`;
         return;
       }
       const list = mine.filter((e) => e.status === TABS[tab].status);
       document.getElementById("list").replaceChildren(...list.map(eventItem));
       const empty = document.getElementById("list-empty");
       empty.hidden = list.length > 0;
-      empty.textContent = TABS[tab].empty;
+      empty.textContent = hostFilter ? `${hostInfo ? hostInfo.username : hostFilter} has no ${word}s here right now.` : TABS[tab].empty;
     }
 
     async function load() {
-      const [me, data, sdata] = await Promise.all([getMe(), api("/events"), api(`/series?kind=${pageKind}`)]);
+      const [me, data, sdata] = await Promise.all([getMe(),
+        api(hostFilter ? `/events?host=${encodeURIComponent(hostFilter)}` : "/events"), api(`/series?kind=${pageKind}`)]);
       renderNav(me);
       all = data.events;
       seriesList = sdata.series;
+      if (hostFilter) {
+        hostInfo = data.host || null;
+        const want = hostFilter.toLowerCase();
+        seriesList = seriesList.filter((s) => s.host.toLowerCase() === want);
+        drawHostView();
+        // No tab asked for: open the first tab that has something in it.
+        if (!askedTab) {
+          const mine = all.filter((e) => e.kind === pageKind);
+          tab = ["open", "live", "done"].find((t) => mine.some((e) => e.status === TABS[t].status)) || (seriesList.length ? "series" : "open");
+        }
+      }
       mySeries = sdata.my_series;
       // The Create form's series picker: the host's own series of this kind (admins see all).
       const pick = document.getElementById("series_id");

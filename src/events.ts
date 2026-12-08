@@ -455,6 +455,11 @@ async function soloTeam(db: D1Database, user: { id: number; username: string }) 
 // ---- List events (anyone, logged in or not) ----
 events.get("/events", async (c) => {
   const user = c.get("user");
+  // ?host=<username>: only that host's events (the Leagues page "hosted by" view, linked from the partner leagues menu).
+  const hostName = (c.req.query("host") ?? "").trim();
+  const host = hostName
+    ? await c.env.DB.prepare("SELECT id, username, is_partner FROM users WHERE username = ? COLLATE NOCASE").bind(hostName).first<{ id: number; username: string; is_partner: number }>()
+    : null;
   const rows = await c.env.DB.prepare(
     `SELECT e.id, e.kind, e.name, e.game, e.max_teams, e.best_of, e.starts_at, e.status, e.created_at,
             e.groups, e.weeks, e.round_robins, e.signup_approval, e.casters_allowed, e.playoff_format, e.team_size, e.game_mode, u.username AS organizer,
@@ -468,12 +473,16 @@ events.get("/events", async (c) => {
        LEFT JOIN users cu ON cu.id = ct.solo_user_id
        LEFT JOIN series sr ON sr.id = e.series_id
        LEFT JOIN events pe ON pe.id = e.parent_event_id
+      WHERE ?1 IS NULL OR e.organizer_id = ?1
       ORDER BY CASE e.status WHEN 'registration' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END,
                u.is_partner DESC, -- partnered hosts' events first in each tab
                COALESCE(e.starts_at, e.created_at) DESC
       LIMIT 200`,
-  ).all<{ partner: number }>();
-  return c.json({ events: rows.results.map((e) => ({ ...e, partner: !!e.partner })), can_create: { league: canCreate(user, "league"), tournament: canCreate(user, "tournament") }, limits: LIMITS, best_of_options: BEST_OF, default_best_of: DEFAULT_BEST_OF, final_best_of_options: FINAL_BEST_OF,
+  )
+    .bind(hostName ? (host?.id ?? -1) : null)
+    .all<{ partner: number }>();
+  return c.json({ events: rows.results.map((e) => ({ ...e, partner: !!e.partner })),
+    host: hostName ? (host ? { username: host.username, partner: !!host.is_partner } : null) : undefined, can_create: { league: canCreate(user, "league"), tournament: canCreate(user, "tournament") }, limits: LIMITS, best_of_options: BEST_OF, default_best_of: DEFAULT_BEST_OF, final_best_of_options: FINAL_BEST_OF,
     game_modes: GAME_MODES });
 });
 
