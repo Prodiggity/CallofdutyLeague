@@ -117,10 +117,18 @@ function renderNav(me) {
   const current = (paths) => (paths.includes(here) ? { "aria-current": "page" } : {});
   const link = (href, text, paths = [href.split("?")[0]], extra = {}) => el("a", { href, ...extra, ...current(paths) }, text);
 
-  const tab = siteTab();
+  const { tab, partners } = siteTab();
+  const isHere = (href) => (here + location.search === href ? { "aria-current": "page" } : {});
   if (tab) {
     // The site's own league (picked on the Admin page) comes first, so it's easy to find.
-    nav.append(el("a", { href: tab.href, class: "nav-league", ...(here + location.search === tab.href ? { "aria-current": "page" } : {}) }, tab.label));
+    nav.append(el("a", { href: tab.href, class: "nav-league", ...isHere(tab.href) }, tab.label));
+  }
+  if (partners) {
+    // Partnered hosts' leagues (also picked on the Admin page): one host is a plain link, more are a dropdown.
+    // Each opens the Leagues page showing only that host's leagues and series.
+    nav.append(partners.hosts.length === 1
+      ? el("a", { href: partners.hosts[0].href, class: "nav-league", title: `Leagues hosted by ${partners.hosts[0].label}`, ...isHere(partners.hosts[0].href) }, partners.label)
+      : navMenu("partners", partners.label, partners.hosts.map((h) => el("a", { href: h.href, ...isHere(h.href) }, h.label)), { className: "nav-league" }));
   }
   nav.append(
     navMenu("compete", "Compete", [
@@ -330,22 +338,26 @@ async function sponsorBar() {
   fit();
 }
 
-/** The site's own league tab ({ label, href } or null). The last answer is kept for this browser tab so the
- *  menu draws straight away; it's checked once per page and the menu is redrawn if it changed. */
+/** The site's own league tab ({ label, href } or null) and the partner leagues ({ label, hosts: [{ label, href }] } or null).
+ *  The last answer is kept for this browser tab so the menu draws straight away; it's checked once per page and the
+ *  menu is redrawn if it changed. */
 let lastNavMe = null;
 let siteTabChecked = false;
 function siteTab() {
-  let tab = null;
-  try { tab = JSON.parse(sessionStorage.getItem("siteTab") || "null"); } catch { /* storage blocked */ }
+  let saved = null;
+  try { saved = JSON.parse(sessionStorage.getItem("siteMenu") || "null"); } catch { /* storage blocked */ }
   if (!siteTabChecked) {
     siteTabChecked = true;
-    api("/site-menu").then(({ tab: fresh }) => {
-      const json = JSON.stringify(fresh || null);
-      try { sessionStorage.setItem("siteTab", json); } catch { /* storage blocked */ }
-      if (json !== JSON.stringify(tab)) renderNav(lastNavMe);
+    api("/site-menu").then(({ tab, partners }) => {
+      const json = JSON.stringify({ tab: tab || null, partners: partners || null });
+      try { sessionStorage.setItem("siteMenu", json); } catch { /* storage blocked */ }
+      if (json !== JSON.stringify(saved)) renderNav(lastNavMe);
     }).catch(() => { /* keep the menu as it is */ });
   }
-  return tab && typeof tab.href === "string" && tab.href.startsWith("/") ? tab : null;
+  const local = (x) => x && typeof x.href === "string" && x.href.startsWith("/");
+  const tab = saved && local(saved.tab) ? saved.tab : null;
+  const hosts = saved && saved.partners && Array.isArray(saved.partners.hosts) ? saved.partners.hosts.filter(local) : [];
+  return { tab, partners: hosts.length ? { label: saved.partners.label, hosts } : null };
 }
 
 /** The number next to your username: unread notifications, unread messages, and team invites and friend requests waiting for an answer. */

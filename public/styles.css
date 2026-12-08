@@ -854,6 +854,8 @@ header.site nav { gap: 6px 14px; }
 .nav-drop-btn:hover, .nav-drop-btn[aria-expanded="true"] { color: var(--text); background: none; }
 .nav-drop-btn.active { color: var(--text); font-weight: 600; }
 .nav-drop-btn.me-link { color: var(--text); font-weight: 600; }
+.nav-drop-btn.nav-league { color: var(--accent); font-weight: 600; }
+.nav-drop-btn.nav-league:hover, .nav-drop-btn.nav-league[aria-expanded="true"] { color: var(--text); }
 .nav-drop-btn .caret { font-size: 0.75em; transition: transform 0.15s; }
 .nav-drop-btn[aria-expanded="true"] .caret { transform: rotate(180deg); }
 .nav-drop-menu {
