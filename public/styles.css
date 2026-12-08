@@ -42,6 +42,11 @@ header.site .brand {
   text-decoration: none;
 }
 header.site .brand span { color: var(--accent); }
+/* Crowned Arena logo in the top-left corner (wide image, sized by height). */
+header.site .brand { display: inline-flex; align-items: center; flex-shrink: 0; line-height: 0; }
+header.site .brand img { display: block; height: 40px; width: auto; max-width: 100%; }
+@media (max-width: 480px) { header.site .brand img { height: 32px; } }
+@media (max-width: 360px) { header.site .brand img { height: 28px; } }
 header.site nav { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 header.site nav a { color: var(--muted); text-decoration: none; }
 header.site nav a:hover { color: var(--text); }
