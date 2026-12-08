@@ -38,33 +38,115 @@ function wbLabel(r: number, k: number, double: boolean) {
   return `${prefix}Round ${r}`;
 }
 
+/** Where a playoff team finished in league play: its group, and its place in it (0 = group winner). */
+export interface SeedInfo {
+  group: number;
+  tier: number;
+}
+
+/**
+ * Keeps teams from the same group apart in their first playoff match, where it can. slots is a
+ * first-round line-up (pairs 0-1, 2-3, ... play each other, winners of neighbouring pairs meet,
+ * and so on); it is changed in place. Only seeded teams move, and only by swapping with a team
+ * that finished in the same place in its group, so byes and bracket halves stay with the same
+ * kind of team. Lower seeds move first, to the nearest seed that fixes a clash. groupsOf says
+ * which groups a slot's team can come from (a team dropping from the winners bracket can be
+ * either team of its match). levels: how many rounds deep to look past byes for an opponent.
+ */
+function avoidSameGroup(
+  slots: Src[],
+  info: Map<number, SeedInfo>,
+  seedRank: (team: number) => number,
+  groupsOf: (s: Src) => number[],
+  levels: number,
+) {
+  const teamAt = (p: number) => {
+    const s = slots[p];
+    return "team" in s && s.team != null && info.has(s.team) ? s.team : null;
+  };
+  // The groups p's first real opponent can come from: its partner, or, past a bye, the nearest
+  // block of slots that isn't empty.
+  const opponentGroups = (p: number) => {
+    for (let lvl = 0; lvl < levels; lvl++) {
+      const size = 2 ** lvl;
+      const start = ((p >> lvl) ^ 1) * size;
+      const block = slots.slice(start, start + size);
+      if (block.some((s) => !("team" in s) || s.team != null)) return block.flatMap(groupsOf);
+    }
+    return [];
+  };
+  const clashes = () => {
+    let n = 0;
+    for (let p = 0; p < slots.length; p++) {
+      const t = teamAt(p);
+      if (t != null && opponentGroups(p).includes(info.get(t)!.group)) n++;
+    }
+    return n;
+  };
+  const seeded = slots.map((_, p) => p).filter((p) => teamAt(p) != null);
+  const rankAt = (p: number) => seedRank(teamAt(p)!);
+  let best = clashes();
+  for (let pass = 0; best > 0 && pass < 20; pass++) {
+    let improved = false;
+    for (const p of [...seeded].sort((a, b) => rankAt(b) - rankAt(a))) {
+      const t = teamAt(p)!;
+      if (!opponentGroups(p).includes(info.get(t)!.group)) continue;
+      const tier = info.get(t)!.tier;
+      const options = seeded
+        .filter((q) => q !== p && info.get(teamAt(q)!)!.tier === tier)
+        .sort((a, b) => Math.abs(rankAt(a) - rankAt(p)) - Math.abs(rankAt(b) - rankAt(p)));
+      for (const q of options) {
+        [slots[p], slots[q]] = [slots[q], slots[p]];
+        const n = clashes();
+        if (n < best) {
+          best = n;
+          improved = true;
+          break;
+        }
+        [slots[p], slots[q]] = [slots[q], slots[p]];
+      }
+    }
+    if (!improved) break;
+  }
+}
+
+function groupOf(info: Map<number, SeedInfo>, s: Src): number[] {
+  return "team" in s && s.team != null && info.has(s.team) ? [info.get(s.team)!.group] : [];
+}
+
 /** Winners bracket (or a whole single-elimination bracket). seeds: best first. */
-function winnersBracket(seeds: number[], double: boolean): { matches: PlanMatch[]; k: number; size: number } {
+function winnersBracket(seeds: number[], double: boolean, info?: Map<number, SeedInfo>): { matches: PlanMatch[]; k: number; size: number } {
   const size = Math.max(2, nextPow2(seeds.length));
   const k = Math.log2(size);
-  const order = bracketOrder(size);
+  const first: Src[] = bracketOrder(size).map((s) => ({ team: seeds[s - 1] ?? null }));
+  if (info) {
+    const rank = new Map(seeds.map((t, i) => [t, i] as [number, number]));
+    avoidSameGroup(first, info, (t) => rank.get(t) ?? 0, (s) => groupOf(info, s), k);
+  }
   const matches: PlanMatch[] = [];
   for (let r = 1; r <= k; r++) {
     const count = size / 2 ** r;
     for (let i = 0; i < count; i++) {
-      const a: Src = r === 1 ? { team: seeds[order[2 * i] - 1] ?? null } : { winner: `W${r - 1}-${2 * i}` };
-      const b: Src = r === 1 ? { team: seeds[order[2 * i + 1] - 1] ?? null } : { winner: `W${r - 1}-${2 * i + 1}` };
+      const a: Src = r === 1 ? first[2 * i] : { winner: `W${r - 1}-${2 * i}` };
+      const b: Src = r === 1 ? first[2 * i + 1] : { winner: `W${r - 1}-${2 * i + 1}` };
       matches.push({ pkey: `W${r}-${i}`, bracket: "W", bround: r, slot: i, label: wbLabel(r, k, double), a, b });
     }
   }
   return { matches, k, size };
 }
 
-export function singleElimination(seeds: number[]): PlanMatch[] {
-  return winnersBracket(seeds, false).matches;
+/** info (optional): each team's group and place, to keep same-group teams apart in round 1. */
+export function singleElimination(seeds: number[], info?: Map<number, SeedInfo>): PlanMatch[] {
+  return winnersBracket(seeds, false, info).matches;
 }
 
 /**
  * Double elimination. wbSeeds start in the winners bracket; lbSeeds start in the losers bracket,
- * where their first opponents are teams that lost in the first winners round.
+ * where their first opponents are teams that lost in the first winners round. info (optional): each
+ * team's group and place, to keep same-group teams apart in their first match.
  */
-export function doubleElimination(wbSeeds: number[], lbSeeds: number[], reset: boolean): PlanMatch[] {
-  const { matches, k, size } = winnersBracket(wbSeeds, true);
+export function doubleElimination(wbSeeds: number[], lbSeeds: number[], reset: boolean, info?: Map<number, SeedInfo>): PlanMatch[] {
+  const { matches, k, size } = winnersBracket(wbSeeds, true, info);
   const lb: PlanMatch[] = [];
   let lround = 0;
   const addRound = (pairs: [Src, Src][]) => {
@@ -88,6 +170,16 @@ export function doubleElimination(wbSeeds: number[], lbSeeds: number[], reset: b
     while (q < pool.length) q *= 2;
     const order = bracketOrder(q);
     let slots: Src[] = order.map((s) => pool[s - 1] ?? { team: null });
+    if (info) {
+      // A team dropping from winners round 1 can be either team of that match.
+      const groupsOf = (s: Src) => {
+        if (!("loser" in s)) return groupOf(info, s);
+        const m = matches.find((x) => x.pkey === s.loser)!;
+        return [...groupOf(info, m.a), ...groupOf(info, m.b)];
+      };
+      const rank = new Map(lbSeeds.map((t, i) => [t, i] as [number, number]));
+      avoidSameGroup(slots, info, (t) => rank.get(t) ?? 0, groupsOf, Math.log2(q / target));
+    }
     while (slots.length > target) {
       const pairs: [Src, Src][] = [];
       for (let i = 0; i < slots.length; i += 2) pairs.push([slots[i], slots[i + 1]]);

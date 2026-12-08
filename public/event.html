@@ -528,7 +528,10 @@
       ] : []), pts ? el("div", { class: "muted small points-key" },
         "Points: clean win (3-0, 4-0 or forfeit) 15 · other win 10 · lose by one map 5 · other loss 0." +
         (event.minor_bonus ? " Bonus from minors that count for seeding: 1st 15, 2nd 10, 3rd/4th 5." : "") +
-        " Ties: head-to-head, then map difference, then maps won.") : null);
+        " Ties: head-to-head, then map difference, then maps won.") : null,
+        wb && groups.length > 1 ? el("div", { class: "muted small points-key" },
+          "Playoff seeds: group winners first, then 2nd places, and so on. Teams in the same place are compared across groups by " +
+          (pts ? "points" : "win rate") + ", then map difference, then maps won. Where possible, nobody plays a team from their own group in their first playoff match.") : null);
       const shown = many && groupPick !== "all" ? groups.filter((g) => String(g.group) === String(groupPick)) : groups;
       document.getElementById("standings").classList.toggle("one", shown.length === 1);
       document.getElementById("standings").replaceChildren(...shown.map((g) =>
