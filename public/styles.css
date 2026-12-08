@@ -993,3 +993,10 @@ ul.list li.cal-item { flex-wrap: nowrap; justify-content: flex-start; align-item
 .bracket .round h3 .round-week { text-transform: none; letter-spacing: 0; font-weight: normal; margin-top: 2px; }
 .playoff-weeks { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
 .playoff-weeks .pw-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; border-bottom: 1px solid var(--border); padding: 4px 0; font-weight: normal; }
+
+/* Dashboard notifications: × clears one, "Clear all" in the card head clears the rest. */
+ul.list li.notif-item { flex-wrap: nowrap; align-items: flex-start; }
+.notif-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.notif-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+button.notif-clear { background: transparent; border: 1px solid var(--border); color: var(--muted); width: 30px; height: 30px; padding: 0; font-size: 1.1rem; line-height: 1; border-radius: 6px; cursor: pointer; }
+button.notif-clear:hover, button.notif-clear:focus-visible { color: var(--danger); border-color: var(--danger); }

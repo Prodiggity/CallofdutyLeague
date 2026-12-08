@@ -20,6 +20,22 @@ notifications.post("/notifications/read", async (c) => {
   return c.json({ ok: true });
 });
 
+// Clearing deletes a notification for good. Notifications are only alerts: anything you need to act on
+// (team invites, friend requests, matches to report) has its own list and stays until it's answered.
+notifications.delete("/notifications/:id", async (c) => {
+  const user = c.get("user")!;
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id <= 0) return c.json({ error: "Notification not found." }, 404);
+  await c.env.DB.prepare("DELETE FROM notifications WHERE id = ? AND user_id = ?").bind(id, user.id).run();
+  return c.json({ ok: true });
+});
+
+notifications.post("/notifications/clear", async (c) => {
+  const user = c.get("user")!;
+  await c.env.DB.prepare("DELETE FROM notifications WHERE user_id = ?").bind(user.id).run();
+  return c.json({ ok: true });
+});
+
 export async function unreadCount(db: D1Database, userId: number) {
   const r = await db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL").bind(userId).first<{ n: number }>();
   return r?.n ?? 0;
