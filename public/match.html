@@ -330,7 +330,7 @@
       }
       $("time-title").textContent = "Match time";
       if (t.week) parts.push(el("p", { class: "muted small" },
-        m.stage === "playoff" ? "Play this playoff match within 7 days of the matchup being set: " : `Play this match during week ${m.week ?? m.round}: `,
+        m.stage === "playoff" ? (m.week ? `Play this playoff match during playoff week ${m.week}: ` : "Play this playoff match within 7 days of the matchup being set: ") : `Play this match during week ${m.week ?? m.round}: `,
         el("strong", {}, `${when(t.week.start)} – ${when(t.week.end)}`), "."));
       parts.push(m.sched_at
         ? el("p", { class: "agreed-time" }, "Agreed time: ", el("strong", {}, when(m.sched_at)))

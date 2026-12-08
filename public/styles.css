@@ -972,3 +972,8 @@ ul.list li.cal-item { flex-wrap: nowrap; justify-content: flex-start; align-item
 .route-row strong { color: var(--text); }
 .discord-routes h3.route-main { margin-top: 14px; }
 @media (max-width: 600px) { .route-row select { flex: 1 1 100%; margin-left: 50px; } }
+
+/* League playoff weeks (event page) */
+.bracket .round h3 .round-week { text-transform: none; letter-spacing: 0; font-weight: normal; margin-top: 2px; }
+.playoff-weeks { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.playoff-weeks .pw-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; border-bottom: 1px solid var(--border); padding: 4px 0; font-weight: normal; }

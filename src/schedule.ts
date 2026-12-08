@@ -37,7 +37,8 @@ export const schedule = new Hono<AppEnv>();
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
-const WEEK = 7 * 24 * HOUR;
+const DAY = 24 * HOUR;
+const WEEK = 7 * DAY;
 
 /** How long before a no-show can be reported, and how long the other team has to answer it. */
 export const NOSHOW_RULES = {
@@ -47,15 +48,25 @@ export const NOSHOW_RULES = {
 
 /**
  * The week a league match is meant to be played. Week 1 starts when the league starts (the later
- * of its start date and when the host pressed Start); each week is 7 days. League playoff matches
- * get the 7 days after both teams are known. Tournaments have no window.
+ * of its start date and when the host pressed Start); each week is 7 days. Playoff matches are
+ * played in their playoff week (playoff week 1 starts at events.playoffs_at, see playoffweeks.ts);
+ * if both teams only become known late, they get at least 2 days from then. Playoff brackets drawn
+ * before playoff weeks existed give each match the 7 days after both teams are known.
+ * Tournaments have no window.
  */
 export function playWindow(
-  event: Pick<EventRow, "kind" | "starts_at" | "started_at" | "created_at">,
+  event: Pick<EventRow, "kind" | "starts_at" | "started_at" | "created_at" | "playoffs_at">,
   match: Pick<MatchRow, "stage" | "week" | "round" | "ready_at">,
 ) {
   if (event.kind !== "league") return null;
-  if (match.stage === "playoff") return match.ready_at ? { start: match.ready_at, end: match.ready_at + WEEK } : null;
+  if (match.stage === "playoff") {
+    if (match.week === null || !event.playoffs_at)
+      return match.ready_at ? { start: match.ready_at, end: match.ready_at + WEEK } : null;
+    const start = event.playoffs_at + (match.week - 1) * WEEK;
+    const end = start + WEEK;
+    if (match.ready_at && match.ready_at > start) return { start: match.ready_at, end: Math.max(end, match.ready_at + 2 * DAY) };
+    return { start, end };
+  }
   const anchor = Math.max(event.starts_at ?? 0, event.started_at ?? event.created_at);
   const start = anchor + ((match.week ?? match.round) - 1) * WEEK;
   return { start, end: start + WEEK };
@@ -103,7 +114,7 @@ function checkTime(event: EventRow, match: MatchRow, at: number) {
   if (!w) throw new ResultError(400, "Match times are only agreed in leagues.");
   if (at < Date.now()) throw new ResultError(400, "That time has already passed. Pick a time in the future.");
   if (at < w.start || at >= w.end)
-    throw new ResultError(400, `Pick a time inside this match's week (${match.stage === "playoff" ? "the 7 days after the match was set" : `week ${match.week ?? match.round}`}).`);
+    throw new ResultError(400, `Pick a time inside this match's week (${match.stage === "playoff" ? (match.week !== null && event.playoffs_at ? `playoff week ${match.week}` : "the 7 days after the match was set") : `week ${match.week ?? match.round}`}).`);
 }
 
 async function teamNames(db: D1Database, match: Pick<MatchRow, "team1_id" | "team2_id">) {
