@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Team · CoD Amateur League</title>
+  <title>Team · Crowned Arena</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="icon" href="/favicon.ico" sizes="48x48">
   <link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
@@ -334,7 +334,7 @@
       // A 1v1 entry is a single player: show their player profile instead.
       if (prof.solo_username) { location.replace(`/player?u=${encodeURIComponent(prof.solo_username)}`); return; }
       const { team, members, viewer } = prof;
-      document.title = `${team.name} · CoD Amateur League`;
+      document.title = `${team.name} · Crowned Arena`;
       $("head").hidden = false;
       $("logo").replaceChildren(picture("team", team.id, team.logo_at, team.tag, 96));
       $("team-title").replaceChildren(el("span", { class: "tag" }, team.tag), team.name);

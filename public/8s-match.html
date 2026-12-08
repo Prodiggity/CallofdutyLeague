@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>8s match · CoD Amateur League</title>
+  <title>8s match · Crowned Arena</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="icon" href="/favicon.ico" sizes="48x48">
   <link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
@@ -400,7 +400,7 @@
       data = d;
       const m = d.match;
       $("title").textContent = `8s match #${m.id}`;
-      document.title = `${m.status === "ready_check" ? "Ready check! " : ""}8s match #${m.id} · CoD Amateur League`;
+      document.title = `${m.status === "ready_check" ? "Ready check! " : ""}8s match #${m.id} · Crowned Arena`;
       const STATUS = { ready_check: "Ready check", playing: "Being played", completed: "Final", cancelled: "Cancelled" };
       $("sub").textContent = [`Best of ${m.best_of}, CDL modes and maps`, STATUS[m.status], m.host_id && byId(m.host_id) ? `Host: ${byId(m.host_id).username}` : null, `Popped ${when(m.created_at)}`].filter(Boolean).join(" · ");
       renderReady();

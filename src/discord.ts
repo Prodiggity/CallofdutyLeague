@@ -24,7 +24,7 @@ export const discord = new Hono<AppEnv>();
 
 const DISCORD = "https://discord.com/api/v10";
 const api = (env: Env) => (env.DISCORD_API ?? DISCORD).replace(/\/$/, "");
-const BRAND = "CoD Amateur League";
+const BRAND = "Crowned Arena";
 const COLOR = 0xf5a623;
 /** Alerts older than this aren't sent any more (e.g. after Discord was down for a while). */
 const STALE_MS = 2 * 60 * 60_000;

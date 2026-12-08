@@ -41,5 +41,5 @@ export function ageOn(birthDate: string, now = new Date()) {
 export function birthDateProblem(raw: unknown) {
   return String(raw ?? "").trim() ? "That date of birth isn't a real date. Please check it." : "Please enter your date of birth.";
 }
-export const UNDER_AGE_MESSAGE = `Sorry, you must be at least ${MIN_AGE} to use CoD Amateur League.`;
+export const UNDER_AGE_MESSAGE = `Sorry, you must be at least ${MIN_AGE} to use Crowned Arena.`;
 export const LOCKED_MESSAGE = `This account is locked because the date of birth given is under ${MIN_AGE}. If that was a mistake, send us a message from the Contact Us page.`;

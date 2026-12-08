@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Match · CoD Amateur League</title>
+  <title>Match · Crowned Arena</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="icon" href="/favicon.ico" sizes="48x48">
   <link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
@@ -853,7 +853,7 @@
     function render() {
       renders++;
       const { match: m, event } = data;
-      document.title = `${tagOf(m.team1_id)} vs ${tagOf(m.team2_id)} · ${event.name} · CoD Amateur League`;
+      document.title = `${tagOf(m.team1_id)} vs ${tagOf(m.team2_id)} · ${event.name} · Crowned Arena`;
       const back = $("back");
       back.href = `/event?id=${event.id}#${event.kind === "tournament" || m.stage === "playoff" ? "playoffs" : "schedule"}`;
       back.textContent = `← ${event.name}`;
