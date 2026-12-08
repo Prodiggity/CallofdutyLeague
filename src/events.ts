@@ -9,7 +9,7 @@ import { alertSummary, eventAlert, teamAlert } from "./discord";
 import type { AppEnv, User } from "./types";
 import { fail, readJson } from "./util";
 import { dependents, doubleElimination, finalMatch, resolvePlayoffs, singleElimination, srcToText } from "./playoffs";
-import type { PMatch, PlanMatch } from "./playoffs";
+import type { PMatch, PlanMatch, SeedInfo } from "./playoffs";
 import { checkPlayoffWeeks, playoffRounds, playoffStart, weekOfMatch } from "./playoffweeks";
 import type { PlayoffRound } from "./playoffweeks";
 import { GAME_MODES } from "./rules";
@@ -1855,27 +1855,39 @@ function insertPlayoffPlan(db: D1Database, eventId: number, plan: PlanMatch[], r
 }
 
 /**
- * Seeds the playoffs from the final group tables. Group winners are seeded first (best record
- * among them first), then the second-place teams, and so on. The first playoff_wb_per_group places
- * start in the winners bracket; the next playoff_lb_per_group places start in the losers bracket.
+ * The teams that finished in place p (0 = group winners) across all groups, best first. Points
+ * leagues compare them by league points (minor bonus points included), then map difference per
+ * match, then maps won; wins leagues by win rate, then the same. Head-to-head isn't used here,
+ * because teams from different groups mostly never played each other.
+ */
+function placeAcrossGroups(groups: { standings: Standing[] }[], p: number) {
+  const rate = (s: Standing) => (s.played ? s.wins / s.played : 0);
+  const diff = (s: Standing) => (s.played ? (s.maps_won - s.maps_lost) / s.played : 0);
+  return groups
+    .map((g) => g.standings[p])
+    .filter(Boolean)
+    .sort((x, y) => (y.points ?? 0) - (x.points ?? 0) || rate(y) - rate(x) || diff(y) - diff(x) || y.maps_won - x.maps_won)
+    .map((s) => s.team_id);
+}
+
+/**
+ * Seeds the playoffs from the final group tables. Group winners are seeded first (best among them
+ * first, see placeAcrossGroups), then the second-place teams, and so on. The first
+ * playoff_wb_per_group places start in the winners bracket; the next playoff_lb_per_group places
+ * start in the losers bracket. Where it can, the draw keeps teams from the same group from meeting
+ * in their first playoff match.
  */
 export function drawPlayoffs(
   event: Pick<EventRow, "playoff_format" | "playoff_wb_per_group" | "playoff_lb_per_group" | "playoff_reset">,
   groups: { standings: Standing[] }[],
 ): PlanMatch[] {
-  const rate = (s: Standing) => (s.played ? s.wins / s.played : 0);
-  const diff = (s: Standing) => (s.played ? (s.maps_won - s.maps_lost) / s.played : 0);
-  const place = (p: number) =>
-    groups
-      .map((g) => g.standings[p])
-      .filter(Boolean)
-      .sort((x, y) => rate(y) - rate(x) || diff(y) - diff(x) || y.maps_won - x.maps_won)
-      .map((s) => s.team_id);
-  const range = (from: number, n: number) => Array.from({ length: n }, (_, i) => place(from + i)).flat();
+  const info = new Map<number, SeedInfo>();
+  groups.forEach((g, gi) => g.standings.forEach((s, place) => info.set(s.team_id, { group: gi, tier: place })));
+  const range = (from: number, n: number) => Array.from({ length: n }, (_, i) => placeAcrossGroups(groups, from + i)).flat();
   const wb = range(0, event.playoff_wb_per_group);
-  if (event.playoff_format === "single") return singleElimination(wb);
+  if (event.playoff_format === "single") return singleElimination(wb, info);
   const lb = range(event.playoff_wb_per_group, event.playoff_lb_per_group);
-  return doubleElimination(wb, lb, !!event.playoff_reset);
+  return doubleElimination(wb, lb, !!event.playoff_reset, info);
 }
 
 /** Playoff teams best seed first (winners bracket places, then losers bracket places), as drawPlayoffs seeds them. */
@@ -1883,16 +1895,8 @@ export function playoffSeedOrder(
   event: Pick<EventRow, "playoff_format" | "playoff_wb_per_group" | "playoff_lb_per_group">,
   groups: { standings: Standing[] }[],
 ) {
-  const rate = (s: Standing) => (s.played ? s.wins / s.played : 0);
-  const diff = (s: Standing) => (s.played ? (s.maps_won - s.maps_lost) / s.played : 0);
-  const place = (p: number) =>
-    groups
-      .map((g) => g.standings[p])
-      .filter(Boolean)
-      .sort((x, y) => rate(y) - rate(x) || diff(y) - diff(x) || y.maps_won - x.maps_won)
-      .map((s) => s.team_id);
   const n = event.playoff_wb_per_group + (event.playoff_format === "double" ? event.playoff_lb_per_group : 0);
-  return Array.from({ length: n }, (_, i) => place(i)).flat();
+  return Array.from({ length: n }, (_, i) => placeAcrossGroups(groups, i)).flat();
 }
 
 /** Lets the owners and captains of the playoff teams know the bracket is out. */
