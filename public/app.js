@@ -439,6 +439,11 @@ function partnerBadge() {
   return el("span", { class: "badge partner", title: "Partnered host" }, "★ Partner");
 }
 
+/** "18+" badge for events where every player must be 18 or over (host's "18+ only" switch). */
+function adultsBadge() {
+  return el("span", { class: "badge adults", title: "18+ only: every player must be 18 or over" }, "18+");
+}
+
 const EVENT_STATUS = { registration: "Sign-ups open", in_progress: "In progress", completed: "Finished" };
 const EVENT_KIND = { league: "League", tournament: "Tournament" };
 

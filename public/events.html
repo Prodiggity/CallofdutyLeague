@@ -157,6 +157,11 @@
             <p class="muted small" id="checkin-help"></p>
           </div>
           <div class="field">
+            <label>Age</label>
+            <label class="check"><input type="checkbox" name="adults_only" value="1"> 18+ only</label>
+            <p class="muted small" id="adults-help">Every player must be 18 or over, using the date of birth on their account. In a league that's everyone on a team's active roster (starters and subs), and teams in the league can't add anyone under 18 to it later. Players with no date of birth on file can't play. You can change this later in Host tools, until sign-ups close.</p>
+          </div>
+          <div class="field">
             <label>Casting</label>
             <label class="check"><input type="checkbox" name="casters_allowed" value="1"> Casters allowed</label>
             <p class="muted small">Each team's owner, captain or coach can "Request a caster" for their match once it has a date and time. It shows on the Watch page and the first caster with the 🎙 Caster badge to accept casts it. When off, only you and your event admins can request a caster. You can change this later in Host tools.</p>
@@ -290,7 +295,7 @@
         el("div", { class: "event-item" },
           el("a", { href: `/event?id=${e.id}`, tabindex: "-1", "aria-hidden": "true" }, eventLogo(e, 48)),
           el("div", {},
-            el("a", { href: `/event?id=${e.id}` }, el("strong", {}, e.name)), e.partner ? partnerBadge() : null,
+            el("a", { href: `/event?id=${e.id}` }, el("strong", {}, e.name)), e.partner ? partnerBadge() : null, e.adults_only ? adultsBadge() : null,
             el("div", { class: "muted" }, bits.join(" · ")),
             e.champion_name ? el("div", {}, "Champion: ", el("span", { class: "tag" }, e.champion_tag), e.champion_name) : null)),
         el("a", { class: "button small secondary", href: `/event?id=${e.id}` }, e.status === "registration" ? "View & sign up" : "View"),
@@ -581,6 +586,7 @@
         max_teams: Number(f.max_teams), best_of: Number(f.best_of),
         starts_at: f.starts_at ? new Date(f.starts_at).getTime() : null,
         casters_allowed: f.casters_allowed === "1",
+        adults_only: f.adults_only === "1",
       };
       if (minorParent) {
         body.minor_of = minorParent.id;

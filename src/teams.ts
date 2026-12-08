@@ -1,3 +1,4 @@
+import { isAdult } from "./age";
 import { maybeCheckSelf } from "./achievements";
 import { PERM_KEYS, hasAdminAccess } from "./perms";
 import { Hono } from "hono";
@@ -377,6 +378,26 @@ teams.put("/teams/:id/lineup", async (c) => {
   if (!starters.includes(captainId) && !subs.includes(captainId)) return fail(c, 400, "The captain must be on the active roster.");
   if (coachId !== null && !members.has(coachId)) return fail(c, 400, "Choose a coach from the team.");
   if (coachId !== null && coachId === captainId) return fail(c, 400, "The captain and the coach must be different players.");
+  // 18+ only leagues this team is in (signed up, pending or still playing): everyone on the active roster must be 18+.
+  const adultLeague = await db
+    .prepare(
+      `SELECT e.name FROM events e
+        WHERE e.kind = 'league' AND e.adults_only = 1 AND e.status != 'completed'
+          AND (e.id IN (SELECT event_id FROM event_teams WHERE team_id = ?1) OR e.id IN (SELECT event_id FROM event_signup_requests WHERE team_id = ?1))
+        LIMIT 1`,
+    )
+    .bind(team.id)
+    .first<{ name: string }>();
+  if (adultLeague) {
+    const roster = [...starters, ...subs];
+    const people = await db
+      .prepare("SELECT username, birth_date FROM users WHERE id IN (SELECT value FROM json_each(?))")
+      .bind(JSON.stringify(roster))
+      .all<{ username: string; birth_date: string | null }>();
+    const young = people.results.filter((p) => !isAdult(p.birth_date)).map((p) => p.username);
+    if (young.length)
+      return fail(c, 403, `${team.name} is in ${adultLeague.name}, which is 18+ only, so everyone on the active roster must be 18 or over. Not 18+ (or no date of birth on file): ${young.join(", ")}.`);
+  }
 
   await db.batch([
     db.prepare("UPDATE team_members SET roster_role = NULL WHERE team_id = ?").bind(team.id),
