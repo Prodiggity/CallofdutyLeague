@@ -70,9 +70,13 @@
     </div>
 
     <div class="card">
-      <h2>Notifications</h2>
+      <div class="card-head">
+        <h2>Notifications</h2>
+        <button type="button" class="small secondary" id="clear-notifications" hidden>Clear all</button>
+      </div>
       <ul class="list" id="notifications"></ul>
-      <p class="muted" id="no-notifications" hidden>No notifications yet. You'll hear here about score disputes in events you host or help run.</p>
+      <p class="muted" id="no-notifications" hidden>No notifications. You'll hear here about score disputes in events you host or help run.</p>
+      <p class="error" id="notification-error" role="alert"></p>
     </div>
 
     <div class="card" id="report-card" hidden>
@@ -193,14 +197,44 @@
 
     async function renderNotifications(me) {
       const { notifications } = await api("/notifications");
-      document.getElementById("no-notifications").hidden = notifications.length > 0;
-      document.getElementById("notifications").replaceChildren(...notifications.slice(0, 20).map((n) =>
-        el("li", {},
-          el("div", {},
+      const list = document.getElementById("notifications");
+      const errBox = document.getElementById("notification-error");
+      const clearAll = document.getElementById("clear-notifications");
+      const refresh = () => {
+        const empty = !list.children.length;
+        document.getElementById("no-notifications").hidden = !empty;
+        clearAll.hidden = empty;
+      };
+      list.replaceChildren(...notifications.slice(0, 20).map((n) => {
+        const li = el("li", { class: "notif-item" },
+          el("div", { class: "notif-text" },
             n.read_at ? null : el("span", { class: "badge", style: "margin:0 6px 0 0" }, "New"),
             n.message,
             el("div", { class: "muted" }, formatDateTime(n.created_at))),
-          n.link ? el("a", { class: "button small secondary", href: n.link }, "Open") : null)));
+          el("div", { class: "notif-actions" },
+            n.link ? el("a", { class: "button small secondary", href: n.link }, "Open") : null,
+            el("button", { type: "button", class: "notif-clear", title: "Clear this notification", "aria-label": "Clear this notification", onclick: async () => {
+              errBox.textContent = "";
+              try {
+                await api(`/notifications/${n.id}`, { method: "DELETE" });
+                li.remove();
+                // Older ones (past the 20 shown) move up once there's room.
+                if (!list.children.length && notifications.length > 20) return renderNotifications(me);
+                refresh();
+              } catch (err) { errBox.textContent = err.message; }
+            } }, "×")));
+        return li;
+      }));
+      clearAll.onclick = async () => {
+        if (!confirm("Clear all your notifications? This can't be undone. Team invites, friend requests and matches to report aren't affected.")) return;
+        errBox.textContent = "";
+        try {
+          await api("/notifications/clear", { method: "POST", body: {} });
+          list.replaceChildren();
+          refresh();
+        } catch (err) { errBox.textContent = err.message; }
+      };
+      refresh();
       // Seeing them here marks them read, so the count next to your username clears.
       if (notifications.some((n) => !n.read_at)) {
         await api("/notifications/read", { method: "POST", body: {} });
