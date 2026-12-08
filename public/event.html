@@ -80,6 +80,19 @@
         </div>
       </div>
 
+      <div class="card" id="playoff-weeks-card" hidden>
+        <h2>Playoff weeks</h2>
+        <p class="muted small">Playoffs have their own weeks after league play: Playoff week 1, 2 and so on. Pick the week each round is played in. Put two rounds in the same week if teams should play both that week. A round can't come before a round its teams come from.</p>
+        <form id="playoff-weeks-form" novalidate>
+          <div id="playoff-weeks-rows" class="playoff-weeks"></div>
+          <div class="row">
+            <button type="submit">Save playoff weeks</button>
+            <button type="button" class="secondary" id="playoff-weeks-default">One round a week</button>
+          </div>
+          <p class="error" role="alert"></p>
+        </form>
+      </div>
+
       <div class="card" id="checkin-settings-card" hidden>
         <h2>Start time and check-in</h2>
         <p class="muted small">Check-in opens before the start and closes at the start time. When you start the tournament, entries that haven't checked in are dropped before the seeds are drawn. Everyone signed up gets an alert when check-in opens, and again 5 minutes before it closes if they still haven't checked in.</p>
@@ -361,6 +374,39 @@
       return ` (${day(start)} – ${day(start + 7 * 86400000 - 60000)})`;
     }
 
+    /** " (Jan 4 – Jan 10)": the days of a playoff week. Playoff week 1 starts after league play ends. "" until that's known. */
+    function playoffWeekDates(w) {
+      const ps = data.playoff_schedule;
+      if (!ps || !ps.start) return "";
+      const start = ps.start + (w - 1) * 7 * 86400000;
+      const day = (ms) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      return ` (${day(start)} – ${day(start + 7 * 86400000 - 60000)})`;
+    }
+    /** The playoff week numbers in use, in order. */
+    const playoffWeeks = () => [...new Set(((data.playoff_schedule || {}).rounds || []).map((r) => r.week))].sort((a, b) => a - b);
+    /** The playoff week a playoff match is played in, or null for brackets without playoff weeks. */
+    const playoffWeekOf = (m) => (data.event.kind === "league" && m.stage === "playoff" && m.week ? m.week : null);
+
+    /** One playoff week on the Schedule tab: its rounds, with their matches once the bracket is drawn. */
+    function renderPlayoffWeek(w) {
+      const rounds = data.playoff_schedule.rounds.filter((r) => r.week === w);
+      const po = data.matches.filter((m) => m.stage === "playoff" && !m.is_bye && m.week === w);
+      const drawn = data.matches.some((m) => m.stage === "playoff");
+      const left = po.filter((m) => m.status === "pending").length;
+      return [
+        el("p", { class: "muted small" }, `Playoff week ${w}${playoffWeekDates(w)}: ` + (!drawn
+          ? `${rounds.map((r) => r.label).join(", ")}. The bracket is drawn when league play ends.`
+          : left ? `${left} of ${po.length} matches to play.` : "all matches played.")),
+        ...rounds.map((r) => {
+          const ms = po.filter((m) => (m.pkey || "").split("-")[0] === r.key);
+          return el("div", { class: "week-group" },
+            el("h3", {}, r.label, el("span", { class: "muted small" }, ` · ${r.matches} match${r.matches === 1 ? "" : "es"}`)),
+            drawn ? (ms.length ? el("div", { class: "match-grid" }, ...ms.map(matchBox)) : el("p", { class: "muted small" }, r.key === "GF2" ? "Only played if the losers-bracket team wins the grand final." : "Not needed."))
+              : el("p", { class: "muted small" }, r.feeds.length ? "Teams come from earlier playoff rounds." : "Teams come from the final league standings."));
+        }),
+      ];
+    }
+
     /** League play: one week at a time, all groups or one group. Tournament: the bracket. */
     function renderMatches() {
       const { event } = data;
@@ -379,16 +425,30 @@
             ...matches.filter((m) => m.round === r).map(matchBox)))));
         return;
       }
-      document.getElementById("matches-title").textContent = event.phase === "playoffs" ? "League schedule" : "Schedule";
+      document.getElementById("matches-title").textContent = event.phase === "playoffs" && !playoffWeeks().length ? "League schedule" : "Schedule";
       const groups = event.groups || 1;
       const weekOf = (m) => m.week ?? m.round;
       const weeks = [...new Set(matches.map(weekOf))].sort((a, b) => a - b);
+      // Playoff weeks come after the league weeks, numbered on their own: "p1" is playoff week 1.
+      const pWeeks = playoffWeeks();
+      const poMatches = data.matches.filter((m) => m.stage === "playoff" && !m.is_bye);
+      const poWeeksOn = pWeeks.length && (!poMatches.length || poMatches.every((m) => m.week));
+      const values = [...weeks, ...(poWeeksOn ? pWeeks.map((w) => `p${w}`) : [])];
       // Start on the first week that still has games to play (or the last week once all are played).
-      const current = weeks.find((w) => matches.some((m) => weekOf(m) === w && m.status === "pending")) ?? weeks[weeks.length - 1];
-      if (!weeks.includes(weekPick)) weekPick = current;
+      const current = event.phase === "playoffs" && poWeeksOn
+        ? `p${pWeeks.find((w) => poMatches.some((m) => m.week === w && m.status === "pending")) ?? pWeeks[pWeeks.length - 1]}`
+        : weeks.find((w) => matches.some((m) => weekOf(m) === w && m.status === "pending")) ?? weeks[weeks.length - 1];
+      if (!values.map(String).includes(String(weekPick))) weekPick = current;
       if (groupPick === null) groupPick = myGroup() ?? "all";
-      picker("week-picker", weeks.map((w) => ({ value: w, label: w === current && event.phase !== "playoffs" ? `Week ${w} (now)` : `Week ${w}` })),
-        weekPick, (w) => { weekPick = Number(w); renderMatches(); });
+      const isP = (v) => String(v).startsWith("p");
+      picker("week-picker", values.map((w) => ({ value: w,
+        label: (isP(w) ? `Playoffs wk ${String(w).slice(1)}` : `Week ${w}`) + (String(w) === String(current) && event.status === "in_progress" ? " (now)" : "") })),
+        weekPick, (w) => { weekPick = isP(w) ? w : Number(w); renderMatches(); });
+      if (isP(weekPick)) {
+        document.getElementById("group-picker").hidden = true;
+        wrap.replaceChildren(...renderPlayoffWeek(Number(String(weekPick).slice(1))));
+        return;
+      }
       picker("group-picker", groups > 1 ? [{ value: "all", label: "All groups" },
         ...Array.from({ length: groups }, (_, i) => ({ value: i + 1, label: `Group ${i + 1}` }))] : [],
         groupPick, (g) => { groupPick = g; renderMatches(); renderStandings(); });
@@ -417,7 +477,8 @@
           return el("div", { class: "round" }, el("h3", {}, (ms[0].label || `Round ${r}`) +
             ((ms[0].bracket === "GF" || ms[0].label === "Final") && data.event.final_best_of ? ` · Bo${data.event.final_best_of}` : "") +
             (ms[0].bracket === "GF" && data.event.game_mode && data.event.final_best_of && data.event.final_best_of !== data.event.best_of
-              ? ` · ${modeFor(data.event, data.event.final_best_of)}` : "")), ...ms.map((m) =>
+              ? ` · ${modeFor(data.event, data.event.final_best_of)}` : ""),
+            playoffWeekOf(ms[0]) ? el("div", { class: "muted small round-week" }, `Playoff week ${ms[0].week}${playoffWeekDates(ms[0].week)}`) : null), ...ms.map((m) =>
             m.bracket === "GF" && m.bround === 2 && m.is_bye
               ? el("div", { class: "match" }, el("div", { class: "side tbd" }, "Not needed: the winners-bracket team won"))
               : matchBox(m)));
@@ -502,7 +563,7 @@
               const bo = m.bracket === "GF" && event.final_best_of ? event.final_best_of : event.best_of;
               return `${m.label ? `${m.label} · ` : ""}Best of ${bo}${event.game_mode ? ` · ${modeFor(event, bo)}` : ""}`;
             })()
-          : m.stage === "playoff" ? (m.label || "Playoffs") : `Week ${m.week ?? m.round}${m.group_no && event.groups > 1 ? ` · Group ${m.group_no}` : ""}`),
+          : m.stage === "playoff" ? (m.label || "Playoffs") + (playoffWeekOf(m) ? ` · Playoff week ${m.week}${playoffWeekDates(m.week)}` : "") : `Week ${m.week ?? m.round}${m.group_no && event.groups > 1 ? ` · Group ${m.group_no}` : ""}`),
         matchBox(m))));
       const disputed = viewer.can_manage ? matches.filter((m) => ready(m) && m.disputed) : [];
       document.getElementById("attention-card").hidden = !disputed.length;
@@ -528,7 +589,15 @@
         else if (current !== undefined) row("League play", `Week ${current} of ${weeks.length}`, ["schedule", "This week's matches"]);
         else if (event.phase === "playoffs") {
           const po = matches.filter((m) => m.stage === "playoff" && ready(m));
-          row("Playoffs", po.length ? `${po.length} match${po.length === 1 ? "" : "es"} to play` : "In progress", ["playoffs", "See bracket"]);
+          const pw = playoffWeeks();
+          const nowWk = pw.find((w) => matches.some((m) => m.stage === "playoff" && m.week === w && m.status === "pending" && !m.is_bye));
+          row("Playoffs", (nowWk ? `Playoff week ${nowWk} of ${pw.length} · ` : "") + (po.length ? `${po.length} match${po.length === 1 ? "" : "es"} to play` : "In progress"), ["playoffs", "See bracket"]);
+        }
+        if (event.status !== "completed" && data.playoff_schedule && event.phase !== "playoffs") {
+          const pw = playoffWeeks();
+          row("Playoffs", `${pw.length} playoff week${pw.length === 1 ? "" : "s"} after league play` +
+            (data.playoff_schedule.start ? `, starting ${new Date(data.playoff_schedule.start).toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : ""),
+            ["schedule", "Playoff weeks", () => { weekPick = `p${pw[0]}`; renderMatches(); }]);
         }
         if (data.group_standings) {
           const leaders = data.group_standings.map((g) => g.standings[0]).filter(Boolean);
@@ -989,6 +1058,7 @@
       document.getElementById("casters-toggle").hidden = event.status === "completed";
       document.getElementById("casters-check").checked = !!event.casters_allowed;
       renderHostCheckin();
+      renderPlayoffWeeksCard();
       renderDiscord();
       // While check-in is coming up or open, keep the page fresh (other teams checking in, the countdown).
       clearTimeout(window.checkinTimer);
@@ -1007,6 +1077,38 @@
         completed: "This event is finished. You can still correct a score if needed.",
       }[event.status];
     }
+
+    /** Host tools > Playoff weeks: a week picker for each playoff round. */
+    function renderPlayoffWeeksCard(useDefaults) {
+      const ps = data.playoff_schedule;
+      const card = document.getElementById("playoff-weeks-card");
+      card.hidden = !data.viewer.can_manage || !ps || !ps.rounds.length || data.event.status === "completed";
+      if (card.hidden) return;
+      const most = Math.max(...ps.rounds.map((r) => r.default_week), ...ps.rounds.map((r) => r.week)) + 1;
+      const drawn = data.matches.some((m) => m.stage === "playoff");
+      document.getElementById("playoff-weeks-rows").replaceChildren(...ps.rounds.map((r) => {
+        const done = drawn && data.matches.some((m) => m.stage === "playoff" && (m.pkey || "").split("-")[0] === r.key && m.status === "completed" && !m.is_bye);
+        const pick = useDefaults ? r.default_week : r.week;
+        return el("label", { class: "pw-row" },
+          el("span", {}, r.label, el("span", { class: "muted small" }, ` · ${r.matches} match${r.matches === 1 ? "" : "es"}${done ? " · started" : ""}`)),
+          el("select", { name: r.key, style: "width:auto", "aria-label": `Playoff week for ${r.label}` },
+            ...Array.from({ length: most }, (_, i) => el("option", { value: String(i + 1), ...(i + 1 === pick ? { selected: true } : {}) },
+              `Playoff week ${i + 1}${playoffWeekDates(i + 1)}`))));
+      }));
+    }
+    document.getElementById("playoff-weeks-default").addEventListener("click", () => renderPlayoffWeeksCard(true));
+    const pwForm = document.getElementById("playoff-weeks-form");
+    pwForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const err = pwForm.querySelector(".error");
+      err.textContent = "";
+      const weeks = Object.fromEntries([...pwForm.querySelectorAll("select")].map((x) => [x.name, Number(x.value)]));
+      try {
+        await api(`/events/${encodeURIComponent(eventId)}/playoff-weeks`, { method: "POST", body: { weeks } });
+        await render();
+        alertBox("Playoff weeks saved.");
+      } catch (ex) { err.textContent = ex.message; }
+    });
 
     const adminForm = document.getElementById("admin-form");
     adminForm.addEventListener("submit", async (e) => {

@@ -9,6 +9,8 @@ import type { AppEnv, User } from "./types";
 import { fail, readJson } from "./util";
 import { dependents, doubleElimination, finalMatch, resolvePlayoffs, singleElimination, srcToText } from "./playoffs";
 import type { PMatch, PlanMatch } from "./playoffs";
+import { checkPlayoffWeeks, playoffRounds, playoffStart, weekOfMatch } from "./playoffweeks";
+import type { PlayoffRound } from "./playoffweeks";
 import { GAME_MODES } from "./rules";
 import { vetoSummary } from "./veto";
 import { listAnnouncements } from "./announcements";
@@ -88,6 +90,9 @@ export interface EventRow {
   checkin_closed_at: number | null;
   discord_webhook: string | null; // the host's Discord channel webhook ("id/token"); never sent to browsers
   discord_routes: string | null; // where each type of Discord alert goes (JSON, src/discord.ts); host only
+  /** League playoffs: the playoff week of each bracket round (JSON, see playoffweeks.ts), and when playoff week 1 starts (set when the bracket is drawn). */
+  playoff_weeks: string | null;
+  playoffs_at: number | null;
 }
 
 export interface MatchRow {
@@ -401,6 +406,11 @@ function checkLeagueOptions(body: Record<string, unknown>, maxTeams: number) {
   }
   const reset = body.playoff_reset === false || body.playoff_reset === 0 || body.playoff_reset === "0" ? 0 : 1;
   return { groups, weeks, format, wb, lb, reset, robins };
+}
+
+/** The last week of league play (the highest week of the league-play matches). */
+export function lastLeagueWeek(matches: Pick<MatchRow, "stage" | "week" | "round">[]) {
+  return Math.max(0, ...matches.filter((m) => m.stage !== "playoff").map((m) => m.week ?? m.round));
 }
 
 /** League-play matches only (not the playoffs). */
@@ -730,6 +740,11 @@ events.get("/events/:id", async (c) => {
     // Tournament check-in: when it opens and closes, and whether it's open now.
     checkin: checkinWindow(event) ? { ...checkinWindow(event)!, state: checkinState(event), minutes: event.checkin_minutes } : null,
     checkin_windows: CHECKIN_WINDOWS,
+    // League playoffs: when playoff week 1 starts (null until known) and the week of each bracket round.
+    playoff_schedule:
+      event.kind === "league" && event.playoff_format !== "none"
+        ? { start: playoffStart(event, lastLeagueWeek(matches)), rounds: playoffRounds(event) }
+        : null,
     server_now: Date.now(),
     event_admins: admins.results,
     // The host's announcements, newest first (the Announcements tab).
@@ -1076,6 +1091,35 @@ events.post("/events/:id/casters-allowed", requireUser, async (c) => {
   const on = body.on === true || body.on === 1 || body.on === "1" ? 1 : 0;
   await c.env.DB.prepare("UPDATE events SET casters_allowed = ? WHERE id = ?").bind(on, event.id).run();
   return c.json({ ok: true, casters_allowed: !!on });
+});
+
+// The host picks the playoff week of each bracket round (League playoffs: Host tools > Playoff weeks).
+// Several rounds can share a week, but a round can't come before a round that feeds it. Works
+// before and during the playoffs; matches already drawn move to their round's new week.
+events.post("/events/:id/playoff-weeks", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!(await canManage(c, user, event))) return fail(c, 403, "Only the host or an event admin can change this.");
+  if (event.kind !== "league" || event.playoff_format === "none") return fail(c, 400, "Only leagues with playoffs have playoff weeks.");
+  if (event.status === "completed") return fail(c, 409, "This event is finished.");
+  const body = await readJson(c);
+  const picked = body.weeks && typeof body.weeks === "object" ? (body.weeks as Record<string, unknown>) : null;
+  if (!picked) return fail(c, 400, "Pick a playoff week for each round.");
+  const problem = checkPlayoffWeeks(event, picked);
+  if (problem) return fail(c, 400, problem);
+  const rounds = playoffRounds(event, {}).map((r) => ({ ...r, week: Number(picked[r.key] ?? r.default_week) }));
+  const json = JSON.stringify(Object.fromEntries(rounds.map((r) => [r.key, r.week])));
+  const db = c.env.DB;
+  await db.batch([
+    db.prepare("UPDATE events SET playoff_weeks = ? WHERE id = ?").bind(json, event.id),
+    ...rounds.map((r) =>
+      db
+        .prepare("UPDATE matches SET week = ? WHERE event_id = ? AND stage = 'playoff' AND (pkey = ?3 OR pkey LIKE ?3 || '-%')")
+        .bind(r.week, event.id, r.key),
+    ),
+  ]);
+  return c.json({ ok: true });
 });
 
 type MatchInsert = Partial<Omit<MatchRow, "id" | "event_id">> & Pick<MatchRow, "round" | "slot">;
@@ -1514,7 +1558,7 @@ events.post(
 
 /** "Week 3", "Round 2" or a playoff match's name, for messages. */
 export function matchWhere(kind: string, m: Pick<MatchRow, "stage" | "label" | "week" | "round">) {
-  if (m.stage === "playoff") return m.label ?? "Playoffs";
+  if (m.stage === "playoff") return `${m.label ?? "Playoffs"}${kind === "league" && m.week ? ` · Playoff week ${m.week}` : ""}`;
   return kind === "league" ? `Week ${m.week ?? m.round}` : `Round ${m.round}`;
 }
 
@@ -1682,15 +1726,17 @@ async function refreshLeagueStatus(c: Context<AppEnv>, eventId: number) {
   }
   if (event.phase === "playoffs") return;
   // Only the first request to get here draws the bracket.
+  // Playoff week 1 starts when the last league week ends, or now if league play ran late.
+  const week1 = Math.max(playoffStart(event, lastLeagueWeek(league)) ?? 0, Date.now());
   const claim = await db
-    .prepare("UPDATE events SET phase = 'playoffs', status = 'in_progress', champion_id = NULL WHERE id = ? AND phase IS NOT 'playoffs'")
-    .bind(event.id)
+    .prepare("UPDATE events SET phase = 'playoffs', status = 'in_progress', champion_id = NULL, playoffs_at = ? WHERE id = ? AND phase IS NOT 'playoffs'")
+    .bind(week1, event.id)
     .run();
   if (!claim.meta.changes) return;
   const tables = groupStandings(event, teams.results, league, rules);
   const plan = drawPlayoffs(event, tables);
   await db.batch([
-    insertPlayoffPlan(db, event.id, plan),
+    insertPlayoffPlan(db, event.id, plan, playoffRounds(event)),
     db
       .prepare(
         `UPDATE event_teams SET playoff_seed = (SELECT j.key + 1 FROM json_each(?1) j WHERE j.value = event_teams.team_id)
@@ -1702,7 +1748,7 @@ async function refreshLeagueStatus(c: Context<AppEnv>, eventId: number) {
 }
 
 /** Turns a bracket plan into playoff matches (league playoffs, and double-elimination tournaments). */
-function insertPlayoffPlan(db: D1Database, eventId: number, plan: PlanMatch[]) {
+function insertPlayoffPlan(db: D1Database, eventId: number, plan: PlanMatch[], rounds: PlayoffRound[] = []) {
   const pm: PMatch[] = plan.map((p, i) => ({
     id: i,
     pkey: p.pkey,
@@ -1723,6 +1769,7 @@ function insertPlayoffPlan(db: D1Database, eventId: number, plan: PlanMatch[]) {
     pm.map((m, i) => ({
       round: m.round, slot: 0, team1_id: m.team1_id, team2_id: m.team2_id, winner_id: m.winner_id, is_bye: m.is_bye, status: m.status,
       stage: "playoff", pkey: m.pkey, bracket: plan[i].bracket, bround: plan[i].bround, label: plan[i].label,
+      week: rounds.length ? weekOfMatch(rounds, m.pkey) : null,
       team1_src: m.team1_src, team2_src: m.team2_src,
     })),
   );

@@ -289,10 +289,10 @@ series.post("/series/:id/seasons", requireUser, async (c) => {
     .prepare(
       `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
                            groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of,
-                           team_size, game_mode, checkin_minutes, discord_webhook, discord_routes, series_id, series_season, scoring, minor_bonus, round_robins, signup_approval, casters_allowed)
+                           team_size, game_mode, checkin_minutes, discord_webhook, discord_routes, series_id, series_season, scoring, minor_bonus, round_robins, signup_approval, casters_allowed, playoff_weeks)
        SELECT kind, ?, game, description, ?, best_of, ?, ?, ?,
               groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of,
-              team_size, game_mode, checkin_minutes, discord_webhook, discord_routes, series_id, ?, scoring, minor_bonus, round_robins, signup_approval, casters_allowed
+              team_size, game_mode, checkin_minutes, discord_webhook, discord_routes, series_id, ?, scoring, minor_bonus, round_robins, signup_approval, casters_allowed, playoff_weeks
          FROM events WHERE id = ?
        RETURNING id`,
     )

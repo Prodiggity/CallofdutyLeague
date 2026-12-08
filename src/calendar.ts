@@ -70,13 +70,13 @@ export async function scheduleFor(db: D1Database, userId: number, from: number, 
 
   type EventInfo = {
     id: number; name: string; kind: "league" | "tournament"; status: string; starts_at: number | null; started_at: number | null;
-    created_at: number; checkin_minutes: number; team_id: number | null; hosting: number;
+    created_at: number; playoffs_at: number | null; checkin_minutes: number; team_id: number | null; hosting: number;
   };
   const [entriesR, hostedR, scrimsR, castsR] = await Promise.all([
     // Events their teams are in. For tournaments with picked players, only if they were picked (same rule as profiles).
     db
       .prepare(
-        `SELECT e.id, e.name, e.kind, e.status, e.starts_at, e.started_at, e.created_at, e.checkin_minutes, et.team_id, 0 AS hosting
+        `SELECT e.id, e.name, e.kind, e.status, e.starts_at, e.started_at, e.created_at, e.playoffs_at, e.checkin_minutes, et.team_id, 0 AS hosting
            FROM event_teams et JOIN events e ON e.id = et.event_id
           WHERE (et.team_id IN (SELECT value FROM json_each(?1))
                  AND NOT EXISTS (SELECT 1 FROM event_players x WHERE x.event_id = e.id AND x.team_id = et.team_id))
@@ -87,7 +87,7 @@ export async function scheduleFor(db: D1Database, userId: number, from: number, 
     // Events they run.
     db
       .prepare(
-        `SELECT e.id, e.name, e.kind, e.status, e.starts_at, e.started_at, e.created_at, e.checkin_minutes, NULL AS team_id, 1 AS hosting
+        `SELECT e.id, e.name, e.kind, e.status, e.starts_at, e.started_at, e.created_at, e.playoffs_at, e.checkin_minutes, NULL AS team_id, 1 AS hosting
            FROM events e
           WHERE e.starts_at IS NOT NULL
             AND (e.organizer_id = ?1 OR EXISTS (SELECT 1 FROM event_admins a WHERE a.event_id = e.id AND a.user_id = ?1))`,
