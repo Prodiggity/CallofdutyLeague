@@ -15,6 +15,7 @@ import {
 } from "./events";
 import type { EventRow, MatchRow } from "./events";
 import { eventAlert, teamAlert } from "./discord";
+import { leagueWeekStart } from "./playoffweeks";
 import type { AppEnv, Env, User } from "./types";
 import { fail, readJson } from "./util";
 
@@ -48,14 +49,15 @@ export const NOSHOW_RULES = {
 
 /**
  * The week a league match is meant to be played. Week 1 starts when the league starts (the later
- * of its start date and when the host pressed Start); each week is 7 days. Playoff matches are
+ * of its start date and when the host pressed Start); each week is 7 days, and each minor week
+ * before a week pushes it back 7 days. Playoff matches are
  * played in their playoff week (playoff week 1 starts at events.playoffs_at, see playoffweeks.ts);
  * if both teams only become known late, they get at least 2 days from then. Playoff brackets drawn
  * before playoff weeks existed give each match the 7 days after both teams are known.
  * Tournaments have no window.
  */
 export function playWindow(
-  event: Pick<EventRow, "kind" | "starts_at" | "started_at" | "created_at" | "playoffs_at">,
+  event: Pick<EventRow, "kind" | "starts_at" | "started_at" | "created_at" | "playoffs_at"> & { minor_weeks?: string | null },
   match: Pick<MatchRow, "stage" | "week" | "round" | "ready_at">,
 ) {
   if (event.kind !== "league") return null;
@@ -67,8 +69,8 @@ export function playWindow(
     if (match.ready_at && match.ready_at > start) return { start: match.ready_at, end: Math.max(end, match.ready_at + 2 * DAY) };
     return { start, end };
   }
-  const anchor = Math.max(event.starts_at ?? 0, event.started_at ?? event.created_at);
-  const start = anchor + ((match.week ?? match.round) - 1) * WEEK;
+  // Minor weeks push later weeks back (see playoffweeks.ts).
+  const start = leagueWeekStart(event, match.week ?? match.round);
   return { start, end: start + WEEK };
 }
 

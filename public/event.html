@@ -97,6 +97,16 @@
         </form>
       </div>
 
+      <div class="card" id="minor-weeks-card" hidden>
+        <h2>Minor weeks</h2>
+        <p class="muted small">Give the league a week off so a minor tournament can be played between two league weeks. Every later week, and the playoffs, moves back 7 days. Teams are told, and agreed match times that no longer fit their week are cleared.</p>
+        <form id="minor-weeks-form" novalidate>
+          <div id="minor-weeks-rows" class="minor-weeks"></div>
+          <div class="row"><button type="submit">Save minor weeks</button></div>
+          <p class="error" role="alert"></p>
+        </form>
+      </div>
+
       <div class="card" id="checkin-settings-card" hidden>
         <h2>Start time and check-in</h2>
         <p class="muted small">Check-in opens before the start and closes at the start time. When you start the tournament, entries that haven't checked in are dropped before the seeds are drawn. Everyone signed up gets an alert when check-in opens, and again 5 minutes before it closes if they still haven't checked in.</p>
@@ -369,14 +379,28 @@
       return ids.find((id) => id === m.team1_id || id === m.team2_id) ?? null;
     }
 
-    /** " (Dec 14 – Dec 20)": the days of a league week in the viewer's time zone. Week 1 starts when the league starts. */
+    /** " (Dec 14 – Dec 20)": the days of a league week in the viewer's time zone. Week 1 starts when the league starts; minor weeks push later weeks back. */
     function weekDates(w) {
-      const e = data.event;
-      const anchor = Math.max(e.starts_at || 0, e.started_at || e.created_at);
-      const start = anchor + (w - 1) * 7 * 86400000;
-      const day = (ms) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-      return ` (${day(start)} – ${day(start + 7 * 86400000 - 60000)})`;
+      return ` (${weekRangeText(leagueWeekStart(data.event, w))})`;
     }
+    /** The minors played in the minor week after league week `after` (their start time is inside it). */
+    function minorsInWeek(after) {
+      const w = minorWeekWindow(data.event, after);
+      return (data.minors || []).filter((m) => m.starts_at && m.starts_at >= w.start && m.starts_at < w.end);
+    }
+    /** Minors shown together: a per-group set (one bracket per league group) is one entry. */
+    function minorSets(list) {
+      const sets = [];
+      for (const m of list) {
+        const key = m.minor_set || null;
+        const found = key && sets.find((x) => x.key === key);
+        if (found) found.items.push(m);
+        else sets.push({ key, items: [m] });
+      }
+      return sets;
+    }
+    /** "Spring Minor" from "Spring Minor - Group 1". */
+    const setName = (s) => s.items.length > 1 || s.items[0].minor_group ? s.items[0].name.replace(/ - Group \d+$/, "") : s.items[0].name;
 
     /** " (Jan 4 – Jan 10)": the days of a playoff week. Playoff week 1 starts after league play ends. "" until that's known. */
     function playoffWeekDates(w) {
@@ -421,11 +445,13 @@
         const rounds = [...new Set(matches.map((m) => m.round))];
         document.getElementById("matches-title").textContent = "Bracket";
         const game = event.game_mode
-          ? el("p", { class: "muted small game-note" }, event.best_of === 1 ? `Every match is one game: ${modeText(event)}.` : `Every match is best of ${event.best_of}: ${modeText(event)}.`) : null;
+          ? el("p", { class: "muted small game-note" }, (event.best_of === 1 ? `Every match is one game: ${modeText(event)}.` : `Every match is best of ${event.best_of}: ${modeText(event)}.`) +
+              (event.final_best_of && event.final_best_of !== event.best_of ? ` The final is best of ${event.final_best_of}: ${modeFor(event, event.final_best_of)}.` : "")) : null;
         const total = Math.max(...rounds);
         wrap.replaceChildren(game || "", el("div", { class: "bracket" },
           ...rounds.map((r) => el("div", { class: "round" },
-            el("h3", {}, roundName(r, total)),
+            el("h3", {}, roundName(r, total) + (r === total && event.final_best_of && event.final_best_of !== event.best_of
+              ? ` · Bo${event.final_best_of}${event.game_mode ? ` · ${modeFor(event, event.final_best_of)}` : ""}` : "")),
             ...matches.filter((m) => m.round === r).map(matchBox)))));
         return;
       }
@@ -437,20 +463,31 @@
       const pWeeks = playoffWeeks();
       const poMatches = data.matches.filter((m) => m.stage === "playoff" && !m.is_bye);
       const poWeeksOn = pWeeks.length && (!poMatches.length || poMatches.every((m) => m.week));
-      const values = [...weeks, ...(poWeeksOn ? pWeeks.map((w) => `p${w}`) : [])];
-      // Start on the first week that still has games to play (or the last week once all are played).
+      // Minor weeks sit between league weeks: "m3" is the minor week after week 3.
+      const mWeeks = minorWeeksOf(event).filter((b) => weeks.includes(b));
+      const values = [...weeks.flatMap((w) => mWeeks.includes(w) ? [w, `m${w}`] : [w]), ...(poWeeksOn ? pWeeks.map((w) => `p${w}`) : [])];
+      // Start on the minor week if it's on now, else the first week that still has games to play (or the last week once all are played).
+      const nowMinor = event.status === "in_progress" && event.phase !== "playoffs"
+        ? mWeeks.find((b) => { const mw = minorWeekWindow(event, b); return Date.now() >= mw.start && Date.now() < mw.end; }) : undefined;
       const current = event.phase === "playoffs" && poWeeksOn
         ? `p${pWeeks.find((w) => poMatches.some((m) => m.week === w && m.status === "pending")) ?? pWeeks[pWeeks.length - 1]}`
+        : nowMinor !== undefined ? `m${nowMinor}`
         : weeks.find((w) => matches.some((m) => weekOf(m) === w && m.status === "pending")) ?? weeks[weeks.length - 1];
       if (!values.map(String).includes(String(weekPick))) weekPick = current;
       if (groupPick === null) groupPick = myGroup() ?? "all";
       const isP = (v) => String(v).startsWith("p");
+      const isM = (v) => String(v).startsWith("m");
       picker("week-picker", values.map((w) => ({ value: w,
-        label: (isP(w) ? `Playoffs wk ${String(w).slice(1)}` : `Week ${w}`) + (String(w) === String(current) && event.status === "in_progress" ? " (now)" : "") })),
-        weekPick, (w) => { weekPick = isP(w) ? w : Number(w); renderMatches(); });
+        label: (isP(w) ? `Playoffs wk ${String(w).slice(1)}` : isM(w) ? "Minor week" : `Week ${w}`) + (String(w) === String(current) && event.status === "in_progress" ? " (now)" : "") })),
+        weekPick, (w) => { weekPick = isP(w) || isM(w) ? w : Number(w); renderMatches(); });
       if (isP(weekPick)) {
         document.getElementById("group-picker").hidden = true;
         wrap.replaceChildren(...renderPlayoffWeek(Number(String(weekPick).slice(1))));
+        return;
+      }
+      if (isM(weekPick)) {
+        document.getElementById("group-picker").hidden = true;
+        wrap.replaceChildren(...renderMinorWeek(Number(String(weekPick).slice(1))));
         return;
       }
       picker("group-picker", groups > 1 ? [{ value: "all", label: "All groups" },
@@ -468,6 +505,20 @@
             groups > 1 ? el("h3", {}, `Group ${g}`) : null,
             el("div", { class: "match-grid" }, ...games.map(matchBox)));
         }));
+    }
+
+    /** One minor week on the Schedule tab: no league matches, just the minor tournaments played in it. */
+    function renderMinorWeek(after) {
+      const w = minorWeekWindow(data.event, after);
+      const sets = minorSets(minorsInWeek(after));
+      const canAdd = data.viewer.is_owner && data.event.status !== "completed" && Date.now() < w.end;
+      return [
+        el("p", { class: "muted small" }, `Minor week (${weekRangeText(w.start)}): league play takes a break after week ${after}. Week ${after + 1} starts ${new Date(w.end).toLocaleDateString(undefined, { month: "short", day: "numeric" })}.`),
+        sets.length
+          ? el("ul", { class: "list" }, ...sets.map(minorSetItem))
+          : el("p", { class: "muted" }, "No minor tournament has been set for this week yet."),
+        canAdd ? el("a", { class: "button", href: `/tournaments?minor_of=${data.event.id}&minor_week=${after}` }, "Add a minor tournament this week") : null,
+      ];
     }
 
     /** Playoffs: the winners bracket, losers bracket and finals each on their own sub-tab. */
@@ -564,7 +615,7 @@
       document.getElementById("mine").replaceChildren(...mine.map((m) => el("div", {},
         el("div", { class: "muted small" }, event.kind === "tournament"
           ? (() => {
-              const bo = m.bracket === "GF" && event.final_best_of ? event.final_best_of : event.best_of;
+              const bo = (m.bracket === "GF" || m.label === "Final") && event.final_best_of ? event.final_best_of : event.best_of;
               return `${m.label ? `${m.label} · ` : ""}Best of ${bo}${event.game_mode ? ` · ${modeFor(event, bo)}` : ""}`;
             })()
           : m.stage === "playoff" ? (m.label || "Playoffs") + (playoffWeekOf(m) ? ` · Playoff week ${m.week}${playoffWeekDates(m.week)}` : "") : `Week ${m.week ?? m.round}${m.group_no && event.groups > 1 ? ` · Group ${m.group_no}` : ""}`),
@@ -596,6 +647,17 @@
           const pw = playoffWeeks();
           const nowWk = pw.find((w) => matches.some((m) => m.stage === "playoff" && m.week === w && m.status === "pending" && !m.is_bye));
           row("Playoffs", (nowWk ? `Playoff week ${nowWk} of ${pw.length} · ` : "") + (po.length ? `${po.length} match${po.length === 1 ? "" : "es"} to play` : "In progress"), ["playoffs", "See bracket"]);
+        }
+        // The next minor week (or the one on now): when it is and which minors are in it.
+        if (event.status === "in_progress" && event.phase !== "playoffs") {
+          const next = minorWeeksOf(event).find((b) => weeks.includes(b) && minorWeekWindow(event, b).end > Date.now());
+          if (next !== undefined) {
+            const mw = minorWeekWindow(event, next);
+            const sets = minorSets(minorsInWeek(next));
+            row("Minor week", `${Date.now() >= mw.start ? "On now" : weekRangeText(mw.start)} · after week ${next}` +
+              (sets.length ? ` · ${sets.map(setName).join(", ")}` : ""),
+              ["schedule", "Minor week", () => { weekPick = `m${next}`; renderMatches(); }]);
+          }
         }
         if (event.status !== "completed" && data.playoff_schedule && event.phase !== "playoffs") {
           const pw = playoffWeeks();
@@ -868,19 +930,51 @@
 
     }
 
+    /** One minor on the Minors tab (or a minor week): a single bracket, or a set of per-group brackets played at the same time. */
+    function minorSetItem(set) {
+      const { event, viewer } = data;
+      const m = set.items[0];
+      const grouped = set.items.length > 1 || !!m.minor_group;
+      const champ = (x) => x.champion_solo_id ? playerLink(x.champion_name) : [el("span", { class: "tag" }, x.champion_tag), el("a", { href: `/team?id=${x.champion_id}` }, x.champion_name)];
+      const statusOf = set.items.some((x) => x.status === "in_progress") ? "in_progress" : set.items.every((x) => x.status === "completed") ? "completed" : set.items.some((x) => x.status === "registration") ? "registration" : "in_progress";
+      const teams = set.items.reduce((n, x) => n + x.team_count, 0);
+      const bo = m.final_best_of && m.final_best_of !== m.best_of ? `best of ${m.best_of}, final best of ${m.final_best_of}` : `best of ${m.best_of}`;
+      const waiting = set.items.filter((x) => x.status === "registration");
+      return el("li", {},
+        el("div", {},
+          grouped ? el("strong", {}, setName(set)) : el("a", { href: `/event?id=${m.id}` }, el("strong", {}, m.name)),
+          el("span", { class: { registration: "pill open", in_progress: "pill live", completed: "pill" }[statusOf] },
+            statusOf === "registration" && m.minor_seeding ? "Not started" : EVENT_STATUS[statusOf]),
+          el("div", { class: "muted" }, [`${m.team_size}v${m.team_size}`, bo, `${teams} ${m.team_size === 1 ? "players" : "teams"}`,
+            grouped ? `one bracket per group (${set.items.length}), played at the same time` : null,
+            m.minor_seeding ? "counts for seeding: bonus points" : m.league_teams_only ? "just for fun, league teams only" : "just for fun, open to everyone", m.starts_at ? `starts ${formatDateTime(m.starts_at)}` : null].filter(Boolean).join(" · ")),
+          grouped
+            ? el("div", { class: "minor-groups" }, ...set.items.map((x) => el("a", { class: "button small secondary", href: `/event?id=${x.id}` },
+                `Group ${x.minor_group}`, x.champion_id ? " 🏆" : "")))
+            : null,
+          ...set.items.filter((x) => x.champion_id).map((x) => el("div", {}, "🏆 ", grouped ? el("span", { class: "muted" }, `Group ${x.minor_group}: `) : null, champ(x)))),
+        grouped
+          ? (viewer.is_owner && waiting.length && event.status !== "completed"
+              ? el("button", { type: "button", class: "small", onclick: () => {
+                  if (!confirm(`Start all ${waiting.length} group brackets of ${setName(set)} now?`)) return;
+                  act(async () => {
+                    const failed = [];
+                    for (const x of waiting) {
+                      try { await api(`/events/${x.id}/start`, { method: "POST" }); } catch (err) { failed.push(`Group ${x.minor_group}: ${err.message}`); }
+                    }
+                    if (failed.length) { await render(); throw new Error(`Some brackets didn't start. ${failed.join(" ")}`); }
+                  });
+                } }, `Start all ${waiting.length === set.items.length ? "" : `${waiting.length} `}brackets`)
+              : null)
+          : el("a", { class: "button small secondary", href: `/event?id=${m.id}` }, m.status === "registration" && !m.minor_seeding ? "View & sign up" : "View"));
+    }
+
     function renderMinors() {
       const { event, minors, viewer } = data;
       if (event.kind !== "league") return;
       document.getElementById("minors-help").textContent = "Tournaments the host runs inside this league. Their winners are listed with the league's champions." +
         (event.scoring === "points" && event.minor_bonus ? " Minors that count for seeding give bonus league points: 1st 15, 2nd 10, 3rd/4th 5." : "");
-      document.getElementById("minors").replaceChildren(...minors.map((m) => el("li", {},
-        el("div", {},
-          el("a", { href: `/event?id=${m.id}` }, el("strong", {}, m.name)),
-          el("span", { class: { registration: "pill open", in_progress: "pill live", completed: "pill" }[m.status] }, EVENT_STATUS[m.status]),
-          el("div", { class: "muted" }, [`${m.team_size}v${m.team_size}`, `best of ${m.best_of}`, `${m.team_count} ${m.team_size === 1 ? "players" : "teams"}`,
-            m.minor_seeding ? "counts for seeding: bonus points" : m.league_teams_only ? "just for fun, league teams only" : "just for fun, open to everyone", m.starts_at ? `starts ${formatDateTime(m.starts_at)}` : null].filter(Boolean).join(" · ")),
-          m.champion_id ? el("div", {}, "🏆 ", m.champion_solo_id ? playerLink(m.champion_name) : [el("span", { class: "tag" }, m.champion_tag), el("a", { href: `/team?id=${m.champion_id}` }, m.champion_name)]) : null),
-        el("a", { class: "button small secondary", href: `/event?id=${m.id}` }, m.status === "registration" ? "View & sign up" : "View"))));
+      document.getElementById("minors").replaceChildren(...minorSets(minors).map(minorSetItem));
       document.getElementById("minors-empty").hidden = minors.length > 0;
       const add = document.getElementById("add-minor");
       add.hidden = !viewer.is_owner || event.status === "completed";
@@ -993,6 +1087,7 @@
         event.groups > 1 ? `${event.groups} groups` : null,
         event.round_robins > 1 ? `teams play each other ${event.round_robins === 2 ? "twice" : `${event.round_robins} times`}` : null,
         event.weeks ? `${event.weeks} week${event.weeks === 1 ? "" : "s"} of league play` : null,
+        minorWeeksOf(event).length ? `minor week${minorWeeksOf(event).length === 1 ? "" : "s"} after week ${minorWeeksOf(event).join(" and ")}` : null,
         event.signup_approval && event.status === "registration" ? "host approves sign-ups" : null,
         event.playoff_format === "none" ? null : `${event.playoff_format === "double" ? "double" : "single"} elimination playoffs`,
         event.final_best_of && event.final_best_of !== event.best_of
@@ -1001,6 +1096,8 @@
         "double elimination",
         event.final_best_of ? `grand final best of ${event.final_best_of}${event.game_mode && event.final_best_of !== event.best_of ? ` (${modeFor(event, event.final_best_of)})` : ""}` : null,
         event.playoff_reset ? "bracket reset" : null,
+      ] : event.final_best_of && event.final_best_of !== event.best_of ? [
+        `final best of ${event.final_best_of}${event.game_mode ? ` (${modeFor(event, event.final_best_of)})` : ""}`,
       ] : [];
       document.getElementById("sub").textContent = [EVENT_KIND[event.kind], event.kind === "tournament" ? `${event.team_size}v${event.team_size}` : null, `best of ${event.best_of}`,
         event.kind === "tournament" ? modeText(event) : null, ...leagueBits,
@@ -1063,6 +1160,7 @@
       document.getElementById("casters-check").checked = !!event.casters_allowed;
       renderHostCheckin();
       renderPlayoffWeeksCard();
+      renderMinorWeeksCard();
       renderDiscord();
       // While check-in is coming up or open, keep the page fresh (other teams checking in, the countdown).
       clearTimeout(window.checkinTimer);
@@ -1101,6 +1199,42 @@
       }));
     }
     document.getElementById("playoff-weeks-default").addEventListener("click", () => renderPlayoffWeeksCard(true));
+
+    /** Host tools > Minor weeks: a switch after each league week that hasn't ended yet. */
+    function renderMinorWeeksCard() {
+      const { event, viewer, matches } = data;
+      const card = document.getElementById("minor-weeks-card");
+      const leagueWeeks = event.status === "registration" ? (event.weeks || 0)
+        : Math.max(0, ...matches.filter((m) => m.stage !== "playoff").map((m) => m.week ?? m.round));
+      card.hidden = !viewer.can_manage || event.kind !== "league" || event.status === "completed" || event.phase === "playoffs" || !leagueWeeks;
+      if (card.hidden) return;
+      const on = minorWeeksOf(event);
+      const started = event.status !== "registration";
+      document.getElementById("minor-weeks-rows").replaceChildren(...Array.from({ length: leagueWeeks }, (_, i) => {
+        const w = i + 1;
+        const win = minorWeekWindow(event, w);
+        // Once a minor week has started (or the week before it has ended), it's fixed.
+        const locked = started && win.start <= Date.now();
+        const games = minorsInWeek(w).length;
+        return el("label", { class: "check" + (locked ? " locked" : "") },
+          el("input", { type: "checkbox", name: "after", value: String(w), ...(on.includes(w) ? { checked: true } : {}), ...(locked ? { disabled: true } : {}) }),
+          ` After week ${w}`,
+          el("span", { class: "muted small" }, started ? ` · ${on.includes(w) ? "" : "would be "}${weekRangeText(win.start)}` : "",
+            games ? ` · ${games} minor bracket${games === 1 ? "" : "s"}` : "", locked ? " · already passed" : ""));
+      }));
+    }
+    const mwForm = document.getElementById("minor-weeks-form");
+    mwForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const err = mwForm.querySelector(".error");
+      err.textContent = "";
+      const weeks = [...mwForm.querySelectorAll("input[name=after]:checked")].map((x) => Number(x.value));
+      try {
+        const r = await api(`/events/${encodeURIComponent(eventId)}/minor-weeks`, { method: "POST", body: { weeks } });
+        await render();
+        alertBox("Minor weeks saved. The teams were told." + (r.cleared ? ` ${r.cleared} agreed match time${r.cleared === 1 ? " no longer fit its week and was" : "s no longer fit their week and were"} cleared.` : ""));
+      } catch (ex) { err.textContent = ex.message; }
+    });
     const pwForm = document.getElementById("playoff-weeks-form");
     pwForm.addEventListener("submit", async (e) => {
       e.preventDefault();

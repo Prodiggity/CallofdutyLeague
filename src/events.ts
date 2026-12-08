@@ -9,7 +9,7 @@ import type { AppEnv, User } from "./types";
 import { fail, readJson } from "./util";
 import { dependents, doubleElimination, finalMatch, resolvePlayoffs, singleElimination, srcToText } from "./playoffs";
 import type { PMatch, PlanMatch } from "./playoffs";
-import { checkPlayoffWeeks, playoffRounds, playoffStart, weekOfMatch } from "./playoffweeks";
+import { MAX_MINOR_WEEKS, PLAYOFF_WEEK, checkPlayoffWeeks, leagueWeekStart, minorWeekWindow, minorWeeksOf, playoffRounds, playoffStart, weekOfMatch } from "./playoffweeks";
 import type { PlayoffRound } from "./playoffweeks";
 import { GAME_MODES } from "./rules";
 import { vetoSummary } from "./veto";
@@ -93,6 +93,11 @@ export interface EventRow {
   /** League playoffs: the playoff week of each bracket round (JSON, see playoffweeks.ts), and when playoff week 1 starts (set when the bracket is drawn). */
   playoff_weeks: string | null;
   playoffs_at: number | null;
+  /** Leagues: JSON list of the weeks followed by a minor week (see playoffweeks.ts). */
+  minor_weeks: string | null;
+  /** Per-group minors: the league group this bracket is for, and the id of the set's first bracket. */
+  minor_group: number | null;
+  minor_set: number | null;
 }
 
 export interface MatchRow {
@@ -542,6 +547,13 @@ events.post("/events", requireUser, async (c) => {
     const f = String(body.playoff_format ?? "single");
     if (f !== "single" && f !== "double") return fail(c, 400, "Choose single or double elimination.");
     tourneyFormat = f;
+    // Single elimination: the final can be longer than the other rounds (e.g. Bo3 rounds, Bo5 final).
+    if (f === "single" && body.final_best_of !== undefined && body.final_best_of !== null && body.final_best_of !== "") {
+      const fb = Number(body.final_best_of);
+      if (!(BEST_OF.tournament as readonly number[]).includes(fb)) return fail(c, 400, "The final must be best of 1, 3, 5 or 7.");
+      if (shortOnly && fb > 3) return fail(c, 400, `In a ${teamSize}v${teamSize} tournament the final is best of 1 or best of 3.`);
+      if (fb !== bestOf) finalBestOf = fb;
+    }
     if (f === "double") {
       finalBestOf = Number(body.final_best_of ?? bestOf);
       if (!(BEST_OF.tournament as readonly number[]).includes(finalBestOf)) return fail(c, 400, "The grand final must be best of 1, 3, 5 or 7.");
@@ -594,50 +606,98 @@ events.post("/events", requireUser, async (c) => {
       return fail(c, 409, "A minor that counts for seeding can only be added during league play, once the league has started and before the playoffs.");
     if (teamSize !== 4) return fail(c, 400, "A minor that counts for seeding is 4v4, like the league.");
   }
+  // Per-group minors (Richard, 2026-12-08): a seeding minor in a league with groups can be split into
+  // one bracket per group, all played at the same time. Each group then gets the same bonus points.
+  const perGroup = !!(minorSeeding && parent && parent.groups > 1 && (body.per_group === true || body.per_group === 1 || body.per_group === "1"));
+  let groupCounts = new Map<number, number>();
+  if (perGroup && parent) {
+    const r = await c.env.DB.prepare("SELECT group_no, COUNT(*) AS n FROM event_teams WHERE event_id = ? GROUP BY group_no")
+      .bind(parent.id).all<{ group_no: number | null; n: number }>();
+    groupCounts = new Map(r.results.map((x) => [x.group_no ?? 1, x.n]));
+    for (let g = 1; g <= parent.groups; g++)
+      if ((groupCounts.get(g) ?? 0) < 2) return fail(c, 409, `Group ${g} has fewer than 2 teams, so it can't have its own bracket. Make one bracket for the whole league instead.`);
+  }
+  // Minor week: the league pauses for a week after league week N and the minor is played in it.
+  // Picking a week that isn't a minor week yet adds it (later weeks move back 7 days).
+  let minorWeek: number | null = null;
+  let newMinorWeeks: number[] | null = null;
+  if (parent && body.minor_week !== undefined && body.minor_week !== null && body.minor_week !== "") {
+    minorWeek = Number(body.minor_week);
+    const current = minorWeeksOf(parent);
+    const list = current.includes(minorWeek) ? current : [...current, minorWeek].sort((a, b) => a - b);
+    if (!current.includes(minorWeek)) {
+      const problem = await minorWeeksProblem(c.env.DB, parent, list);
+      if (problem) return fail(c, 400, problem);
+      newMinorWeeks = list;
+    }
+    const w = minorWeekWindow({ ...parent, minor_weeks: JSON.stringify(list) }, minorWeek);
+    if (!startsAt) return fail(c, 400, `Pick a start time inside the minor week after week ${minorWeek}.`);
+    if (startsAt < w.start || startsAt >= w.end) return fail(c, 400, `The start time must be inside the minor week after week ${minorWeek}.`);
+  }
   // Optionally a season of one of the host's series (or Season 1 of a new one). Checked last, since
   // a new series is created here.
   const inSeries = parent ? null : await seriesForNewEvent(c.env.DB, user, kind, body);
   if (typeof inSeries === "string") return fail(c, 400, inSeries);
 
-  const row = await c.env.DB.prepare(
-    `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
-                         groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode, checkin_minutes, series_id, series_season, parent_event_id, league_teams_only,
-                         scoring, minor_bonus, minor_seeding, round_robins, signup_approval, casters_allowed)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-  )
-    .bind(
-      kind, name, game, description, maxTeams, bestOf, startsAt, user.id, Date.now(),
-      league?.groups ?? 1, league?.weeks ?? null, league?.format ?? (tourneyFormat === "double" ? "double" : "none"), league?.wb ?? 0, league?.lb ?? 0,
-      league?.reset ?? tourneyReset, finalBestOf, teamSize, gameMode, checkinMinutes,
-      inSeries?.id ?? null, inSeries?.season ?? null,
-      parent?.id ?? null, parent && (minorSeeding || (body.league_teams_only !== false && body.league_teams_only !== 0)) ? 1 : 0,
-      scoring, minorBonus, minorSeeding ? 1 : 0, league?.robins ?? 1, signupApproval, castersAllowed,
+  const insertEvent = (eventName: string, group: number | null, set: number | null, teamCount: number) =>
+    c.env.DB.prepare(
+      `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
+                           groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode, checkin_minutes, series_id, series_season, parent_event_id, league_teams_only,
+                           scoring, minor_bonus, minor_seeding, round_robins, signup_approval, casters_allowed, minor_group, minor_set)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
     )
-    .first<{ id: number }>();
+      .bind(
+        kind, eventName, game, description, teamCount, bestOf, startsAt, user.id, Date.now(),
+        league?.groups ?? 1, league?.weeks ?? null, league?.format ?? (tourneyFormat === "double" ? "double" : "none"), league?.wb ?? 0, league?.lb ?? 0,
+        league?.reset ?? tourneyReset, finalBestOf, teamSize, gameMode, checkinMinutes,
+        inSeries?.id ?? null, inSeries?.season ?? null,
+        parent?.id ?? null, parent && (minorSeeding || (body.league_teams_only !== false && body.league_teams_only !== 0)) ? 1 : 0,
+        scoring, minorBonus, minorSeeding ? 1 : 0, league?.robins ?? 1, signupApproval, castersAllowed, group, set,
+      )
+      .first<{ id: number }>();
+
+  // One bracket per league group (Group 1 first; its id ties the set together), or a single event.
+  const made: { id: number; name: string; group: number | null }[] = [];
+  if (perGroup && parent) {
+    for (let g = 1; g <= parent.groups; g++) {
+      const groupName = `${name} - Group ${g}`;
+      const r = await insertEvent(groupName, g, made[0]?.id ?? null, groupCounts.get(g) ?? 0);
+      made.push({ id: r!.id, name: groupName, group: g });
+    }
+    await c.env.DB.prepare("UPDATE events SET minor_set = ? WHERE id = ?").bind(made[0].id, made[0].id).run();
+  } else {
+    const r = await insertEvent(name, null, null, maxTeams);
+    made.push({ id: r!.id, name, group: null });
+  }
+  const row = made[0];
+  if (newMinorWeeks && parent) await applyMinorWeeks(c.env.DB, parent, newMinorWeeks);
   if (minorSeeding && parent) {
-    // Every team in the league is entered (it plays with its active roster, like in the league).
-    await c.env.DB.prepare(
-      `INSERT INTO event_teams (event_id, team_id, registered_by, registered_at)
-       SELECT ?, team_id, ?, ? FROM event_teams WHERE event_id = ?`,
-    )
-      .bind(row!.id, user.id, Date.now(), parent.id)
-      .run();
-    const link = `/event?id=${row!.id}`;
-    const message = `Your team is entered in ${name}, a minor tournament in ${parent.name} that gives bonus league points (1st 15, 2nd 10, 3rd/4th 5).`;
-    const teamIds = await c.env.DB.prepare("SELECT team_id FROM event_teams WHERE event_id = ?").bind(parent.id).all<{ team_id: number }>();
-    await c.env.DB.batch([
-      c.env.DB.prepare(
-        `INSERT INTO notifications (user_id, event_id, message, link, created_at)
-         SELECT u, ?1, ?2, ?3, ?4 FROM (
-           SELECT t.owner_id AS u FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?5
-           UNION SELECT t.captain_id FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?5
-         ) WHERE u IS NOT NULL`,
-      ).bind(row!.id, message, link, Date.now(), parent.id),
-      ...teamIds.results.map((t) => teamAlert(c.env.DB, "signups_entries", t.team_id, row!.id, message, link)),
-    ]);
+    for (const m of made) {
+      // Every team in the league (or in this bracket's group) is entered. It plays with its active roster, like in the league.
+      await c.env.DB.prepare(
+        `INSERT INTO event_teams (event_id, team_id, registered_by, registered_at)
+         SELECT ?, team_id, ?, ? FROM event_teams WHERE event_id = ? AND (?5 IS NULL OR COALESCE(group_no, 1) = ?5)`,
+      )
+        .bind(m.id, user.id, Date.now(), parent.id, m.group)
+        .run();
+      const link = `/event?id=${m.id}`;
+      const message = `Your team is entered in ${m.name}, a minor tournament in ${parent.name} that gives bonus league points (1st 15, 2nd 10, 3rd/4th 5).` +
+        (m.group ? ` Each group plays its own bracket at the same time.` : "");
+      const teamIds = await c.env.DB.prepare("SELECT team_id FROM event_teams WHERE event_id = ?").bind(m.id).all<{ team_id: number }>();
+      await c.env.DB.batch([
+        c.env.DB.prepare(
+          `INSERT INTO notifications (user_id, event_id, message, link, created_at)
+           SELECT u, ?1, ?2, ?3, ?4 FROM (
+             SELECT t.owner_id AS u FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?1
+             UNION SELECT t.captain_id FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?1
+           ) WHERE u IS NOT NULL`,
+        ).bind(m.id, message, link, Date.now()),
+        ...teamIds.results.map((t) => teamAlert(c.env.DB, "signups_entries", t.team_id, m.id, message, link)),
+      ]);
+    }
   }
   // series_id lets the form put the logo on a series it just created, too.
-  return c.json({ event: { id: row!.id, series_id: inSeries?.id ?? null, new_series: !!inSeries && inSeries.season === 1 } }, 201);
+  return c.json({ event: { id: row.id, ids: made.map((m) => m.id), series_id: inSeries?.id ?? null, new_series: !!inSeries && inSeries.season === 1 } }, 201);
 });
 
 // ---- View an event: teams, matches, standings ----
@@ -1131,6 +1191,105 @@ events.post("/events/:id/playoff-weeks", requireUser, async (c) => {
   return c.json({ ok: true });
 });
 
+// ---- Minor weeks (Richard, 2026-12-08) ----
+// The league pauses for a week after league week N so a minor tournament fits between two league
+// weeks. Later weeks and the playoffs move back 7 days for each minor week before them.
+
+/** The last league week: the highest week of the schedule once the league has started, else the planned weeks. */
+async function leagueWeekCount(db: D1Database, event: EventRow) {
+  if (event.status === "registration") return event.weeks ?? 0;
+  const r = await db
+    .prepare("SELECT MAX(COALESCE(week, round)) AS w FROM matches WHERE event_id = ? AND COALESCE(stage, '') != 'playoff'")
+    .bind(event.id)
+    .first<{ w: number | null }>();
+  return r?.w ?? 0;
+}
+
+/** Why the league can't have these minor weeks, or null. A minor week can't be added or removed once it has started. */
+async function minorWeeksProblem(db: D1Database, event: EventRow, list: number[]) {
+  if (event.kind !== "league") return "Only leagues have minor weeks.";
+  if (event.status === "completed") return `${event.name} is finished.`;
+  if (event.phase === "playoffs") return "League play is over, so it can't take a minor week any more.";
+  if (list.length > MAX_MINOR_WEEKS) return `A league can have at most ${MAX_MINOR_WEEKS} minor weeks.`;
+  const last = await leagueWeekCount(db, event);
+  if (!last) return "Set how many weeks of league play there are first.";
+  for (const w of list)
+    if (!Number.isInteger(w) || w < 1 || w > last) return `A minor week goes after one of the league weeks (1 to ${last}).`;
+  if (new Set(list).size !== list.length) return "Each league week can be followed by only one minor week.";
+  if (event.status === "registration") return null;
+  const now = Date.now();
+  const before = minorWeeksOf(event);
+  const after = { ...event, minor_weeks: JSON.stringify(list) };
+  for (const w of list.filter((x) => !before.includes(x)))
+    if (minorWeekWindow(after, w).start <= now) return `Week ${w} has already ended, so a minor week can't go after it any more.`;
+  for (const w of before.filter((x) => !list.includes(x)))
+    if (minorWeekWindow(event, w).start <= now) return `The minor week after week ${w} has already started, so it can't be removed.`;
+  return null;
+}
+
+/**
+ * Saves the league's minor weeks. Agreed or proposed match times that no longer fall inside their
+ * (moved) week are cleared, and the league's team owners and captains are told.
+ */
+async function applyMinorWeeks(db: D1Database, event: EventRow, list: number[]) {
+  const before = minorWeeksOf(event);
+  const json = list.length ? JSON.stringify(list) : null;
+  await db.prepare("UPDATE events SET minor_weeks = ? WHERE id = ?").bind(json, event.id).run();
+  if (event.status !== "in_progress") return { cleared: 0 };
+  const after = { ...event, minor_weeks: json };
+  const timed = await db
+    .prepare(
+      `SELECT id, week, round, sched_at, sched_prop_at FROM matches
+        WHERE event_id = ? AND status = 'pending' AND COALESCE(stage, '') != 'playoff' AND (sched_at IS NOT NULL OR sched_prop_at IS NOT NULL)`,
+    )
+    .bind(event.id)
+    .all<{ id: number; week: number | null; round: number; sched_at: number | null; sched_prop_at: number | null }>();
+  const outside = timed.results.filter((m) => {
+    const start = leagueWeekStart(after, m.week ?? m.round);
+    const fits = (t: number | null) => t === null || (t >= start && t < start + PLAYOFF_WEEK);
+    return !fits(m.sched_at) || !fits(m.sched_prop_at);
+  });
+  const added = list.filter((w) => !before.includes(w));
+  const removed = before.filter((w) => !list.includes(w));
+  const what = [
+    ...added.map((w) => `takes a minor week after week ${w}, so week ${w + 1} and later move back a week`),
+    ...removed.map((w) => `no longer has a minor week after week ${w}, so week ${w + 1} and later move a week earlier`),
+  ].join("; ");
+  if (!what) return { cleared: 0 };
+  const message = `${event.name} ${what}.` + (outside.length ? ` Agreed match times that no longer fit their week were cleared: agree new ones on the match page.` : "");
+  const link = `/event?id=${event.id}#schedule`;
+  await db.batch([
+    ...(outside.length
+      ? [db.prepare("UPDATE matches SET sched_at = NULL, sched_prop_at = NULL, sched_prop_team = NULL WHERE id IN (SELECT value FROM json_each(?))")
+          .bind(JSON.stringify(outside.map((m) => m.id)))]
+      : []),
+    db.prepare(
+      `INSERT INTO notifications (user_id, event_id, message, link, created_at)
+       SELECT u, ?1, ?2, ?3, ?4 FROM (
+         SELECT t.owner_id AS u FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?1
+         UNION SELECT t.captain_id FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?1
+       ) WHERE u IS NOT NULL`,
+    ).bind(event.id, message, link, Date.now()),
+    eventAlert(db, "news_start", event.id, `**${event.name}** ${what}.`, link, false),
+  ]);
+  return { cleared: outside.length };
+}
+
+// The host sets the league's minor weeks (Host tools > Minor weeks).
+events.post("/events/:id/minor-weeks", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!(await canManage(c, user, event))) return fail(c, 403, "Only the host or an event admin can change this.");
+  const body = await readJson(c);
+  if (!Array.isArray(body.weeks)) return fail(c, 400, "Pick the weeks that are followed by a minor week.");
+  const list = [...(body.weeks as unknown[]).map(Number)].sort((a, b) => a - b);
+  const problem = await minorWeeksProblem(c.env.DB, event, list);
+  if (problem) return fail(c, 400, problem);
+  const { cleared } = await applyMinorWeeks(c.env.DB, event, list);
+  return c.json({ ok: true, minor_weeks: list, cleared });
+});
+
 type MatchInsert = Partial<Omit<MatchRow, "id" | "event_id">> & Pick<MatchRow, "round" | "slot">;
 
 /** One INSERT for any number of matches (the rows travel as a single JSON value). */
@@ -1222,6 +1381,7 @@ events.post("/events/:id/start", requireUser, async (c) => {
   if (checked) await dropUnchecked(db, event, checked.drop);
   await closePendingSignups(db, event);
 
+  const lastRound = Math.max(0, ...plan.map((m) => m.round));
   // Everything goes in as two statements (seeds, then matches) however big the league is.
   const seeds = seeded.map((team, i) => ({ team, seed: i + 1, group: groupOf[i] ?? null }));
   await db.batch([
@@ -1241,6 +1401,8 @@ events.post("/events/:id/start", requireUser, async (c) => {
         round: m.round, slot: m.slot, team1_id: m.team1, team2_id: m.team2, winner_id: m.winner,
         is_bye: m.is_bye ? 1 : 0, status: m.is_bye ? "completed" : "pending",
         stage: event.kind === "league" ? "group" : null, group_no: m.group_no ?? null, week: m.week ?? null,
+        // Single-elimination tournaments: the last round is the final (it can have its own length).
+        label: event.kind === "tournament" && m.round === lastRound ? "Final" : null,
       })),
     ),
   ]);
@@ -1288,7 +1450,9 @@ export async function loadMatch(c: Context<AppEnv>) {
 
 /** The series length for a match: the grand final (or a single-elimination playoff final) can be longer. */
 export function bestOfFor(event: Pick<EventRow, "best_of" | "final_best_of">, match: Pick<MatchRow, "stage" | "bracket" | "label">) {
-  const isFinal = match.stage === "playoff" && (match.bracket === "GF" || match.label === "Final");
+  // League playoff finals, double-elimination grand finals, and the last round of a single-elimination
+  // tournament (labelled "Final" when the bracket is drawn).
+  const isFinal = match.stage !== "group" && (match.bracket === "GF" || match.label === "Final");
   return isFinal && event.final_best_of ? event.final_best_of : event.best_of;
 }
 
@@ -1881,12 +2045,13 @@ export async function minorsOf(db: D1Database, leagueIds: number[]) {
   return (
     await db
       .prepare(
-        `SELECT e.id, e.name, e.status, e.parent_event_id, e.team_size, e.best_of, e.game_mode, e.starts_at, e.max_teams, e.league_teams_only, e.minor_seeding,
+        `SELECT e.id, e.name, e.status, e.parent_event_id, e.team_size, e.best_of, e.final_best_of, e.game_mode, e.starts_at, e.max_teams, e.league_teams_only, e.minor_seeding,
+                e.minor_group, e.minor_set,
                 (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
                 e.champion_id, COALESCE(cu.username, ct.name) AS champion_name, ct.tag AS champion_tag, ct.solo_user_id AS champion_solo_id
            FROM events e LEFT JOIN teams ct ON ct.id = e.champion_id LEFT JOIN users cu ON cu.id = ct.solo_user_id
           WHERE e.parent_event_id IN (SELECT value FROM json_each(?))
-          ORDER BY COALESCE(e.starts_at, e.created_at)`,
+          ORDER BY COALESCE(e.starts_at, e.created_at), COALESCE(e.minor_set, e.id), e.minor_group`,
       )
       .bind(JSON.stringify(leagueIds))
       .all()
