@@ -855,11 +855,24 @@ export function markLiveCasts(db: D1Database, logins: string[], now: number) {
 
 // ---- "🔴 LIVE NOW" alert (called from syncTwitch) ----
 
+/** The live alert only goes out from this long before the scheduled time... */
+const LIVE_ALERT_BEFORE = 30 * MINUTE;
+/** ...until this long after it. */
+const LIVE_ALERT_AFTER = 2 * HOUR;
+
+/**
+ * Around the scheduled time: the match's agreed time (or the cast's own time), or for a tournament match
+ * with neither, when it became ready to play. No time at all = no alert.
+ */
+function nearStart(r: CastRow, now: number) {
+  const t = startOf(r) ?? (r.match_id && r.event_kind === "tournament" ? r.ready_at : null);
+  return t !== null && now >= t - LIVE_ALERT_BEFORE && now <= t + LIVE_ALERT_AFTER;
+}
+
 /**
  * After a Twitch check: one alert per cast the first time its stream is seen live. Only casts a caster has
- * accepted (or been put on) count: a "Caster wanted" cast with nobody on it never sends one. The cast must
- * also be close to its start time (the same window the Watch page uses to show it as live), so a caster
- * streaming something else days before doesn't set it off. YouTube/Kick links can't be checked, so they
+ * accepted (or been put on) count: a "Caster wanted" cast with nobody on it never sends one. It must also
+ * be around the scheduled time (nearStart), so a caster streaming something else doesn't set it off. YouTube/Kick links can't be checked, so they
  * don't get the alert.
  */
 export async function sendLiveCastAlerts(db: D1Database, logins: string[], now: number) {
@@ -875,7 +888,7 @@ export async function sendLiveCastAlerts(db: D1Database, logins: string[], now: 
   const live = new Set(logins.map((l) => l.toLowerCase()));
   for (const r of rows) {
     const on = casters.get(r.id) ?? [];
-    if (!on.length || !inWindow(r, now)) continue;
+    if (!on.length || !nearStart(r, now)) continue;
     const channel = (r.channel ?? on[0].twitch)?.toLowerCase();
     if (!channel || !live.has(channel)) continue;
     // Claim it first, so two checks running at once can't both send it.
