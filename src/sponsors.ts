@@ -57,7 +57,6 @@ sponsors.get("/sponsors", async (c) => {
 });
 
 // ---- "Become a sponsor" applications (anyone can send one; rate limited per IP in index.ts) ----
-export const MAX_SPONSOR_OFFER = 2000;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_LOGO_BYTES = 300 * 1024;
 const MAX_PENDING_APPLICATIONS = 200;
@@ -70,9 +69,6 @@ sponsors.post("/sponsor-applications", async (c) => {
   if (name.length > MAX_SPONSOR_NAME) return fail(c, 400, `Names can be at most ${MAX_SPONSOR_NAME} characters.`);
   const link = cleanSponsorUrl(body.url);
   if ("error" in link) return fail(c, 400, link.error);
-  const offer = String(body.offer ?? "").replace(/\r\n?/g, "\n").trim();
-  if (!offer) return fail(c, 400, "Tell us what you'd like to offer as a sponsor.");
-  if (offer.length > MAX_SPONSOR_OFFER) return fail(c, 400, `Please keep what you offer to ${MAX_SPONSOR_OFFER} characters.`);
   const email = String(body.email ?? "").trim().toLowerCase();
   if (!EMAIL_RE.test(email) || email.length > 254) return fail(c, 400, "Enter an email address we can reach you at.");
   const discord = cleanText(body.discord).slice(0, 40);
@@ -97,10 +93,11 @@ sponsors.post("/sponsor-applications", async (c) => {
   await db.batch([
     db
       .prepare(
+        // offer column kept (NOT NULL) so old applications survive; the form no longer asks for it.
         `INSERT INTO sponsor_applications (name, url, offer, contact_email, discord, logo_type, logo_data, user_id, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .bind(name, link.url, offer, email, discord, logoType, logoData, c.get("user")?.id ?? null, now),
+      .bind(name, link.url, "", email, discord, logoType, logoData, c.get("user")?.id ?? null, now),
     // Let every site admin know (dashboard notification).
     notifyStaff(db, "sponsors", `New sponsor application from ${name}.`, "/sponsors?tab=manage", now),
   ]);
@@ -164,7 +161,7 @@ adminSponsors.put("/sponsors/order", async (c) => {
 // ---- Applications ----
 adminSponsors.get("/sponsor-applications", async (c) => {
   const rows = await c.env.DB.prepare(
-    `SELECT a.id, a.name, a.url, a.offer, a.contact_email, a.discord, a.logo_type IS NOT NULL AS has_logo, a.created_at, u.username
+    `SELECT a.id, a.name, a.url, a.contact_email, a.discord, a.logo_type IS NOT NULL AS has_logo, a.created_at, u.username
        FROM sponsor_applications a LEFT JOIN users u ON u.id = a.user_id
       ORDER BY a.created_at`,
   ).all();
