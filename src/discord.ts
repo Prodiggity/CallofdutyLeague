@@ -26,6 +26,7 @@ const DISCORD = "https://discord.com/api/v10";
 const api = (env: Env) => (env.DISCORD_API ?? DISCORD).replace(/\/$/, "");
 const BRAND = "Crowned Arena";
 const COLOR = 0xf5a623;
+const LIVE_COLOR = 0xe91916;
 /** Alerts older than this aren't sent any more (e.g. after Discord was down for a while). */
 const STALE_MS = 2 * 60 * 60_000;
 
@@ -284,12 +285,20 @@ async function siteOrigin(env: Env, fromRequest?: string) {
   return (knownOrigin = r?.value ?? "");
 }
 
+/** A site path made into a full link (alerts can also carry a full https link, like a Twitch stream). */
+function fullUrl(link: string, origin: string) {
+  if (/^https:\/\//.test(link)) return link;
+  return link && origin ? `${origin}${link}` : "";
+}
+
 function embed(message: string, link: string, origin: string) {
-  const url = link && origin ? `${origin}${link}` : undefined;
+  const url = fullUrl(link, origin) || undefined;
+  // "🔴 LIVE NOW" alerts are red so they stand out from the gold ones.
+  const live = message.startsWith("🔴");
   return {
-    color: COLOR,
+    color: live ? LIVE_COLOR : COLOR,
     description: message,
-    ...(url ? { url, title: link.startsWith("/match") || link.startsWith("/8s-match") ? "Open the match" : link.startsWith("/event") ? "Open the event" : link.startsWith("/team") ? "Open the team" : link.startsWith("/inbox") ? "Open the chat" : "Open on the site" } : {}),
+    ...(url ? { url, title: /^https:\/\/(www\.)?twitch\.tv\//.test(link) ? "🔴 Watch live on Twitch" : link.startsWith("/match") || link.startsWith("/8s-match") ? "Open the match" : link.startsWith("/event") ? "Open the event" : link.startsWith("/team") ? "Open the team" : link.startsWith("/inbox") ? "Open the chat" : "Open on the site" } : {}),
     footer: { text: BRAND },
   };
 }
@@ -330,7 +339,7 @@ export async function sendChannel(env: Env, channel: string, message: string, li
   if (!sent.ok && sent.status === 403) {
     // The bot can often send messages but not "Embed Links" (servers that added it with the first
     // invite link never got that one). Send the same alert as plain text instead.
-    const full = link && origin ? `${origin}${link}` : "";
+    const full = fullUrl(link, origin);
     const text = [ping, message, full ? `<${full}>` : ""].filter(Boolean).join("\n").slice(0, 2000);
     sent = await post(url, { content: text, allowed_mentions: allowed }, auth);
   }

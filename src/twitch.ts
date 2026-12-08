@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { AppEnv, Env } from "./types";
 import { isBanned } from "./auth";
 import { fail, readJson } from "./util";
-import { castChannels, markLiveCasts } from "./casts";
+import { castChannels, markLiveCasts, sendLiveCastAlerts } from "./casts";
 
 // Twitch streams: players add their Twitch name under Settings > Public profile (profiles link to it, with a
 // LIVE badge while live, but don't embed it). Each week the home page features one stream, picked at
@@ -154,6 +154,7 @@ export async function syncTwitch(env: Env, now = Date.now()) {
       stmts.push(db.prepare("UPDATE twitch_state SET manual_live_at = ?, manual_title = ?, manual_game = ? WHERE id = 1").bind(now, m.title.slice(0, 200) || null, m.game.slice(0, 80) || null));
     stmts.push(db.prepare("UPDATE twitch_state SET checked_at = ?, live_count = ?, last_error = NULL WHERE id = 1").bind(now, live.length));
     await db.batch(stmts);
+    await sendLiveCastAlerts(db, live.map((s) => s.login), now);
     await pickFeatured(env, now);
     return { enabled: true as const, checked: channels.length, live: live.length };
   } catch (e) {
