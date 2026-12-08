@@ -681,7 +681,9 @@ casts.post("/casts/:id/claim", wrap(async (c) => {
   // The host (and whoever asked for a caster) and other casters hear about it; when it was waiting for a caster, the teams do too.
   const others = (await db.prepare("SELECT user_id FROM cast_casters WHERE cast_id = ?").bind(cast.id).all<{ user_id: number }>()).results.map((r) => r.user_id);
   stmts.push(notify(db, [event.organizer_id, ...(cast.created_by ? [cast.created_by] : []), ...others].filter((id) => id !== user.id), event.id, `🎙 ${user.username} is casting ${name}.`, link, now));
-  if (match && count === 0) stmts.push(notifyTeams(db, event, match, `🎙 ${name} will be cast live by ${user.username}.`, link, now, [user.id, event.organizer_id]));
+  // Whoever asked for the caster already got "... is casting ..." above, so they don't get this one too.
+  if (match && count === 0)
+    stmts.push(notifyTeams(db, event, match, `🎙 ${name} will be cast live by ${user.username}.`, link, now, [user.id, event.organizer_id, ...(cast.created_by ? [cast.created_by] : [])]));
   if (count === 0) stmts.push(eventAlert(db, "news_casts", event.id, `🎙 **${name}** will be cast live by ${user.username}.`, link, false));
   await db.batch(stmts);
   return c.json({ ok: true });
@@ -773,7 +775,7 @@ casts.patch("/casts/:id", wrap(async (c) => {
   if ("stream" in body) {
     const s = parseStream(body.stream);
     if (typeof s === "string") throw new CastError(400, s);
-    sets.push("channel = ?", "stream_url = ?", "live_at = NULL");
+    sets.push("channel = ?", "stream_url = ?", "live_at = NULL", "live_alerted_at = NULL");
     binds.push(s.channel, s.stream_url);
   }
   if ("starts_at" in body) {
@@ -849,4 +851,70 @@ export function markLiveCasts(db: D1Database, logins: string[], now: number) {
   return db
     .prepare("UPDATE casts SET live_at = ? WHERE channel IS NOT NULL AND lower(channel) IN (SELECT value FROM json_each(?))")
     .bind(now, JSON.stringify(logins));
+}
+
+// ---- "🔴 LIVE NOW" alert (called from syncTwitch) ----
+
+/** The live alert only goes out from this long before the scheduled time... */
+const LIVE_ALERT_BEFORE = 30 * MINUTE;
+/** ...until this long after it. */
+const LIVE_ALERT_AFTER = 2 * HOUR;
+
+/**
+ * Around the scheduled time: the match's agreed time (or the cast's own time), or for a tournament match
+ * with neither, when it became ready to play. No time at all = no alert.
+ */
+function nearStart(r: CastRow, now: number) {
+  const t = startOf(r) ?? (r.match_id && r.event_kind === "tournament" ? r.ready_at : null);
+  return t !== null && now >= t - LIVE_ALERT_BEFORE && now <= t + LIVE_ALERT_AFTER;
+}
+
+/**
+ * After a Twitch check: one alert per cast the first time its stream is seen live. Only casts a caster has
+ * accepted (or been put on) count: a "Caster wanted" cast with nobody on it never sends one. It must also
+ * be around the scheduled time (nearStart), so a caster streaming something else doesn't set it off. YouTube/Kick links can't be checked, so they
+ * don't get the alert.
+ */
+export async function sendLiveCastAlerts(db: D1Database, logins: string[], now: number) {
+  if (!logins.length) return;
+  const rows = (
+    await db
+      .prepare(`${CAST_SELECT} WHERE c.live_alerted_at IS NULL AND c.stream_url IS NULL AND e.status != 'completed'
+                  AND (c.match_id IS NULL OR (m.status = 'pending' AND m.is_bye = 0))`)
+      .all<CastRow>()
+  ).results;
+  if (!rows.length) return;
+  const casters = await castersFor(db, rows.map((r) => r.id), now);
+  const live = new Set(logins.map((l) => l.toLowerCase()));
+  for (const r of rows) {
+    const on = casters.get(r.id) ?? [];
+    if (!on.length || !nearStart(r, now)) continue;
+    const channel = (r.channel ?? on[0].twitch)?.toLowerCase();
+    if (!channel || !live.has(channel)) continue;
+    // Claim it first, so two checks running at once can't both send it.
+    const claim = await db.prepare("UPDATE casts SET live_alerted_at = ? WHERE id = ? AND live_alerted_at IS NULL").bind(now, r.id).run();
+    if (!claim.meta.changes) continue;
+    const event = { id: r.event_id, name: r.event_name, kind: r.event_kind } as EventRow;
+    const match = r.match_id ? ({ id: r.match_id, team1_id: r.team1_id, team2_id: r.team2_id, stage: r.stage, label: r.label, week: r.week, round: r.round } as MatchRow) : null;
+    const name = await castName(db, event, match, r.title);
+    const by = on.map((x) => x.username).join(" and ");
+    const link = castLink(event, match);
+    const casterIds = JSON.stringify(on.map((x) => x.id));
+    await db.batch([
+      // The host, the event admins and both teams' players (casters don't need telling).
+      db
+        .prepare(
+          `INSERT INTO notifications (user_id, event_id, message, link, created_at)
+           SELECT u, ?1, ?2, ?3, ?4 FROM (
+             SELECT organizer_id AS u FROM events WHERE id = ?1
+             UNION SELECT user_id FROM event_admins WHERE event_id = ?1
+             UNION SELECT user_id FROM team_members WHERE team_id IN (?5, ?6)
+             UNION SELECT solo_user_id FROM teams WHERE id IN (?5, ?6)
+           ) WHERE u IS NOT NULL AND u NOT IN (SELECT value FROM json_each(?7))`,
+        )
+        .bind(r.event_id, `🔴 LIVE NOW: ${name} is being cast by ${by}. Tap Open to watch.`, link, now, r.team1_id ?? 0, r.team2_id ?? 0, casterIds),
+      // The event's Discord channel (Casts alerts) links straight to the stream.
+      eventAlert(db, "news_casts", r.event_id, `🔴 **LIVE NOW: ${name}** is being cast by ${by}.`, `https://twitch.tv/${channel}`, false),
+    ]);
+  }
 }
