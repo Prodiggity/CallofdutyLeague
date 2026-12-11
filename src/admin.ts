@@ -9,6 +9,7 @@ import { adminBanners } from "./banners";
 import { adminSitePages } from "./sitepages";
 import { adminApply } from "./apply";
 import { adminTwitch } from "./twitch";
+import { adminSiteDiscord, siteAlert } from "./sitediscord";
 import type { AppEnv, User } from "./types";
 import { adminRules } from "./rules";
 import { fail, readJson } from "./util";
@@ -52,6 +53,7 @@ function routeNeeds(method: string, path: string): Perm[] | "owner" | "admin" {
   if (p.startsWith("/contact-messages")) return ["contact"];
   if (p.startsWith("/applications")) return ["applications"];
   if (p.startsWith("/twitch")) return ["twitch"];
+  if (p.startsWith("/site-discord")) return ["site_discord"];
   return "admin";
 }
 
@@ -76,6 +78,7 @@ admin.route("/", adminSitePages);
 admin.route("/", adminApply);
 // Twitch: this week's featured stream.
 admin.route("/", adminTwitch);
+admin.route("/", adminSiteDiscord);
 // Permissions tab: which admin powers each Staff role has (owner only).
 admin.route("/", adminPermissions);
 
@@ -205,6 +208,8 @@ admin.post("/users/:id/ban", async (c) => {
   await db.batch([
     db.prepare("UPDATE users SET banned_until = ?, ban_reason = ? WHERE id = ?").bind(until, reason || null, t.id),
     db.prepare("INSERT INTO notifications (user_id, message, link, created_at) VALUES (?, ?, ?, ?)").bind(t.id, message, "/dashboard", Date.now()),
+    // Banned players drop off Free Agents, so their free agent post in the site's Discord is marked no longer looking.
+    siteAlert(db, "freeagents", t.id, "off"),
   ]);
   return c.json({ ok: true, banned_until: until });
 });

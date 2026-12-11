@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { banLength, isBanned, requireUser } from "./auth";
 import type { AppEnv } from "./types";
 import { fail, readJson } from "./util";
+import { siteAlert } from "./sitediscord";
 
 // Scrim Finder (/scrims): a team owner or captain posts a scrim with a time and a mode, and another
 // team's owner or captain accepts it. Accepting notifies the poster and takes the scrim off the list.
@@ -100,6 +101,8 @@ scrims.post("/scrims", requireUser, async (c) => {
   )
     .bind(team.id, user.id, Math.round(startsAt), timeZone, mode, Date.now())
     .first<{ id: number }>();
+  // Also posted in the site's Discord server (#scrim-finder), if it's set up.
+  await siteAlert(c.env.DB, "scrims", row!.id, "new").run();
   return c.json({ ok: true, id: row!.id }, 201);
 });
 
@@ -113,7 +116,8 @@ scrims.post("/scrims/:id/cancel", requireUser, async (c) => {
   if (!scrim || scrim.status !== "open") return fail(c, 404, "That scrim is no longer open.");
   if (!(await teamsILead(c.env.DB, user.id)).some((t) => t.id === scrim.team_id))
     return fail(c, 403, "Only the posting team's owner or captain can cancel this scrim.");
-  await c.env.DB.prepare("UPDATE scrims SET status = 'cancelled' WHERE id = ? AND status = 'open'").bind(scrim.id).run();
+  const r = await c.env.DB.prepare("UPDATE scrims SET status = 'cancelled' WHERE id = ? AND status = 'open'").bind(scrim.id).run();
+  if (r.meta.changes) await siteAlert(c.env.DB, "scrims", scrim.id, "cancelled").run();
   return c.json({ ok: true });
 });
 
@@ -139,9 +143,10 @@ scrims.post("/scrims/:id/accept", requireUser, async (c) => {
   const poster = await db.prepare("SELECT name, tag FROM teams WHERE id = ?").bind(scrim.team_id).first<{ name: string; tag: string }>();
   const modeName = scrim.mode === "all" ? "Hardpoint, Search and Destroy and Hijacked" : SCRIM_MODES[scrim.mode];
   const message = `[${team.tag}] ${team.name} (${user.username}) accepted your ${modeName} scrim for ${poster?.name ?? "your team"} on ${whenIn(scrim.starts_at, scrim.time_zone)}.`;
-  await db
-    .prepare("INSERT INTO notifications (user_id, message, link, created_at) VALUES (?, ?, ?, ?)")
-    .bind(scrim.created_by, message, `/team?id=${team.id}`, now)
-    .run();
+  await db.batch([
+    db.prepare("INSERT INTO notifications (user_id, message, link, created_at) VALUES (?, ?, ?, ?)").bind(scrim.created_by, message, `/team?id=${team.id}`, now),
+    // The scrim's Discord post is marked taken.
+    siteAlert(db, "scrims", scrim.id, "taken"),
+  ]);
   return c.json({ ok: true, opponent: poster, starts_at: scrim.starts_at, mode: scrim.mode });
 });

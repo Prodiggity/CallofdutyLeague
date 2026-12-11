@@ -23,6 +23,7 @@ export const PERMISSIONS = [
   { key: "banners", group: "Site", label: "Manage home page banners", hint: "Add, change, reorder and remove the picture banners beside the home page." },
   { key: "site_menu", group: "Site", label: "Set the league tab in the top menu", hint: "" },
   { key: "twitch", group: "Site", label: "Pick the featured Twitch stream", hint: "" },
+  { key: "site_discord", group: "Site", label: "Set up the site's Discord posts", hint: "The channels for new scrims, free agents and sponsors in the site's Discord server, and the pinned sponsor list." },
   { key: "eights", group: "Site", label: "Run 8s", hint: "Settle disputed 8s scores, cancel 8s matches, clear 8s penalties, open or close the queue and set the 8s Discord channel." },
 ] as const;
 

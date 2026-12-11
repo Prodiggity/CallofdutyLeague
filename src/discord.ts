@@ -4,6 +4,7 @@ import type { Context } from "hono";
 import { randomToken } from "./crypto";
 import type { AppEnv, Env } from "./types";
 import { fail, readJson } from "./util";
+import { sendSitePost } from "./sitediscord";
 
 // Discord alerts.
 //
@@ -23,12 +24,12 @@ import { fail, readJson } from "./util";
 export const discord = new Hono<AppEnv>();
 
 const DISCORD = "https://discord.com/api/v10";
-const api = (env: Env) => (env.DISCORD_API ?? DISCORD).replace(/\/$/, "");
-const BRAND = "Crowned Arena";
-const COLOR = 0xf5a623;
+export const api = (env: Env) => (env.DISCORD_API ?? DISCORD).replace(/\/$/, "");
+export const BRAND = "Crowned Arena";
+export const COLOR = 0xf5a623;
 const LIVE_COLOR = 0xe91916;
 /** Alerts older than this aren't sent any more (e.g. after Discord was down for a while). */
-const STALE_MS = 2 * 60 * 60_000;
+export const STALE_MS = 2 * 60 * 60_000;
 
 // https://discord.com/api/webhooks/<id>/<token> (also discordapp.com, ptb./canary., and /api/v10/).
 const WEBHOOK_RE = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/(\d{15,25})\/([A-Za-z0-9_-]{20,200})\/?$/;
@@ -45,8 +46,6 @@ const webhookUrl = (env: Env, hook: string) => `${api(env)}/webhooks/${hook}?wai
 
 // ---- Alert types: each can go to the main channel, its own channel, or be off ----
 
-// Each type can be split further: a sub-alert (key "<type>_<sub>", e.g. "matches_ready") can go to
-// its own channel or be off. A sub-alert that isn't set follows its type, which follows the main channel.
 // Each type can be split further: a sub-alert (key "<type>_<sub>", e.g. "matches_ready") can go to
 // its own channel or be off. A sub-alert that isn't set follows its type, which follows the main channel.
 export const ALERT_TYPES = {
@@ -93,6 +92,12 @@ export const ALERT_TYPES = {
       { key: "disputes", label: "Disputes" },
     ] },
   ],
+  // The site's own Discord server (Admin > Site settings > Discord, src/sitediscord.ts).
+  site: [
+    { key: "scrims", label: "Scrim Finder", hint: "New scrims, marked taken or cancelled later", subs: [] },
+    { key: "freeagents", label: "Free agents", hint: "Players who switch on Looking for team (once a day at most)", subs: [] },
+    { key: "sponsors", label: "Sponsors", hint: "New sponsors with their logo, and the pinned sponsor list", subs: [] },
+  ],
   // A player's own alert channel (Settings > Discord). Sorted by playerAlertType().
   player: [
     { key: "matches", label: "Matches", hint: "Match ready, times, scores, disputes, no-shows, check-in, 8s", subs: [
@@ -133,6 +138,7 @@ export type TeamAlertType = RouteKey<"team">;
 export type EventAlertType = RouteKey<"event">;
 export type EightsAlertType = RouteKey<"eights">;
 export type PlayerAlertType = RouteKey<"player">;
+export type SiteAlertType = RouteKey<"site">;
 
 /** The main type of a route key: "matches_ready" -> "matches". */
 export const parentType = (type: string) => type.split("_")[0];
@@ -271,7 +277,7 @@ export function messageAlert(db: D1Database, conv: { id: number; kind: string; u
 let knownOrigin: string | null = null;
 
 /** The site's address for links. Remembered from requests so the cron can use it too. */
-async function siteOrigin(env: Env, fromRequest?: string) {
+export async function siteOrigin(env: Env, fromRequest?: string) {
   if (env.SITE_URL) return env.SITE_URL.replace(/\/$/, "");
   if (fromRequest && fromRequest !== knownOrigin && /^https:\/\//.test(fromRequest)) {
     knownOrigin = fromRequest;
@@ -303,9 +309,9 @@ function embed(message: string, link: string, origin: string) {
   };
 }
 
-type Sent = { ok: true } | { ok: false; retry: boolean; gone: boolean; status: number };
+export type Sent = { ok: true } | { ok: false; retry: boolean; gone: boolean; status: number };
 
-async function post(url: string, body: unknown, auth?: string): Promise<Sent> {
+export async function post(url: string, body: unknown, auth?: string): Promise<Sent> {
   try {
     const res = await fetch(url, {
       method: "POST",
@@ -412,7 +418,7 @@ async function officialMentions(db: D1Database, eventId: number) {
   return r.results.map((x) => x.discord_id);
 }
 
-type OutboxRow = { id: number; kind: "team" | "event" | "user" | "eights"; target_id: number; event_id: number | null; message: string; link: string; mention: number; alert_type: string | null; created_at: number; tries: number };
+type OutboxRow = { id: number; kind: "team" | "event" | "user" | "eights" | "site"; target_id: number; event_id: number | null; message: string; link: string; mention: number; alert_type: string | null; created_at: number; tries: number };
 
 async function flushOutbox(env: Env, origin: string) {
   const db = env.DB;
@@ -426,10 +432,16 @@ async function flushOutbox(env: Env, origin: string) {
     .bind(now)
     .all<OutboxRow>();
   const retry: number[] = [];
+  const wait: number[] = [];
   for (const row of rows.results.sort((a, b) => a.id - b.id)) {
     if (now - row.created_at > STALE_MS) continue;
     let sent: Sent;
-    if (row.kind === "user") {
+    if (row.kind === "site") {
+      // The site's own server (src/sitediscord.ts). "wait" = not ready yet (a new sponsor's logo is still uploading).
+      const r = await sendSitePost(env, row, origin);
+      if (r === "wait") { wait.push(row.id); continue; }
+      sent = r;
+    } else if (row.kind === "user") {
       const u = await db
         .prepare("SELECT id, discord_id, discord_channel FROM users WHERE id = ? AND discord_id IS NOT NULL AND discord_dm = 1")
         .bind(row.target_id)
@@ -470,6 +482,8 @@ async function flushOutbox(env: Env, origin: string) {
   }
   if (retry.length)
     await db.prepare("UPDATE discord_outbox SET claimed_at = NULL WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(retry)).run();
+  if (wait.length)
+    await db.prepare("UPDATE discord_outbox SET claimed_at = NULL, tries = tries - 1 WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(wait)).run();
   // Keep the table small.
   await db.prepare("DELETE FROM discord_outbox WHERE claimed_at IS NOT NULL AND claimed_at < ?").bind(now - 24 * 60 * 60_000).run();
 }
@@ -490,7 +504,7 @@ async function webhookGone(db: D1Database, kind: "team" | "event", id: number, h
 }
 
 /** "Match alerts" for a type, "match alerts (match ready)" style for a sub-alert. */
-function typeLabel(kind: RouteKind, type: string) {
+export function typeLabel(kind: RouteKind, type: string) {
   const [p, sub] = type.split("_");
   const t = (ALERT_TYPES[kind] as readonly { key: string; label: string; subs: readonly { key: string; label: string }[] }[]).find((x) => x.key === p);
   if (!t) return type;
@@ -502,13 +516,15 @@ function typeLabel(kind: RouteKind, type: string) {
  * Changes one type's route. value null = back to the main channel. With onlyIf, it only changes
  * if the route is still that (so a channel picked again meanwhile isn't undone). Returns whether it changed.
  */
-async function setRoute(db: D1Database, kind: RouteKind, id: number, type: string, value: string | null, onlyIf?: string) {
-  if (kind === "eights") {
-    const row = await db.prepare("SELECT value FROM app_state WHERE key = 'eights_routes'").first<{ value: string }>();
+export async function setRoute(db: D1Database, kind: RouteKind, id: number, type: string, value: string | null, onlyIf?: string) {
+  if (kind === "eights" || kind === "site") {
+    // Site-wide settings live in app_state.
+    const stateKey = kind === "eights" ? "eights_routes" : "site_discord_routes";
+    const row = await db.prepare("SELECT value FROM app_state WHERE key = ?").bind(stateKey).first<{ value: string }>();
     const routes = parseRoutes(row?.value);
     if (onlyIf !== undefined && routes[type] !== onlyIf) return false;
     if (value === null) delete routes[type]; else routes[type] = value;
-    await db.prepare("INSERT INTO app_state (key, value) VALUES ('eights_routes', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1").bind(JSON.stringify(routes)).run();
+    await db.prepare("INSERT INTO app_state (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2").bind(stateKey, JSON.stringify(routes)).run();
     return true;
   }
   const [table, col] = ROUTE_COLUMN[kind];
@@ -995,7 +1011,7 @@ async function botGuildIds(env: Env): Promise<Set<string> | null> {
 }
 
 /** Text and announcement channels in a server, as the bot sees them, in Discord's order. */
-async function guildChannels(env: Env, guildId: string): Promise<{ id: string; name: string }[] | null> {
+export async function guildChannels(env: Env, guildId: string): Promise<{ id: string; name: string }[] | null> {
   try {
     const res = await fetch(`${api(env)}/guilds/${guildId}/channels`, { headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` } });
     if (!res.ok) return null;

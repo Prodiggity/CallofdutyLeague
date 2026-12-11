@@ -4,6 +4,7 @@ import type { Context } from "hono";
 import { bannedMessage, isBanned, requireUser } from "./auth";
 import type { AppEnv } from "./types";
 import { fail } from "./util";
+import { sponsorListRefresh } from "./sitediscord";
 
 // Profile pictures, team logos, league/tournament/series logos, sponsor logos and home page banners. The browser shrinks pictures to 256x256 before uploading,
 // so they're small enough to keep in the database (no extra storage service to set up).
@@ -167,13 +168,20 @@ async function sponsorId(c: Context<AppEnv>) {
   if (!s) return fail(c, 404, "Sponsor not found.");
   return s.id;
 }
+// A logo change also updates the pinned sponsor list in the site's Discord server.
 images.put("/sponsors/:id/logo", requireUser, async (c) => {
   const id = await sponsorId(c);
-  return typeof id === "number" ? saveImage(c, "sponsor", id) : id;
+  if (typeof id !== "number") return id;
+  const res = await saveImage(c, "sponsor", id);
+  if (res.ok) await sponsorListRefresh(c.env.DB).run();
+  return res;
 });
 images.delete("/sponsors/:id/logo", requireUser, async (c) => {
   const id = await sponsorId(c);
-  return typeof id === "number" ? removeImage(c, "sponsor", id) : id;
+  if (typeof id !== "number") return id;
+  const res = await removeImage(c, "sponsor", id);
+  if (res.ok) await sponsorListRefresh(c.env.DB).run();
+  return res;
 });
 
 // ---- Home page side banner pictures (admins and staff with the "banners" permission). Kept at their own shape. ----
