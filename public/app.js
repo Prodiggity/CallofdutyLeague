@@ -283,7 +283,8 @@ function siteFooter() {
   const link = (href, text) => el("a", { href, ...(here === href ? { "aria-current": "page" } : {}) }, text);
   document.body.append(el("footer", { class: "site" },
     el("div", { class: "footer-inner" },
-      el("nav", { "aria-label": "Site" }, link("/contact", "Contact Us"), link("/about", "About"), link("/apply", "Apply")),
+      el("nav", { "aria-label": "Site" }, link("/contact", "Contact Us"), link("/about", "About"), link("/apply", "Apply"),
+        link("/privacy", "Privacy Policy"), link("/terms", "Terms of Service")),
       el("p", { class: "small muted" }, `© ${new Date().getFullYear()} ${SITE_NAME}. Not affiliated with Activision or the Call of Duty League.`))));
 }
 

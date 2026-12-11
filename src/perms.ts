@@ -17,7 +17,7 @@ export const PERMISSIONS = [
   { key: "applications", group: "Hosting", label: "Answer applications", hint: "Approve or decline Host, Partner and Caster applications (staff applications stay owner only)." },
   { key: "events", group: "Hosting", label: "Manage any league or tournament", hint: "Host tools on every event and series, like the event's host." },
   { key: "contact", group: "Site", label: "Read Contact Us messages", hint: "The Contact page's Messages tab." },
-  { key: "about", group: "Site", label: "Edit the About page", hint: "The About page's Edit tab." },
+  { key: "about", group: "Site", label: "Edit the About, Privacy and Terms pages", hint: "The Edit tab on the About, Privacy Policy and Terms of Service pages." },
   { key: "rules", group: "Site", label: "Edit the CDL rules", hint: "The text in the CDL Rules pop-up." },
   { key: "sponsors", group: "Site", label: "Manage sponsors", hint: "Add, edit, reorder and remove sponsors, and answer sponsor applications." },
   { key: "banners", group: "Site", label: "Manage home page banners", hint: "Add, change, reorder and remove the picture banners beside the home page." },
