@@ -6,6 +6,7 @@ import { REQUIRE_ACTIVISION_ID, bannedMessage, isBanned, requireUser, verificati
 import { expireNoShows } from "./schedule";
 import { CHECKIN_WINDOWS, checkinForStart, checkinState, checkinWindow, dropUnchecked } from "./checkin";
 import { alertSummary, eventAlert, teamAlert } from "./discord";
+import { clearStats } from "./stats";
 import type { AppEnv, User } from "./types";
 import { fail, readJson } from "./util";
 import { dependents, doubleElimination, finalMatch, resolvePlayoffs, singleElimination, srcToText } from "./playoffs";
@@ -1469,6 +1470,8 @@ async function unlockGroupStage(c: Context<AppEnv>, event: EventRow, match: Matc
   return [
     db.prepare("DELETE FROM match_subs WHERE match_id IN (SELECT id FROM matches WHERE event_id = ? AND stage = 'playoff')").bind(event.id),
     db.prepare("DELETE FROM match_players WHERE match_id IN (SELECT id FROM matches WHERE event_id = ? AND stage = 'playoff')").bind(event.id),
+    ...clearStats(db, "match_id IN (SELECT id FROM matches WHERE event_id = ? AND stage = 'playoff')", event.id),
+    db.prepare("DELETE FROM match_stat_shots WHERE match_id IN (SELECT id FROM matches WHERE event_id = ? AND stage = 'playoff')").bind(event.id),
     db.prepare("DELETE FROM matches WHERE event_id = ? AND stage = 'playoff'").bind(event.id),
     db.prepare("UPDATE events SET phase = 'group' WHERE id = ?").bind(event.id),
   ];
@@ -1934,6 +1937,8 @@ events.delete("/events/:id", requireUser, async (c) => {
   await db.batch([
     db.prepare("DELETE FROM match_subs WHERE match_id IN (SELECT id FROM matches WHERE event_id = ?)").bind(event.id),
     db.prepare("DELETE FROM match_players WHERE match_id IN (SELECT id FROM matches WHERE event_id = ?)").bind(event.id),
+    ...clearStats(db, "match_id IN (SELECT id FROM matches WHERE event_id = ?)", event.id),
+    db.prepare("DELETE FROM match_stat_shots WHERE match_id IN (SELECT id FROM matches WHERE event_id = ?)").bind(event.id),
     db.prepare("DELETE FROM matches WHERE event_id = ?").bind(event.id),
     db.prepare("DELETE FROM event_admins WHERE event_id = ?").bind(event.id),
     db.prepare("DELETE FROM notifications WHERE event_id = ?").bind(event.id),
@@ -1995,7 +2000,13 @@ export async function leadTeams(db: D1Database, userId: number, match: Pick<Matc
  */
 export async function afterResult(c: Context<AppEnv>, event: EventRow, matchId: number | null, maps: [number, number][] | null) {
   const db = c.env.DB;
+  // Player stats belong to the maps that were played: a match back to pending loses them, and so
+  // does a final result whose map scores changed.
+  const old = matchId !== null ? await db.prepare("SELECT map_scores FROM matches WHERE id = ?").bind(matchId).first<{ map_scores: string | null }>() : null;
   const statements = [
+    ...clearStats(db, "match_id IN (SELECT id FROM matches WHERE event_id = ? AND status = 'pending')", event.id),
+    db.prepare("DELETE FROM match_stat_shots WHERE match_id IN (SELECT id FROM matches WHERE event_id = ? AND status = 'pending')").bind(event.id),
+    ...(matchId !== null && (old?.map_scores ?? null) !== (maps ? JSON.stringify(maps) : null) ? clearStats(db, "match_id = ?", matchId) : []),
     db.prepare("UPDATE matches SET map_scores = NULL WHERE event_id = ? AND status = 'pending' AND map_scores IS NOT NULL").bind(event.id),
     db.prepare("DELETE FROM match_players WHERE match_id IN (SELECT id FROM matches WHERE event_id = ? AND status = 'pending')").bind(event.id),
     db

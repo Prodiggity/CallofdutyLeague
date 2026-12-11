@@ -103,6 +103,15 @@
       </div>
     </section>
 
+    <section data-panel="stats" hidden>
+      <div class="card">
+        <h2>Player stats</h2>
+        <p class="muted small">Confirmed scoreboard stats from this team's league and tournament matches, for each player while they played for the team.</p>
+        <div class="tabs sub" id="tstats-mode" role="tablist" aria-label="Mode"></div>
+        <div id="tstats"></div>
+      </div>
+    </section>
+
     <section data-panel="events" hidden>
       <div class="card">
         <h2>Leagues and tournaments</h2>
@@ -214,7 +223,7 @@
     } catch {}
     let prof;      // the public profile
     let data;      // the owner's management details (only loaded for the owner)
-    const TABS = ["overview", "roster", "matches", "events", "manage"];
+    const TABS = ["overview", "roster", "matches", "stats", "events", "manage"];
     let tab = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
 
     async function act(fn, notice) {
@@ -249,6 +258,7 @@
         { value: "overview", label: "Overview" },
         { value: "roster", label: `Roster (${prof.members.length})` },
         { value: "matches", label: "Matches" },
+        { value: "stats", label: "Stats" },
         { value: "events", label: `Events (${prof.events.length})` },
         ...(prof.viewer.is_owner ? [{ value: "manage", label: "Manage" }] : []),
       ];
@@ -264,6 +274,33 @@
         onclick: () => { showTab(o.value); history.replaceState(null, "", location.pathname + location.search + (o.value === "overview" ? "" : `#${o.value}`)); },
       }, o.label)));
       document.querySelectorAll("section[data-panel]").forEach((sec) => { sec.hidden = sec.dataset.panel !== tab; });
+      if (tab === "stats" && !tstats) renderTeamStats();
+    }
+
+    // ---- Stats tab ----
+    let tstats = null;
+    let tstatsMode = "all";
+    async function renderTeamStats() {
+      const box = $("tstats");
+      try { tstats = await api(`/teams/${encodeURIComponent(teamId)}/stats${tstatsMode !== "all" ? `?mode=${tstatsMode}` : ""}`); }
+      catch (err) { box.replaceChildren(el("p", { class: "error" }, err.message)); return; }
+      $("tstats-mode").replaceChildren(...[["all", "All modes"], ["hardpoint", "Hardpoint"], ["snd", "Search and Destroy"], ["hijack", "Hijack"]].map(([v, label]) =>
+        el("button", { type: "button", role: "tab", class: "small secondary" + (v === tstatsMode ? " active" : ""), "aria-selected": String(v === tstatsMode),
+          onclick: () => { tstatsMode = v; renderTeamStats(); } }, label)));
+      if (!tstats.players.length) { box.replaceChildren(el("p", { class: "muted" }, tstatsMode === "all" ? "No confirmed stats yet." : "No confirmed stats in this mode yet.")); return; }
+      const obj = { hardpoint: ["Hill/map", (x) => fmtTime(x.hill)], hijack: ["Obj/map", (x) => fmtTime(x.obj)], snd: ["FB/map", (x) => fmtNum(x.fb, 2)] }[tstatsMode];
+      const head = ["Player", "Maps", "K/D", "Kills/map", "Dmg/map", ...(obj ? [obj[0]] : []), ...(tstatsMode === "snd" ? ["Plants", "Defuses"] : [])];
+      box.replaceChildren(el("div", { class: "table-wrap" }, el("table", { class: "stat-table" },
+        el("thead", {}, el("tr", {}, ...head.map((h, i) => el("th", { class: i ? "num" : "" }, h)))),
+        el("tbody", {}, ...tstats.players.map((p) => {
+          const x = statRates(p);
+          return el("tr", {},
+            el("td", { class: "stat-player" }, el("strong", {}, p.ign || p.username), p.current ? null : el("span", { class: "pill" }, "Past"),
+              el("div", { class: "muted small" }, playerLink(p.username))),
+            el("td", { class: "num" }, String(p.maps)), el("td", { class: "num" }, fmtKd(x.kd)), el("td", { class: "num" }, fmtNum(x.kpm)),
+            el("td", { class: "num" }, fmtInt(x.dpm)), ...(obj ? [el("td", { class: "num" }, obj[1](x))] : []),
+            ...(tstatsMode === "snd" ? [el("td", { class: "num" }, String(x.plants)), el("td", { class: "num" }, String(x.defuses))] : []));
+        })))));
     }
 
     function matchRow(m) {

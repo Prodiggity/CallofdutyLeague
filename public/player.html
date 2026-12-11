@@ -98,6 +98,15 @@
     </div>
     </section>
 
+    <!-- Scoreboard stats from league and tournament matches (8s isn't included). -->
+    <section data-panel="stats" hidden>
+      <div class="card">
+        <h2>Player stats</h2>
+        <p class="muted small">From confirmed league and tournament scoreboards. 8s games aren't included.</p>
+        <div id="pstats"></div>
+      </div>
+    </section>
+
     <section data-panel="achievements" hidden>
       <div class="card">
         <div class="card-head"><h2>Achievements</h2><span class="muted" id="ach-count"></span></div>
@@ -279,21 +288,70 @@
     }
 
     // ---- Tabs: Overview and Achievements (#achievements links straight to it) ----
-    let tab = location.hash === "#achievements" ? "achievements" : "overview";
+    const PTABS = ["overview", "stats", "achievements"];
+    const hashTab = () => (PTABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview");
+    let tab = hashTab();
     let ach = null; // the player's achievements, once loaded
     function showTab(t) {
       tab = t;
       $("profile-tabs").hidden = false;
       $("profile-tabs").replaceChildren(...[
         { value: "overview", label: "Overview" },
+        { value: "stats", label: "Stats" },
         { value: "achievements", label: ach ? `Achievements (${ach.unlocked}/${ach.total})` : "Achievements" },
       ].map((o) => el("button", {
         type: "button", role: "tab", class: "small secondary" + (o.value === tab ? " active" : ""), "aria-selected": String(o.value === tab),
         onclick: () => { showTab(o.value); history.replaceState(null, "", location.pathname + location.search + (o.value === "overview" ? "" : `#${o.value}`)); },
       }, o.label)));
       document.querySelectorAll("section[data-panel]").forEach((sec) => { sec.hidden = sec.dataset.panel !== tab; });
+      if (tab === "stats" && !pstats) renderPlayerStats();
     }
-    window.addEventListener("hashchange", () => showTab(location.hash === "#achievements" ? "achievements" : "overview"));
+    window.addEventListener("hashchange", () => showTab(hashTab()));
+
+    // ---- Stats ----
+    let pstats = null;
+    async function renderPlayerStats() {
+      const box = $("pstats");
+      try { pstats = await api(`/players/${encodeURIComponent(username)}/stats`); } catch (err) { box.replaceChildren(el("p", { class: "error" }, err.message)); return; }
+      const o = pstats.overall || {};
+      if (!o.maps) { box.replaceChildren(el("p", { class: "muted" }, "No stats yet. They show up here once a match's scoreboard stats are confirmed.")); return; }
+      const r = statRates(o);
+      const tile = (v, label) => el("div", { class: "stat" }, el("span", { class: "stat-value" }, v), el("span", { class: "stat-label" }, label));
+      const modeOrder = ["hardpoint", "snd", "hijack"];
+      const modes = [...pstats.by_mode].sort((a, b) => modeOrder.indexOf(a.mode) - modeOrder.indexOf(b.mode));
+      const extra = (m) => {
+        const x = statRates(m);
+        if (m.mode === "hardpoint") return `${fmtTime(x.hill)} hill time per map`;
+        if (m.mode === "snd") return `${fmtNum(x.fb, 2)} first bloods per map · ${x.plants} plants · ${x.defuses} defuses`;
+        return `${fmtTime(x.obj)} objective time per map`;
+      };
+      const table = (head, rows) => el("div", { class: "table-wrap" }, el("table", { class: "stat-table" },
+        el("thead", {}, el("tr", {}, ...head.map((h, i) => el("th", { class: i ? "num" : "" }, h)))), el("tbody", {}, ...rows)));
+      box.replaceChildren(
+        el("div", { class: "stats" },
+          tile(fmtKd(r.kd), "K/D"), tile(fmtNum(r.kpm), "Kills per map"), tile(fmtInt(r.dpm), "Damage per map"),
+          tile(String(r.maps), "Maps with stats"), tile(`${o.kills.toLocaleString()} / ${o.deaths.toLocaleString()}`, "Kills / deaths")),
+        el("h3", {}, "By mode"),
+        table(["Mode", "Maps", "K/D", "Kills/map", "Dmg/map", "Objective"], modes.map((m) => {
+          const x = statRates(m);
+          return el("tr", {}, el("td", {}, el("strong", {}, pstats.mode_names[m.mode] || m.mode)), el("td", { class: "num" }, String(m.maps)),
+            el("td", { class: "num" }, fmtKd(x.kd)), el("td", { class: "num" }, fmtNum(x.kpm)), el("td", { class: "num" }, fmtInt(x.dpm)),
+            el("td", { class: "num small" }, extra(m)));
+        })),
+        el("h3", {}, "Recent matches"),
+        table(["Match", "Maps", "K-D", "K/D", "Damage"], pstats.recent.map((m) => el("tr", {},
+          el("td", {}, el("a", { href: `/match?id=${m.match_id}#stats` }, m.won ? "W" : "L", " vs ", m.opponent || "?"),
+            el("div", { class: "muted small" }, m.event_name, " · ", formatDate(m.played_at))),
+          el("td", { class: "num" }, String(m.maps)), el("td", { class: "num" }, `${m.kills}-${m.deaths}`),
+          el("td", { class: "num" }, fmtKd(m.deaths ? m.kills / m.deaths : m.kills)), el("td", { class: "num" }, m.damage.toLocaleString())))),
+        el("h3", {}, "By event"),
+        table(["Event", "Maps", "K/D", "Kills/map", "Dmg/map"], pstats.by_event.map((e) => {
+          const x = statRates(e);
+          return el("tr", {}, el("td", {}, el("a", { href: `/event?id=${e.event_id}` }, e.name), el("div", { class: "muted small" }, e.kind === "league" ? "League" : "Tournament")),
+            el("td", { class: "num" }, String(e.maps)), el("td", { class: "num" }, fmtKd(x.kd)), el("td", { class: "num" }, fmtNum(x.kpm)), el("td", { class: "num" }, fmtInt(x.dpm)));
+        })),
+        el("p", { class: "small" }, el("a", { href: "/rankings?tab=stats" }, "See the stats leaderboard")));
+    }
     $("ach-all").addEventListener("click", (e) => { e.preventDefault(); showTab("achievements"); history.replaceState(null, "", location.pathname + location.search + "#achievements"); window.scrollTo(0, 0); });
 
     // ---- Achievements ----

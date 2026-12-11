@@ -22,6 +22,7 @@ import { adminRules, rules } from "./rules";
 import { matches } from "./matches";
 import { rankings } from "./rankings";
 import { series } from "./series";
+import { stats } from "./stats";
 import { siteMenu } from "./sitemenu";
 import { sitePages } from "./sitepages";
 import { apply } from "./apply";
@@ -86,7 +87,7 @@ api.on("POST", "/8s/matches/:id/chat", rateLimit("messages", 20, MINUTE));
 api.on("POST", "/events", rateLimit("create-event", 20, HOUR));
 api.on("POST", "/events/:id/announcements", rateLimit("announcements", 30, HOUR));
 api.on("POST", ["/series", "/series/:id/seasons"], rateLimit("create-series", 20, HOUR));
-api.on("PUT", ["/me/avatar", "/teams/:id/logo", "/events/:id/logo", "/series/:id/logo", "/sponsors/:id/logo", "/banners/:id/image"], rateLimit("uploads", 30, HOUR));
+api.on("PUT", ["/me/avatar", "/teams/:id/logo", "/events/:id/logo", "/series/:id/logo", "/sponsors/:id/logo", "/banners/:id/image", "/matches/:id/stats/shots/:n"], rateLimit("uploads", 30, HOUR));
 api.on("POST", "/sponsor-applications", rateLimit("sponsor-applications", 10, HOUR, "ip"));
 api.on("POST", "/contact", rateLimit("contact", 5, HOUR, "ip"));
 api.on("POST", "/applications", rateLimit("applications", 10, HOUR));
@@ -95,6 +96,9 @@ api.on(["PUT", "POST"], ["/me/game-ids", "/auth/ign", "/auth/username"], rateLim
 api.route("/auth", auth);
 // Leagues and tournaments can be browsed without logging in; changes need a login.
 api.route("/", events);
+// Player stats from match scoreboards (league and tournament matches), profiles and the leaderboard.
+// Before matches: its "/matches/:id/*" login check would otherwise hide the public stats pages.
+api.route("/", stats);
 api.route("/", matches);
 api.route("/", schedule);
 api.route("/", images);
