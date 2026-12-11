@@ -25,6 +25,8 @@ export interface Env {
   /** Where Twitch's APIs live. Only changed for local testing. */
   TWITCH_API?: string;
   TWITCH_AUTH_API?: string;
+  /** Cloudflare Workers AI (wrangler.toml [ai]): reads scoreboard screenshots into player stats (src/scoreboard.ts). */
+  AI?: Ai;
   /** Local testing only: "1" prints emails to the console instead of sending them. */
   EMAIL_DEV_LOG?: string;
 }

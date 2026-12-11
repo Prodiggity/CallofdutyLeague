@@ -15,7 +15,7 @@ export const SIDES: Record<Mode, [string, string]> = {
   snd: ["Attack first", "Defend first"],
   hijack: ["Side 1", "Side 2"],
 };
-const DEFAULT_ORDER: Mode[] = ["hardpoint", "snd", "hijack", "hardpoint", "snd", "hijack", "snd"];
+export const DEFAULT_ORDER: Mode[] = ["hardpoint", "snd", "hijack", "hardpoint", "snd", "hijack", "snd"];
 
 export type AB = "A" | "B";
 export interface Step {

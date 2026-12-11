@@ -60,6 +60,15 @@
       </div>
     </section>
 
+    <section data-panel="stats" hidden>
+      <div class="card">
+        <h2>Player stats</h2>
+        <p class="muted small">From the end-of-map scoreboards. One team enters them and the other confirms. Only confirmed stats count on profiles and the Rankings leaderboard.</p>
+        <p class="error" id="stats-error" role="alert"></p>
+        <div id="stats"></div>
+      </div>
+    </section>
+
     <section data-panel="lineups" hidden>
       <div class="card">
         <h2>Lineups</h2>
@@ -95,6 +104,7 @@
   </main>
   <script src="/app.js"></script>
   <script src="/casts.js"></script>
+  <script src="/match-stats.js"></script>
   <script>
     const matchId = new URLSearchParams(location.search).get("id");
     const $ = (id) => document.getElementById(id);
@@ -168,6 +178,8 @@
       if (m.team1_id && m.team2_id && !m.is_bye && data.event.status !== "registration")
         list.push(["time", isLeague() ? "Match time" : "Ready & no-show"]);
       list.push(["veto", "Map veto"], ["scores", "Scores"]);
+      if (m.status === "completed" && !m.is_bye)
+        list.push(["stats", m.stats_status === "final" ? "Stats" : m.stats_status === "disputed" ? "Stats (disputed)" : m.stats_status === "pending" ? "Stats (to confirm)" : "Stats"]);
       if (!isSolo()) list.push(["lineups", "Lineups"]);
       if (castData && (castData.cast || castData.viewer.can_manage || castData.viewer.can_want_caster || castData.viewer.needs_time))
         list.push(["watch", castData.cast ? "Watch live" : "Cast"]);
@@ -874,6 +886,7 @@
       renderVeto();
       renderScores();
       renderLineups();
+      renderStats();
       renderCast();
       showTab(tab);
     }
@@ -889,12 +902,14 @@
       const json = JSON.stringify(fresh).replace(/"now":\d+/, "");
       if (!force && json === lastJson) return;
       // Don't redraw under someone typing scores or picking a sub; the next refresh catches up.
-      if (!force && (dirty || (document.activeElement && document.activeElement.closest("#scores, #subs, #send-form, #time, #noshow, #cast")))) return;
+      if (!force && (dirty || statsEdit || (document.activeElement && document.activeElement.closest("#scores, #subs, #send-form, #time, #noshow, #cast, #stats")))) return;
       if (force) dirty = false;
       const changedReport = data && (data.match.report_team_id !== fresh.match.report_team_id || data.match.status !== fresh.match.status || data.match.disputed !== fresh.match.disputed);
       if (changedReport) draft = null;
       lastJson = json.replace(/"now":\d+/, "");
+      const statsChanged = !data || data.match.status !== fresh.match.status || data.match.stats_status !== fresh.match.stats_status;
       data = fresh;
+      if (statsChanged || force) await loadStats();
       skew = fresh.timing.now - Date.now();
       render();
     }

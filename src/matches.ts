@@ -165,6 +165,7 @@ matches.get(
         ab_how: match.ab_how,
         best_of: bestOf,
         to_win: Math.ceil(bestOf / 2),
+        stats_status: (match as MatchRow & { stats_status?: string | null }).stats_status ?? null,
         ready_at: match.ready_at,
         sched_at: match.sched_at,
         sched_prop_at: match.sched_prop_at,

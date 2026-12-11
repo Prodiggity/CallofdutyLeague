@@ -650,6 +650,39 @@ function twitchPlayer(channel, { autoplay = false } = {}) {
  * Paging controls for a match history list: "Show [5] per page" (5, 10, 25 or 50, remembered in this
  * browser under storeKey) and Previous / Page x of y / Next. onChange(page, per) loads that page.
  */
+/** Seconds as minutes:seconds, e.g. 83 -> "1:23". */
+function fmtTime(sec) {
+  if (sec === null || sec === undefined || !Number.isFinite(Number(sec))) return "–";
+  const t = Math.round(Number(sec));
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+}
+/** "1:23" (or "83") -> 83 seconds; NaN when it can't be read. */
+function parseTime(text) {
+  const t = String(text).trim();
+  const m = t.match(/^(\d{1,3}):([0-5]?\d)$/);
+  if (m) return Number(m[1]) * 60 + Number(m[2]);
+  return /^\d+$/.test(t) ? Number(t) : NaN;
+}
+
+// ---- Player stats (confirmed scoreboard stats from league and tournament matches) ----
+/** Rates from summed stats rows: K/D, kills, damage and objective stats per map. */
+function statRates(r) {
+  const per = (v, n) => (n ? v / n : null);
+  return {
+    maps: r.maps || 0,
+    kd: r.deaths ? r.kills / r.deaths : r.kills ? r.kills : null,
+    kpm: per(r.kills, r.maps),
+    dpm: per(r.damage, r.maps),
+    hill: per(r.hill_time, r.hp_maps),
+    obj: per(r.obj_time, r.hijack_maps),
+    plants: r.plants || 0,
+    defuses: r.defuses || 0,
+  };
+}
+const fmtKd = (v) => (v === null || v === undefined ? "–" : v.toFixed(2));
+const fmtNum = (v, digits = 1) => (v === null || v === undefined ? "–" : v.toFixed(digits));
+const fmtInt = (v) => (v === null || v === undefined ? "–" : Math.round(v).toLocaleString());
+
 const PER_PAGE_OPTIONS = [5, 10, 25, 50];
 function savedPerPage(storeKey) {
   let n = 5;

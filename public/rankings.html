@@ -26,9 +26,34 @@
     <div class="tabs" id="tabs" role="tablist">
       <button class="small secondary" data-tab="teams" role="tab" type="button">Teams</button>
       <button class="small secondary" data-tab="players" role="tab" type="button">Players</button>
+      <button class="small secondary" data-tab="stats" role="tab" type="button">Player stats</button>
     </div>
 
-    <div class="card">
+    <!-- Player stats leaderboard: confirmed scoreboard stats from league and tournament matches. -->
+    <div class="card" id="stats-card" hidden>
+      <div class="rank-tools">
+        <div class="tabs sub" id="st-modes" role="tablist" aria-label="Mode"></div>
+        <input id="st-filter" type="search" placeholder="Find a player" aria-label="Filter by name">
+      </div>
+      <div class="tabs sub" id="st-sorts" role="tablist" aria-label="Rank by"></div>
+      <div class="row small-inputs st-options">
+        <label class="small">Minimum maps <select id="st-min" style="width:auto"></select></label>
+        <label class="small">Events <select id="st-kind" style="width:auto">
+          <option value="all">Leagues and tournaments</option><option value="league">Leagues only</option><option value="tournament">Tournaments only</option>
+        </select></label>
+      </div>
+      <p class="muted small" id="st-help"></p>
+      <div class="table-wrap">
+        <table class="rank-table">
+          <thead id="st-head"></thead>
+          <tbody id="st-rows"></tbody>
+        </table>
+      </div>
+      <p class="muted" id="st-empty" hidden></p>
+      <button type="button" class="secondary small" id="st-more" hidden>Show more</button>
+    </div>
+
+    <div class="card" id="main-card">
       <div class="rank-tools">
         <div class="tabs sub" id="sorts" role="tablist" aria-label="Rank by">
           <button class="small secondary" data-sort="wins" type="button">Wins</button>
@@ -52,7 +77,7 @@
   <script>
     const $ = (id) => document.getElementById(id);
     const params = new URLSearchParams(location.search);
-    let tab = params.get("tab") === "players" ? "players" : "teams";
+    let tab = ["players", "stats"].includes(params.get("tab")) ? params.get("tab") : "teams";
     let sort = ["wins", "maps", "trophies"].includes(params.get("sort")) ? params.get("sort") : "wins";
     let period = params.get("period") || "all";
     let data = null;
@@ -73,7 +98,9 @@
 
     function setUrl() {
       const url = new URL(location.href);
-      for (const [k, v, d] of [["tab", tab, "teams"], ["sort", sort, "wins"], ["period", period, "all"]]) {
+      for (const [k, v, d] of [["tab", tab, "teams"], ["sort", tab === "stats" ? null : sort, "wins"], ["period", period, "all"],
+        ["mode", tab === "stats" ? stMode : null, "all"], ["by", tab === "stats" ? stSort : null, "kd"], ["min", tab === "stats" ? String(stMin) : null, "5"],
+        ["kind", tab === "stats" ? stKind : null, "all"]]) {
         if (v && v !== d) url.searchParams.set(k, v); else url.searchParams.delete(k);
       }
       history.replaceState(null, "", url);
@@ -95,6 +122,9 @@
         b.classList.toggle("active", on);
         b.setAttribute("aria-selected", String(on));
       });
+      $("stats-card").hidden = tab !== "stats";
+      $("main-card").hidden = tab === "stats";
+      if (tab === "stats") { drawStats(); return; }
       document.querySelectorAll("#sorts button").forEach((b) => b.classList.toggle("active", b.dataset.sort === sort));
       $("sort-help").textContent = SORT_HELP[sort];
       $("filter").placeholder = tab === "teams" ? "Find a team" : "Find a player";
@@ -138,6 +168,73 @@
       $("more").hidden = list.length <= shown;
     }
 
+    // ---- Player stats leaderboard ----
+    let stMode = ["hardpoint", "snd", "hijack"].includes(params.get("mode")) ? params.get("mode") : "all";
+    let stSort = params.get("by") || "kd";
+    let stMin = Number(params.get("min")) || 5;
+    let stKind = ["league", "tournament"].includes(params.get("kind")) ? params.get("kind") : "all";
+    let stData = null;
+    let stShown = 50;
+    const ST_MODES = [["all", "All modes"], ["hardpoint", "Hardpoint"], ["snd", "Search and Destroy"], ["hijack", "Hijack"]];
+    /** Columns: key, header, value from statRates, how to show it, which modes have it. */
+    const ST_COLS = [
+      { key: "kd", head: "K/D", help: "Kills divided by deaths.", get: (x) => x.kd, show: fmtKd },
+      { key: "kpm", head: "Kills/map", help: "Average kills per map.", get: (x) => x.kpm, show: (v) => fmtNum(v) },
+      { key: "dpm", head: "Dmg/map", help: "Average damage per map.", get: (x) => x.dpm, show: fmtInt },
+      { key: "hill", head: "Hill/map", help: "Average Hardpoint hill time per Hardpoint map.", get: (x) => x.hill, show: fmtTime, modes: ["all", "hardpoint"] },
+      { key: "plants", head: "Plants", help: "Search and Destroy bomb plants.", get: (x) => x.plants, show: String, modes: ["snd"] },
+      { key: "defuses", head: "Defuses", help: "Search and Destroy defuses.", get: (x) => x.defuses, show: String, modes: ["snd"] },
+      { key: "obj", head: "Obj/map", help: "Average Hijack objective time per Hijack map.", get: (x) => x.obj, show: fmtTime, modes: ["all", "hijack"] },
+    ];
+    const stCols = () => ST_COLS.filter((c) => !c.modes || c.modes.includes(stMode));
+
+    function drawStats() {
+      $("st-modes").replaceChildren(...ST_MODES.map(([v, label]) => el("button", { type: "button", role: "tab", class: "small secondary" + (v === stMode ? " active" : ""),
+        "aria-selected": String(v === stMode), onclick: () => { stMode = v; stShown = 50; setUrl(); loadStats(); } }, label)));
+      const cols = stCols();
+      if (!cols.some((c) => c.key === stSort)) stSort = "kd";
+      $("st-sorts").replaceChildren(el("span", { class: "muted small" }, "Rank by"), ...cols.map((c) => el("button", { type: "button", class: "small secondary" + (c.key === stSort ? " active" : ""),
+        onclick: () => { stSort = c.key; setUrl(); drawStats(); } }, c.head)));
+      const col = cols.find((c) => c.key === stSort);
+      $("st-help").textContent = `${col.help} Only confirmed scoreboard stats count, and players need at least ${stMin} map${stMin === 1 ? "" : "s"} with stats${stMode !== "all" ? " in this mode" : ""} to be ranked.`;
+      if (!stData) return;
+      const q = $("st-filter").value.trim().toLowerCase();
+      const all = stData.players.filter((r) => r.maps >= stMin).map((r) => ({ r, x: statRates(r) }))
+        .filter(({ x }) => col.get(x) !== null && col.get(x) !== undefined)
+        .sort((a, b) => col.get(b.x) - col.get(a.x) || b.r.maps - a.r.maps);
+      const ranked = all.map((row, i) => ({ ...row, rank: i + 1 }));
+      const list = q ? ranked.filter(({ r }) => [r.username, r.ign].some((v) => v && v.toLowerCase().includes(q))) : ranked;
+      $("st-head").replaceChildren(el("tr", {}, el("th", { class: "num" }, "#"), el("th", {}, "Player"), el("th", { class: "num" }, "Maps"),
+        ...cols.map((c, i) => el("th", { class: "num" + (c.key === stSort ? " sorted" : "") + (c.key !== stSort && i > 1 ? " hide-phone" : "") }, c.head))));
+      $("st-rows").replaceChildren(...list.slice(0, stShown).map(({ r, x, rank }) => el("tr", { class: rank <= 3 ? `top top-${rank}` : "" },
+        el("td", { class: "num rank" }, String(rank)),
+        el("td", {}, el("a", { href: `/player?u=${encodeURIComponent(r.username)}#stats`, class: "who" }, picture("user", r.id, r.avatar_at, r.username, 28),
+          el("span", {}, el("strong", {}, r.ign || r.username), r.ign ? el("span", { class: "muted small ign-inline" }, r.username) : null))),
+        el("td", { class: "num" }, String(r.maps)),
+        ...cols.map((c, i) => el("td", { class: "num" + (c.key !== stSort && i > 1 ? " hide-phone" : "") }, c.show(c.get(x)))))));
+      $("st-empty").hidden = list.length > 0;
+      $("st-empty").textContent = q ? "Nobody by that name on this leaderboard."
+        : stData.players.length ? `Nobody has ${stMin}+ maps with stats here yet. Try a lower minimum.`
+        : "No confirmed stats yet. Players show up once their matches' scoreboard stats are confirmed.";
+      $("st-more").hidden = list.length <= stShown;
+    }
+
+    async function loadStats() {
+      const qs = new URLSearchParams();
+      if (period !== "all") qs.set("period", period);
+      if (stMode !== "all") qs.set("mode", stMode);
+      if (stKind !== "all") qs.set("kind", stKind);
+      try { stData = await api(`/stats/leaderboard${qs.toString() ? `?${qs}` : ""}`); } catch (err) { $("page-error").textContent = err.message; }
+      drawStats();
+    }
+    $("st-min").replaceChildren(...[1, 3, 5, 10, 25, 50].map((n) => el("option", { value: n }, `${n}+`)));
+    $("st-min").value = String(stMin);
+    $("st-min").addEventListener("change", (e) => { stMin = Number(e.target.value); stShown = 50; setUrl(); drawStats(); });
+    $("st-kind").value = stKind;
+    $("st-kind").addEventListener("change", (e) => { stKind = e.target.value; setUrl(); loadStats(); });
+    $("st-filter").addEventListener("input", () => { stShown = 50; drawStats(); });
+    $("st-more").addEventListener("click", () => { stShown += 50; drawStats(); });
+
     async function load() {
       $("page-error").textContent = "";
       data = await api(`/rankings${period !== "all" ? `?period=${encodeURIComponent(period)}` : ""}`);
@@ -154,6 +251,7 @@
       const b = e.target.closest("button[data-tab]");
       if (!b) return;
       tab = b.dataset.tab;
+      if (tab === "stats" && !stData) loadStats();
       $("filter").value = "";
       shown = 50;
       setUrl();
@@ -172,9 +270,11 @@
       period = e.target.value;
       setUrl();
       load().catch((err) => ($("page-error").textContent = err.message));
+      if (stData || tab === "stats") loadStats();
     });
 
     draw();
+    if (tab === "stats") loadStats();
     getMe().then(renderNav);
     load().catch((err) => ($("page-error").textContent = err.message));
   </script>
