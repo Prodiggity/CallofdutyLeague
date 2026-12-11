@@ -794,13 +794,14 @@
           el("div", { class: "small muted" }, k.needs_caster ? (v.can_claim ? "You can accept it and cast it on your stream. " : "Waiting for a caster to accept. ") : ["by ", castCasterList(k), ". "],
             !k.on_air && k.starts_at ? castWhen(k.starts_at) : "")),
         k.needs_caster && v.can_claim ? el("button", { type: "button", class: "small", onclick: () => castAct(() => api(`/casts/${k.id}/claim`, { method: "POST", body: {} }), "You're casting this match. Both teams and the host have been told.") }, "✅ Accept") : null,
-        castWatchButton(k),
-        el("a", { class: "button small secondary", href: "#watch", onclick: (e) => { e.preventDefault(); history.replaceState(null, "", "#watch"); showTab("watch"); } }, "Details"),
+        k.on_air && castEmbedSrc(k) ? el("a", { class: "button small", href: "#watch", onclick: (e) => { e.preventDefault(); history.replaceState(null, "", "#watch"); showTab("watch"); } }, "▶ Watch here") : null,
+        castWatchButton(k, true, { secondary: !!(k.on_air && castEmbedSrc(k)) }),
+        k.on_air && castEmbedSrc(k) ? null : el("a", { class: "button small secondary", href: "#watch", onclick: (e) => { e.preventDefault(); history.replaceState(null, "", "#watch"); showTab("watch"); } }, "Details"),
       ].filter(Boolean));
       // The tab: the stream (when on air), the cast, and controls.
-      const showPlayer = k && k.channel && (k.live || k.on_air);
-      if (!showPlayer) { castPlayerFor = null; $("cast-player").replaceChildren(); }
-      else if (castPlayerFor !== k.channel) { castPlayerFor = k.channel; $("cast-player").replaceChildren(twitchPlayer(k.channel), el("div", { style: "height:12px" })); }
+      const playSrc = k && (k.live || k.on_air) ? castEmbedSrc(k) : null;
+      if (!playSrc) { castPlayerFor = null; $("cast-player").replaceChildren(); }
+      else if (castPlayerFor !== playSrc) { castPlayerFor = playSrc; $("cast-player").replaceChildren(castPlayer(k), el("div", { style: "height:12px" })); }
       const parts = [];
       // Team owners, captains and coaches: casting opens once the match has a date and time.
       const requestBox = v.needs_time ? el("p", { class: "muted" }, "🕒 You can request a caster once this match has a date and time.") : null;

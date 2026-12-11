@@ -170,6 +170,12 @@
     <section data-panel="watch" hidden>
       <p class="error" id="cast-error" role="alert"></p>
       <p class="notice" id="cast-notice"></p>
+      <div class="card" id="event-player-card" hidden>
+        <div class="featured-stream">
+          <div id="event-player"></div>
+          <div class="stream-info" id="event-player-info"></div>
+        </div>
+      </div>
       <div class="cast-grid" id="event-casts"></div>
       <p class="muted" id="no-casts" hidden></p>
       <div class="card" id="cast-form-card" hidden>
@@ -179,7 +185,7 @@
           <label>Name<input name="title" maxlength="80" placeholder="Grand final day" required></label>
           <label>Start time<input name="starts_at" type="datetime-local" required></label>
           <label>Caster (optional: a username with the Caster badge; empty = casters are told it needs one)<input name="caster" maxlength="40"></label>
-          <label>Stream (optional: Twitch channel, or a YouTube or Kick link; the caster's Twitch if empty)<input name="stream" maxlength="300"></label>
+          <label>Stream (optional: Twitch channel, or a YouTube or Kick link; the caster's Twitch if empty)<input name="stream" maxlength="300"><span class="muted small">Twitch and Kick channels play right on the site. For YouTube, paste the live video's link (or a youtube.com/channel/UC… link) so it plays here too.</span></label>
           <div class="row"><button type="submit" class="small">Add cast</button></div>
           <p class="error" role="alert"></p>
         </form>
@@ -1259,9 +1265,28 @@
       document.getElementById("cast-error").textContent = isError ? msg : "";
       document.getElementById("cast-notice").textContent = isError ? "" : msg;
     }
+    // The Watch tab's player: a cast on air that can play on the site (the one picked with "Watch here", else the first).
+    let castPlaying = null, castPlayerSrc = null;
+    function renderCastPlayer() {
+      const card = document.getElementById("event-player-card");
+      const live = castsData ? castsData.casts.filter((k) => k.on_air && castEmbedSrc(k)) : [];
+      const k = live.find((x) => x.id === castPlaying) || live[0];
+      if (!k) { card.hidden = true; castPlayerSrc = null; document.getElementById("event-player").replaceChildren(); return; }
+      castPlaying = k.id;
+      card.hidden = false;
+      const src = castEmbedSrc(k);
+      if (src !== castPlayerSrc) { castPlayerSrc = src; document.getElementById("event-player").replaceChildren(castPlayer(k)); }
+      document.getElementById("event-player-info").replaceChildren(
+        el("p", { class: "muted small", style: "margin:0 0 4px" }, "🎙 Cast live"),
+        el("h2", {}, castName(k), " ", castLiveBadge(k)),
+        el("p", { class: "muted small" }, k.match ? k.match.where : "Whole event"),
+        el("p", {}, castCasterList(k)),
+        live.length > 1 ? el("p", { class: "muted small" }, `${live.length - 1} more cast${live.length > 2 ? "s" : ""} on now. Pick "Watch here" on one below to switch.`) : null,
+        el("div", { class: "row" }, castWatchButton(k, true, { secondary: true }), k.match ? el("a", { class: "button small secondary", href: `/match?id=${k.match.id}#watch` }, "Match page") : null));
+    }
     function renderCasts() {
       const now = document.getElementById("watch-now");
-      if (!castsData) { now.hidden = true; return; }
+      if (!castsData) { now.hidden = true; renderCastPlayer(); return; }
       const v = castsData.viewer;
       const list = castsData.casts;
       const live = list.filter((k) => k.on_air);
@@ -1271,11 +1296,14 @@
         now.replaceChildren(el("span", { style: "font-size:1.3rem" }, "🎙"),
           el("div", { class: "grow" }, el("strong", {}, "Live now: ", castName(k)), " ", castLiveBadge(k),
             el("div", { class: "small muted" }, k.casters.length ? ["Cast by ", castCasterList(k)] : "", live.length > 1 ? ` · ${live.length - 1} more cast${live.length > 2 ? "s" : ""} on now` : "")),
-          castWatchButton(k),
+          castEmbedSrc(k) ? el("a", { class: "button small", href: "#watch", onclick: (e) => { e.preventDefault(); castPlaying = k.id; renderCastPlayer(); showTab("watch"); history.replaceState(null, "", location.pathname + location.search + "#watch"); } }, "▶ Watch here") : null,
+          castWatchButton(k, true, { secondary: !!castEmbedSrc(k) }),
           el("a", { class: "button small secondary", href: "#watch", onclick: (e) => { e.preventDefault(); showTab("watch"); history.replaceState(null, "", location.pathname + location.search + "#watch"); } }, "All casts"));
       }
+      renderCastPlayer();
       const claim = (k) => api(`/casts/${k.id}/claim`, { method: "POST", body: {} }).then(async () => { await loadCasts(); showTab(tab); castNote(`You're casting ${castName(k)}.`); }, (err) => castNote(err.message, true));
       document.getElementById("event-casts").replaceChildren(...list.map((k) => castCard(k, {
+        watchHere: (x) => { castPlaying = x.id; renderCastPlayer(); document.getElementById("event-player-card").scrollIntoView({ behavior: "smooth", block: "start" }); },
         viewer: { caster: v.caster, id: v.id }, onClaim: v.caster && v.can_manage ? claim : null,
         onAccept: v.caster && !v.can_manage && !v.banned ? claim : null,
         extra: castControls(k, { canManage: v.can_manage, me: v.id, onDone: async (msg) => { await loadCasts(); showTab(tab); castNote(msg); }, onError: (msg) => castNote(msg, true) }),
