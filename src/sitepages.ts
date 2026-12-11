@@ -3,9 +3,11 @@ import { Hono } from "hono";
 import type { AppEnv } from "./types";
 import { fail, readJson } from "./util";
 import { sendContactEmail } from "./contactmail";
+import { DEFAULT_PRIVACY, DEFAULT_TERMS } from "./legal";
 
 // The pages linked from the footer on every page:
-// - About: text site admins edit on the About page's Edit tab (same "# heading" / "- item" format as the CDL rules).
+// - About, Privacy Policy, Terms of Service: text site admins edit on each page's Edit tab (same "# heading" /
+//   "- item" format as the CDL rules). Privacy and Terms show the starter drafts in legal.ts until someone saves.
 // - Contact Us: anyone can send a message (rate limited per IP in index.ts). Messages are kept here for site
 //   admins (Contact page, Messages tab), admins are notified, and each message is also emailed to
 //   CONTACT_EMAIL_TO (reply-to: the sender) through Cloudflare email (see src/contactmail.ts).
@@ -43,10 +45,15 @@ export function notifyAdmins(db: D1Database, message: string, link: string, now:
 // ---- Public ----
 export const sitePages = new Hono<AppEnv>();
 
-sitePages.get("/pages/about", async (c) => {
-  const row = await c.env.DB.prepare("SELECT content, updated_at, updated_by FROM site_pages WHERE slug = 'about'").first();
+/** Pages admins can edit (slug: name used in messages). */
+export const EDITABLE_PAGES: Record<string, string> = { about: "About page", privacy: "Privacy Policy", terms: "Terms of Service" };
+const DEFAULT_CONTENT: Record<string, string> = { privacy: DEFAULT_PRIVACY, terms: DEFAULT_TERMS };
+
+sitePages.get("/pages/:slug{about|privacy|terms}", async (c) => {
+  const slug = c.req.param("slug");
+  const row = await c.env.DB.prepare("SELECT content, updated_at, updated_by FROM site_pages WHERE slug = ?").bind(slug).first();
   c.header("Cache-Control", "no-store");
-  return c.json({ page: row ?? { content: "", updated_at: null, updated_by: null } });
+  return c.json({ page: row ?? { content: DEFAULT_CONTENT[slug] ?? "", updated_at: null, updated_by: null, is_default: slug in DEFAULT_CONTENT } });
 });
 
 sitePages.get("/contact/topics", (c) => c.json({ topics: CONTACT_TOPICS }));
@@ -110,17 +117,19 @@ adminSitePages.get("/footer-counts", async (c) => {
   return c.json({ contact: can(me, "contact") ? (msgs?.n ?? 0) : 0, applications: can(me, "applications") ? (apps?.n ?? 0) : 0 });
 });
 
-adminSitePages.put("/pages/about", async (c) => {
+adminSitePages.put("/pages/:slug{about|privacy|terms}", async (c) => {
   const me = c.get("user")!;
+  const slug = c.req.param("slug");
+  const name = EDITABLE_PAGES[slug];
   const content = multiLine((await readJson(c)).content);
-  if (!content) return fail(c, 400, "The About page can't be empty.");
-  if (content.length > MAX_ABOUT) return fail(c, 400, `The About page can be at most ${MAX_ABOUT.toLocaleString()} characters.`);
+  if (!content) return fail(c, 400, `The ${name} can't be empty.`);
+  if (content.length > MAX_ABOUT) return fail(c, 400, `The ${name} can be at most ${MAX_ABOUT.toLocaleString()} characters.`);
   const now = Date.now();
   await c.env.DB.prepare(
-    `INSERT INTO site_pages (slug, content, updated_at, updated_by) VALUES ('about', ?, ?, ?)
+    `INSERT INTO site_pages (slug, content, updated_at, updated_by) VALUES (?, ?, ?, ?)
      ON CONFLICT (slug) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
   )
-    .bind(content, now, me.username)
+    .bind(slug, content, now, me.username)
     .run();
   return c.json({ ok: true, updated_at: now });
 });

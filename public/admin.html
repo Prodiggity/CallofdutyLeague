@@ -113,11 +113,13 @@
 
     <div class="card" id="footer-card" hidden>
       <h2>Footer pages</h2>
-      <p class="muted">The footer at the bottom of every page links to Contact Us, About and Apply. Staff, Host, Partner and Caster applications are answered on the Apply page;
+      <p class="muted">The footer at the bottom of every page links to Contact Us, About, Apply, Privacy Policy and Terms of Service. Staff, Host, Partner and Caster applications are answered on the Apply page;
         the site owner turns application types on or off and makes Staff roles on its Edit tab.</p>
       <div class="row">
         <a class="button small" href="/contact?tab=messages" id="contact-link" hidden>Contact messages <span class="count" id="contact-count"></span></a>
         <a class="button small secondary" href="/about?tab=edit" id="about-link" hidden>Edit About page</a>
+        <a class="button small secondary" href="/privacy?tab=edit" id="privacy-link" hidden>Edit Privacy Policy</a>
+        <a class="button small secondary" href="/terms?tab=edit" id="terms-link" hidden>Edit Terms of Service</a>
         <a class="button small" href="/apply?tab=applications" id="apply-link" hidden>Applications <span class="count" id="apply-count"></span></a>
       </div>
     </div>
@@ -544,6 +546,8 @@
       showSiteSub(new URLSearchParams(location.search).get("sub"));
       show("contact-link", may("contact"));
       show("about-link", may("about"));
+      show("privacy-link", may("about"));
+      show("terms-link", may("about"));
       show("apply-link", may("applications"));
       try {
         await load();

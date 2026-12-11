@@ -48,7 +48,7 @@ function routeNeeds(method: string, path: string): Perm[] | "owner" | "admin" {
   if (p.startsWith("/sponsors") || p.startsWith("/sponsor-applications")) return ["sponsors"];
   if (p.startsWith("/home-banners")) return ["banners"];
   if (p === "/footer-counts") return ["contact", "applications"];
-  if (p === "/pages/about") return ["about"];
+  if (/^\/pages\/(about|privacy|terms)$/.test(p)) return ["about"];
   if (p.startsWith("/contact-messages")) return ["contact"];
   if (p.startsWith("/applications")) return ["applications"];
   if (p.startsWith("/twitch")) return ["twitch"];

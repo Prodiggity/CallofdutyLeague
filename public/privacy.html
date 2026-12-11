@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Policy · Crowned Arena</title>
+  <meta name="description" content="How Crowned Arena collects, uses and protects your information.">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/img/favicon-192.png">
+  <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+</head>
+<body data-page="privacy" data-title="Privacy Policy">
+  <header class="site">
+    <a class="brand" href="/"><img src="/img/crowned-arena-logo.png" alt="Crowned Arena" width="616" height="96"></a>
+    <nav></nav>
+  </header>
+  <main>
+    <h1>Privacy Policy</h1>
+    <p class="error" id="page-error" role="alert"></p>
+    <p class="notice" id="page-notice"></p>
+
+    <div class="tabs" id="tabs" role="tablist" hidden>
+      <button class="small secondary active" data-tab="view" role="tab" type="button">Privacy Policy</button>
+      <button class="small secondary" data-tab="edit" role="tab" type="button">Edit page</button>
+    </div>
+
+    <section id="tab-view">
+      <div class="card">
+        <div class="rules-body page-text" id="page-body"><p class="muted">Loading…</p></div>
+      </div>
+      <p class="muted small">See also our <a href="/privacy">Privacy Policy</a> and <a href="/terms">Terms of Service</a>. Questions? <a href="/contact">Contact us</a>.</p>
+    </section>
+
+    <section id="tab-edit" hidden>
+      <div class="card">
+        <h2>Edit the Privacy Policy</h2>
+        <p class="muted small">Start a line with <code>#</code> for a heading, <code>##</code> for a smaller heading and <code>- </code> for a bullet point.
+          Anything else is a paragraph; leave a blank line between paragraphs. Remember to change the "Last updated" date at the top.
+          Saving changes the page for everyone straight away.</p>
+        <p class="notice small" id="default-note" hidden>This is the starter draft. It was written from what the site collects and does, but it isn't legal advice: have a lawyer look it over, especially before paid events.</p>
+        <form id="edit-form" novalidate>
+          <div class="field">
+            <label for="page-text">Page text</label>
+            <textarea id="page-text" name="content" rows="24" maxlength="20000" required></textarea>
+          </div>
+          <div class="row">
+            <button type="submit">Save Privacy Policy</button>
+            <button type="button" class="secondary" id="preview-btn">Preview</button>
+          </div>
+          <p class="muted small" id="page-updated"></p>
+          <p class="error" role="alert"></p>
+        </form>
+      </div>
+      <div class="card" id="preview-card" hidden>
+        <h2>Preview</h2>
+        <div class="rules-body page-text" id="preview-body"></div>
+      </div>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+  <script src="/sitepage.js"></script>
+</body>
+</html>
