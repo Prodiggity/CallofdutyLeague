@@ -22,3 +22,9 @@ migrations_dir = "migrations"
 # records the forfeit (match pages also check when they load).
 [triggers]
 crons = ["* * * * *"]
+
+# Emails every Contact Us message to the site's inbox (src/contactmail.ts). Needs Email Routing (with
+# this address verified as a destination) and Email Sending set up for crownedarena.com in Cloudflare.
+[[send_email]]
+name = "CONTACT_MAIL"
+destination_address = "crownedarena@gmail.com"

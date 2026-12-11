@@ -2,11 +2,13 @@ import { can, notifyStaff } from "./perms";
 import { Hono } from "hono";
 import type { AppEnv } from "./types";
 import { fail, readJson } from "./util";
+import { sendContactEmail } from "./contactmail";
 
 // The pages linked from the footer on every page:
 // - About: text site admins edit on the About page's Edit tab (same "# heading" / "- item" format as the CDL rules).
-// - Contact Us: anyone can send a message (rate limited per IP in index.ts). The site can't send email yet,
-//   so messages are kept here for site admins (Contact page, Messages tab) and admins are notified.
+// - Contact Us: anyone can send a message (rate limited per IP in index.ts). Messages are kept here for site
+//   admins (Contact page, Messages tab), admins are notified, and each message is also emailed to
+//   CONTACT_EMAIL_TO (reply-to: the sender) through Cloudflare email (see src/contactmail.ts).
 // - Apply: see apply.ts.
 
 export const MAX_ABOUT = 20_000;
@@ -76,6 +78,20 @@ sitePages.post("/contact", async (c) => {
       .bind(name, email, discord, topic, message, me?.id ?? null, now),
     notifyStaff(db, "contact", `New Contact Us message from ${name}: ${CONTACT_TOPICS[topic]}.`, "/contact?tab=messages", now),
   ]);
+  // Email a copy to CONTACT_EMAIL_TO (the message is already saved either way).
+  const origin = new URL(c.req.url).origin;
+  const text = [
+    `From: ${name} <${email}>`,
+    ...(discord ? [`Discord: ${discord}`] : []),
+    ...(me ? [`Logged in as: ${me.username}`] : []),
+    `About: ${CONTACT_TOPICS[topic]}`,
+    "",
+    message,
+    "",
+    "Reply to this email to answer them.",
+    `All Contact Us messages: ${origin}/contact?tab=messages`,
+  ].join("\n");
+  c.executionCtx.waitUntil(sendContactEmail(c.env, `Contact Us: ${CONTACT_TOPICS[topic]} from ${name}`, text, { email, name }));
   return c.json({ ok: true });
 });
 

@@ -17,6 +17,8 @@ export interface Env {
   RESEND_API_KEY?: string;
   BREVO_API_KEY?: string;
   EMAIL_FROM?: string;
+  /** Cloudflare email binding for Contact Us emails (wrangler.toml [[send_email]], see src/contactmail.ts). */
+  CONTACT_MAIL?: SendEmail;
   /** Twitch app keys (optional, set as secrets): needed to know who is live for the home page's featured stream. */
   TWITCH_CLIENT_ID?: string;
   TWITCH_CLIENT_SECRET?: string;
