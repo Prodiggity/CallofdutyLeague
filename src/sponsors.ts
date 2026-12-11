@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { sniff } from "./images";
 import type { AppEnv } from "./types";
 import { fail, readJson } from "./util";
+import { siteAlert, sponsorListRefresh } from "./sitediscord";
 
 // Site sponsors. Everyone sees them on the Sponsors page and in the scrolling sponsor bar under the
 // top menu; site admins add, edit, reorder and remove them (on the Sponsors page).
@@ -122,6 +123,8 @@ adminSponsors.post("/sponsors", async (c) => {
     )
     .bind(f.name, f.url, f.blurb, (count?.last ?? 0) + 1, now, me.username, now)
     .first<{ id: number }>();
+  // Announced in the site's Discord server (#sponsors) once its logo is in, and the pinned list updated.
+  await db.batch([siteAlert(db, "sponsors", row!.id, "new"), sponsorListRefresh(db)]);
   return c.json({ ok: true, id: row!.id });
 });
 
@@ -132,6 +135,7 @@ adminSponsors.put("/sponsors/:id{[0-9]+}", async (c) => {
     .bind(f.name, f.url, f.blurb, Date.now(), Number(c.req.param("id")))
     .run();
   if (!res.meta.changes) return fail(c, 404, "Sponsor not found.");
+  await sponsorListRefresh(c.env.DB).run();
   return c.json({ ok: true });
 });
 
@@ -143,6 +147,7 @@ adminSponsors.delete("/sponsors/:id{[0-9]+}", async (c) => {
     db.prepare("DELETE FROM images WHERE kind = 'sponsor' AND ref_id = ?").bind(id),
   ]);
   if (!res.meta.changes) return fail(c, 404, "Sponsor not found.");
+  await sponsorListRefresh(db).run();
   return c.json({ ok: true });
 });
 
@@ -154,7 +159,7 @@ adminSponsors.put("/sponsors/order", async (c) => {
   const current = (await db.prepare("SELECT id FROM sponsors").all<{ id: number }>()).results.map((r) => r.id);
   const same = ids.length === current.length && new Set(ids).size === ids.length && ids.every((id) => current.includes(id));
   if (!same) return fail(c, 409, "The sponsor list changed. Reload the page and try again.");
-  if (ids.length) await db.batch(ids.map((id, i) => db.prepare("UPDATE sponsors SET position = ? WHERE id = ?").bind(i + 1, id)));
+  if (ids.length) await db.batch([...ids.map((id, i) => db.prepare("UPDATE sponsors SET position = ? WHERE id = ?").bind(i + 1, id)), sponsorListRefresh(db)]);
   return c.json({ ok: true });
 });
 
@@ -209,7 +214,7 @@ adminSponsors.post("/sponsor-applications/:id{[0-9]+}/approve", async (c) => {
         .prepare("INSERT OR REPLACE INTO images (kind, ref_id, content_type, data, updated_at) VALUES ('sponsor', ?, ?, ?, ?)")
         .bind(row!.id, app.logo_type, app.logo_data, now),
     );
-  await db.batch(steps);
+  await db.batch([...steps, siteAlert(db, "sponsors", row!.id, "new"), sponsorListRefresh(db)]);
   return c.json({ ok: true, id: row!.id });
 });
 

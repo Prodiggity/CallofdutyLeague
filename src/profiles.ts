@@ -4,6 +4,7 @@ import { friendState } from "./friends";
 import { isLive } from "./twitch";
 import type { AppEnv } from "./types";
 import { fail, readJson } from "./util";
+import { siteAlert } from "./sitediscord";
 
 /** Page sizes for match history lists (profiles, and 8s history in eights.ts). */
 export const PER_PAGE = [5, 10, 25, 50];
@@ -438,6 +439,8 @@ profiles.put("/me/profile", requireUser, async (c) => {
     if (v && !HANDLE[key].re.test(v)) return fail(c, 400, HANDLE[key].help);
     handles[key] = v || null;
   }
+  const was = await c.env.DB.prepare("SELECT looking_for_team FROM users WHERE id = ?").bind(user.id).first<{ looking_for_team: number }>();
+  const looking = body.looking_for_team === true;
   // A new Twitch name starts as offline until the next check with Twitch.
   await c.env.DB.prepare(
     `UPDATE users SET bio = ?1, platform = ?2, play_role = ?3,
@@ -449,6 +452,10 @@ profiles.put("/me/profile", requireUser, async (c) => {
       typeof body.show_online === "boolean" ? Number(body.show_online) : null,
       typeof body.twitch_embed === "boolean" ? Number(body.twitch_embed) : null, user.id)
     .run();
+  // Free agents are posted in the site's Discord server (#free-agents), banned players never.
+  // Switching off edits that post; switching back on within a day brings it back instead of posting again.
+  if (!!was?.looking_for_team !== looking && (!looking || !isBanned(user.banned_until)))
+    await siteAlert(c.env.DB, "freeagents", user.id, looking ? "on" : "off").run();
   return c.json({ ok: true });
 });
 
