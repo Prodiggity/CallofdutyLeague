@@ -32,44 +32,22 @@ function castStreamText(k) {
   return null;
 }
 
-/**
- * The address of a player that shows the cast's stream right on the site, or null when it can't be shown
- * here (no stream, or a YouTube link to a whole channel by @name, which YouTube won't play in a page).
- * Twitch: Twitch's player. YouTube: a video or live link, or a youtube.com/channel/UC... link (its live stream).
- * Kick: the channel's player. Players start muted (browsers only autoplay muted video).
- */
+/** The address of Twitch's player for the cast's stream, or null when it isn't on Twitch (YouTube/Kick casts link out). */
 function castEmbedSrc(k, { autoplay = false } = {}) {
-  if (k.channel) return `https://player.twitch.tv/?channel=${encodeURIComponent(k.channel)}&parent=${encodeURIComponent(location.hostname)}&muted=true&autoplay=${autoplay}`;
-  if (!k.stream_url) return null;
-  let u;
-  try { u = new URL(k.stream_url); } catch { return null; }
-  const host = u.hostname.toLowerCase().replace(/^(www|m)\./, "");
-  const parts = u.pathname.split("/").filter(Boolean);
-  if (host === "kick.com") {
-    return parts.length === 1 && /^[A-Za-z0-9_-]{1,40}$/.test(parts[0])
-      ? `https://player.kick.com/${encodeURIComponent(parts[0])}?autoplay=${autoplay}&muted=true` : null;
-  }
-  const yt = (q) => `https://www.youtube.com/embed/${q}${q.includes("?") ? "&" : "?"}autoplay=${autoplay ? 1 : 0}&mute=1&playsinline=1&rel=0`;
-  const VIDEO = /^[A-Za-z0-9_-]{11}$/;
-  if (host === "youtu.be") return parts[0] && VIDEO.test(parts[0]) ? yt(parts[0]) : null;
-  if (host !== "youtube.com") return null;
-  if (parts[0] === "watch") { const v = u.searchParams.get("v"); return v && VIDEO.test(v) ? yt(v) : null; }
-  if (["live", "embed", "shorts", "v"].includes(parts[0]) && parts[1] && VIDEO.test(parts[1])) return yt(parts[1]);
-  if (parts[0] === "channel" && /^UC[A-Za-z0-9_-]{22}$/.test(parts[1] || "")) return yt(`live_stream?channel=${parts[1]}`);
-  return null;
+  if (!k.channel) return null;
+  return `https://player.twitch.tv/?channel=${encodeURIComponent(k.channel)}&parent=${encodeURIComponent(location.hostname)}&muted=true&autoplay=${autoplay}`;
 }
 
-/** The cast's stream as a player on the page (16:9), or a "watch it on YouTube/Kick" box when it can't play here. */
+/** The cast's Twitch stream as a player on the page (16:9), or a "watch it on YouTube/Kick" box. */
 function castPlayer(k, { autoplay = false } = {}) {
   const src = castEmbedSrc(k, { autoplay });
   if (!src) {
     return el("div", { class: "twitch-frame off" },
       el("div", { style: "text-align:center;padding:12px" },
-        el("p", {}, "This cast can't play here."), castWatchButton(k, true)));
+        el("p", {}, "This cast streams on ", /kick\.com/i.test(k.stream_url || "") ? "Kick" : "YouTube", "."), castWatchButton(k, true)));
   }
-  const where = k.channel ? "Twitch" : /kick\.com/i.test(k.stream_url) ? "Kick" : "YouTube";
-  return el("div", { class: "twitch-frame" },
-    el("iframe", { src, title: `${castName(k)} on ${where}`, allowfullscreen: true, loading: "lazy",
+    return el("div", { class: "twitch-frame" },
+    el("iframe", { src, title: `${castName(k)} on Twitch`, allowfullscreen: true, loading: "lazy",
       allow: "autoplay; fullscreen; encrypted-media; picture-in-picture", referrerpolicy: "strict-origin-when-cross-origin" }));
 }
 
@@ -127,9 +105,6 @@ function castCard(k, opts = {}) {
     el("div", { class: "cast-foot" }, el("div", {}, castCasterList(k)), actions, opts.extra || null));
 }
 
-/** Under stream boxes: which links play right on the site. */
-const STREAM_HINT = "Twitch and Kick channels play right on the site. For YouTube, paste the live video's link (or a youtube.com/channel/UC… link) so it plays here too.";
-
 /**
  * Controls for the host and the cast's casters: add/remove casters, stream, time, leave, remove.
  * opts: { canManage, me (viewer id), onDone(message) , onError(message) }
@@ -152,7 +127,7 @@ function castControls(k, opts) {
   }
   // Stream and time.
   const stream = el("input", { value: k.custom_channel ? (k.channel || k.stream_url || "") : "", placeholder: k.casters[0] && k.casters[0].twitch ? `${k.casters[0].twitch} (first caster's Twitch)` : "Twitch channel, or a YouTube or Kick link", "aria-label": "Stream", maxlength: "300" });
-  const fields = [el("label", {}, "Stream", stream, el("span", { class: "muted small" }, STREAM_HINT))];
+  const fields = [el("label", {}, "Stream", stream)];
   let time = null, title = null;
   if (!k.match || !k.match.agreed_time) {
     time = el("input", { type: "datetime-local", value: castLocalInput(k.starts_at), "aria-label": "Start time" });
