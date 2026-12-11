@@ -20,16 +20,8 @@ function parseFrom(from: string) {
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
-/** A plain email with one button. Returns true if the email service accepted it.
- *  replyTo: where "Reply" in the reader's mail app goes (e.g. the person who filled in the Contact Us form). */
-export async function sendEmail(
-  env: Env,
-  to: string,
-  subject: string,
-  lines: string[],
-  button?: { text: string; url: string },
-  replyTo?: { email: string; name?: string },
-) {
+/** A plain email with one button. Returns true if the email service accepted it. */
+export async function sendEmail(env: Env, to: string, subject: string, lines: string[], button?: { text: string; url: string }) {
   if (!emailEnabled(env)) return false;
   const text = [...lines, ...(button ? ["", `${button.text}: ${button.url}`] : []), "", "Crowned Arena"].join("\n");
   const html =
@@ -42,7 +34,7 @@ export async function sendEmail(
     `<p style="color:#666;font-size:13px">Crowned Arena</p></div>`;
   // Local testing only (.dev.vars): print the email instead of sending it.
   if (env.EMAIL_DEV_LOG === "1" && !env.RESEND_API_KEY && !env.BREVO_API_KEY) {
-    console.log(`[email] to=${to}${replyTo ? ` reply-to=${replyTo.email}` : ""} subject=${subject}\n${text}`);
+    console.log(`[email] to=${to} subject=${subject}\n${text}`);
     return true;
   }
   try {
@@ -51,27 +43,13 @@ export async function sendEmail(
       res = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          from: env.EMAIL_FROM,
-          to: [to],
-          subject,
-          text,
-          html,
-          ...(replyTo ? { reply_to: replyTo.name ? `${replyTo.name.replace(/[<>"]/g, "")} <${replyTo.email}>` : replyTo.email } : {}),
-        }),
+        body: JSON.stringify({ from: env.EMAIL_FROM, to: [to], subject, text, html }),
       });
     } else {
       res = await fetch("https://api.brevo.com/v3/smtp/email", {
         method: "POST",
         headers: { "api-key": env.BREVO_API_KEY!, "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({
-          sender: parseFrom(env.EMAIL_FROM!),
-          to: [{ email: to }],
-          subject,
-          textContent: text,
-          htmlContent: html,
-          ...(replyTo ? { replyTo: { email: replyTo.email, ...(replyTo.name ? { name: replyTo.name } : {}) } } : {}),
-        }),
+        body: JSON.stringify({ sender: parseFrom(env.EMAIL_FROM!), to: [{ email: to }], subject, textContent: text, htmlContent: html }),
       });
     }
     if (!res.ok) console.error("email failed", res.status, (await res.text()).slice(0, 300));
