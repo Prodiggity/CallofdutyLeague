@@ -155,6 +155,19 @@
       </form>
     </div>
 
+    <div class="card" id="discord-card" hidden>
+      <h2>Site Discord</h2>
+      <p class="muted">Posts in the site's own Discord server: new scrims from the Scrim Finder, players who switch on "Looking for team", and new sponsors with their logo.
+        Pick a main channel, then send each type to its own channel. If the server has #scrim-finder, #free-agents and #sponsors, they're picked for you.
+        A scrim's post is marked taken or cancelled later. A free agent is posted once a day at most, and banned players never.</p>
+      <div id="site-discord"></div>
+      <div id="sponsor-pin" hidden>
+        <h3>Pinned sponsor list</h3>
+        <p class="muted small">One message listing every sponsor with their logo, pinned in the Sponsors channel. It updates by itself whenever sponsors are added, changed, reordered or removed.
+          Pinning needs the bot to have Manage Messages (or Pin Messages) there.</p>
+        <div id="sponsor-pin-body"></div>
+      </div>
+    </div>
     <div class="card" id="twitch-card" hidden>
       <h2>Featured Twitch stream</h2>
       <p class="muted"><strong>Random:</strong> each week (from Monday 00:00 UTC) the site picks one player's stream at random from players who are live on Twitch.
@@ -231,7 +244,7 @@
     let me = null;
     const may = (perm) => canDo(me, perm);
     const PLAYER_PERMS = ["ban", "permaban", "delete_users", "email_bans", "reset_links", "hosting", "partners", "casters"];
-    const SITE_PERMS = ["rules", "banners", "sponsors", "contact", "about", "applications", "site_menu", "twitch", "eights"];
+    const SITE_PERMS = ["rules", "banners", "sponsors", "contact", "about", "applications", "site_menu", "twitch", "eights", "site_discord"];
     // Site settings sub-tabs: [key, label, card id, can this player use it].
     const SITE_SUBS = () => [
       ["rules", "CDL rules", "rules-card", may("rules")],
@@ -241,6 +254,7 @@
       ["menu", "League menu tab", "menu-card", may("site_menu")],
       ["twitch", "Featured stream", "twitch-card", may("twitch")],
       ["eights", "8s", "eights-card", may("eights")],
+      ["discord", "Discord", "discord-card", may("site_discord")],
     ].filter((x) => x[3]);
     let siteSub = null;
     function showSiteSub(name) {
@@ -253,9 +267,10 @@
         type: "button", role: "tab", class: `small secondary${k === name ? " active" : ""}`, "aria-selected": String(k === name),
         onclick: () => { showSiteSub(k); history.replaceState(null, "", `/admin?tab=site&sub=${k}`); },
       }, label, k === "footer" ? el("span", { class: "count", id: "footer-sub-count" }) : null)));
-      for (const card of ["rules-card", "banners-card", "sponsors-card", "footer-card", "menu-card", "twitch-card", "eights-card"])
+      for (const card of ["rules-card", "banners-card", "sponsors-card", "footer-card", "menu-card", "twitch-card", "eights-card", "discord-card"])
         document.getElementById(card).hidden = !subs.some(([k, , id]) => k === name && id === card);
       if (name === "banners" && !bannersLoaded) loadBanners().catch((err) => { pageError.textContent = err.message; });
+      if (name === "discord") loadSiteDiscord().catch((err) => { pageError.textContent = err.message; });
     }
     let tab = null;
     function tabList() {
@@ -558,6 +573,43 @@
       } catch (err) { pageError.textContent = err.message; }
     })();
     document.getElementById("search").addEventListener("input", draw);
+
+    // ---- Site Discord: scrims, free agents and sponsors posted in the site's own server ----
+    async function siteDiscordAct(fn, notice) {
+      pageError.textContent = pageNotice.textContent = "";
+      try { const r = await fn(); if (notice) pageNotice.textContent = typeof notice === "function" ? notice(r) : notice; drawSiteDiscord(r); return r; }
+      catch (err) { pageError.textContent = err.message; }
+    }
+    async function loadSiteDiscord() { drawSiteDiscord(await api("/admin/site-discord")); }
+    function drawSiteDiscord(d) {
+      const box = document.getElementById("site-discord");
+      if (!d.bot_ready) { box.replaceChildren(el("p", { class: "muted" }, "The site's Discord bot isn't set up (DISCORD_BOT_TOKEN in Cloudflare).")); return; }
+      const h = d.channel;
+      const picker = el("div", { class: "discord-picker" });
+      discordChannelPicker(picker, { onPick: (pick) => siteDiscordAct(() => api("/admin/site-discord", { method: "PUT", body: pick }),
+        (r) => `Main channel saved. The bot posted a welcome message there.${r.defaults && r.defaults.length ? ` Also picked ${r.defaults.join(", ")} for you.` : ""}`) });
+      const routes = el("div", { class: "discord-routes" });
+      discordRoutes(routes, h, (body) => siteDiscordAct(() => api("/admin/site-discord/routes", { method: "PUT", body }), "Saved.").then((r) => r !== undefined));
+      box.replaceChildren(
+        el("div", { class: "row" }, discordTargetText(h, "Off. Pick a channel below."),
+          h.set ? el("button", { type: "button", class: "small secondary", onclick: () => {
+            if (confirm("Stop all site posts in Discord? The channel picks for each type are forgotten too.")) siteDiscordAct(() => api("/admin/site-discord", { method: "DELETE" }), "Site Discord posts are off.");
+          } }, "Remove") : null),
+        routes,
+        picker);
+      // The pinned sponsor list.
+      document.getElementById("sponsor-pin").hidden = !h.set && !d.pin;
+      const pin = d.pin;
+      document.getElementById("sponsor-pin-body").replaceChildren(el("div", { class: "row" },
+        pin ? el("span", { class: "checkin-done" }, `✓ Pinned in ${pin.label || "the sponsors channel"}`, pin.url ? " · " : null, pin.url ? el("a", { href: pin.url, target: "_blank", rel: "noopener" }, "Open in Discord ↗") : null)
+          : el("span", { class: "muted" }, "Not posted yet."),
+        el("button", { type: "button", class: "small", onclick: () => siteDiscordAct(() => api("/admin/site-discord/sponsor-list", { method: "POST" }),
+          (r) => r.posted ? (r.pinned ? "Sponsor list posted and pinned." : "Sponsor list posted, but the bot couldn't pin it. Give it Manage Messages in that channel, or pin it yourself in Discord.") : "Sponsor list updated.") },
+          pin ? "Update now" : "Post and pin sponsor list"),
+        pin ? el("button", { type: "button", class: "small secondary", onclick: () => {
+          if (confirm("Delete the pinned sponsor list message from Discord?")) siteDiscordAct(() => api("/admin/site-discord/sponsor-list", { method: "DELETE" }), "Sponsor list message deleted.");
+        } }, "Delete it") : null));
+    }
 
     async function loadRules() {
       const { rules } = await api("/rules");
