@@ -1002,3 +1002,78 @@ ul.list li.notif-item { flex-wrap: nowrap; align-items: flex-start; }
 .notif-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 button.notif-clear { background: transparent; border: 1px solid var(--border); color: var(--muted); width: 30px; height: 30px; padding: 0; font-size: 1.1rem; line-height: 1; border-radius: 6px; cursor: pointer; }
 button.notif-clear:hover, button.notif-clear:focus-visible { color: var(--danger); border-color: var(--danger); }
+
+/* ---- Leagues / Tournaments directory (card grid) ---- */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.dir-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px 24px; flex-wrap: wrap; margin-bottom: 8px; }
+.dir-eyebrow { margin: 0 0 4px; color: var(--accent); font-size: 0.78rem; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; }
+.dir-title-row { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.dir-title-row h1 { margin: 0; font-size: 2rem; }
+.dir-count { color: var(--muted); font-weight: 700; font-size: 1.05rem; }
+.dir-count:empty { display: none; }
+.dir-tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.dir-tools.creating .dir-search, .dir-tools.creating select { display: none; }
+.dir-tools select { width: auto; min-width: 140px; margin: 0; }
+.dir-tools button { margin: 0; }
+.dir-search { position: relative; display: block; margin: 0; }
+.dir-search input { margin: 0; width: 230px; padding-left: 36px; }
+.dir-search-icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); display: inline-flex; pointer-events: none; }
+.dir-search-icon svg { display: block; }
+.dir-rule { border: 0; border-top: 1px solid var(--border); margin: 0 0 20px; }
+#page-intro { margin-top: 0; }
+.dir-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 20px; }
+.dir-card { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; transition: border-color .15s, transform .15s; }
+.dir-card:hover { border-color: var(--muted); transform: translateY(-2px); }
+.dir-card.partner { border-color: rgba(242, 169, 0, .45); }
+.dir-card.partner:hover { border-color: var(--accent); }
+.dir-banner { position: relative; display: flex; align-items: center; justify-content: center; height: 170px; padding-top: 22px; overflow: hidden; text-decoration: none;
+  background: radial-gradient(circle at 50% 120%, rgba(242, 169, 0, .22), transparent 60%), linear-gradient(135deg, #1d232c, #0d0f12); border-bottom: 1px solid var(--border); }
+.dir-banner-bg { position: absolute; inset: -20%; width: 140%; height: 140%; object-fit: cover; filter: blur(28px) saturate(1.3); opacity: .45; }
+.dir-banner-logo { position: relative; width: 124px; height: 124px; object-fit: cover; border-radius: 16px; box-shadow: 0 10px 30px rgba(0, 0, 0, .55); }
+.dir-banner-initials { position: relative; font-size: 3.4rem; font-weight: 900; letter-spacing: 0.04em; color: var(--accent); text-shadow: 0 4px 20px rgba(0, 0, 0, .6); }
+.dir-status { position: absolute; top: 12px; left: 12px; font-size: 0.78rem; font-weight: 800; padding: 4px 10px; border-radius: 6px; }
+.dir-status.open { background: var(--accent); color: var(--accent-ink); }
+.dir-status.live { background: #123b26; color: #6ff0a6; border: 1px solid #2b7a4f; }
+.dir-status.done, .dir-status.none { background: #232a34; color: var(--text); border: 1px solid #3a4350; }
+.dir-badges { position: absolute; top: 12px; right: 12px; display: flex; gap: 6px; }
+.dir-badges .badge { margin: 0; }
+.dir-body { display: flex; flex-direction: column; flex: 1; padding: 18px 20px 16px; }
+.dir-label { margin: 0 0 6px; color: var(--accent); font-size: 0.74rem; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; }
+.dir-name { margin: 0; font-size: 1.3rem; line-height: 1.25; }
+.dir-name a { color: var(--text); text-decoration: none; }
+.dir-name a:hover { color: var(--accent); }
+.dir-sub { margin: 4px 0 0; font-size: 0.88rem; color: var(--text); }
+.dir-format { margin: 6px 0 0; font-size: 0.88rem; }
+.dir-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0; padding: 14px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.dir-stat { display: flex; flex-direction: column; gap: 2px; }
+.dir-stat-label { color: var(--muted); font-size: 0.78rem; }
+.dir-stat strong { font-size: 1.25rem; }
+.dir-meta { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 7px; font-size: 0.88rem; color: var(--muted); }
+.dir-meta li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dir-meta li a { color: var(--text); }
+.dir-meta .tag { margin-right: 2px; }
+.dir-champ { color: var(--text); }
+.dir-champ .dir-icon { color: var(--accent); }
+.dir-icon { display: inline-flex; flex: 0 0 auto; }
+.dir-cta { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border); color: var(--accent); font-weight: 800; text-decoration: none; }
+.dir-cta:hover { text-decoration: underline; }
+.dir-empty { padding: 32px 0; text-align: center; }
+.dir-create { max-width: 880px; }
+#series-intro { margin-top: 0; }
+@media (max-width: 760px) {
+  .dir-tools { width: 100%; }
+  .dir-search { flex: 1 1 100%; }
+  .dir-search input { width: 100%; }
+  .dir-tools select { flex: 1 1 0; min-width: 0; }
+}
+@media (max-width: 480px) {
+  .dir-tools:has(#dir-format:not([hidden])) select { flex: 1 1 calc(50% - 5px); }
+  .dir-tools:has(#dir-format:not([hidden])) button { flex: 1 1 100%; }
+}
+@media (max-width: 560px) {
+  .dir-title-row h1 { font-size: 1.6rem; }
+  .dir-grid { grid-template-columns: 1fr; gap: 16px; }
+  .dir-banner { height: 150px; }
+  .dir-banner-logo { width: 104px; height: 104px; }
+}
+@media (prefers-reduced-motion: reduce) { .dir-card, .dir-card:hover { transition: none; transform: none; } }
