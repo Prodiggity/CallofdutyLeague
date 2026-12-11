@@ -110,8 +110,7 @@
       if (item.kind === "cast") {
         const k = data.live_casts.find((x) => x.id === item.id);
         if (!k) return play(null);
-        $("player").replaceChildren(k.channel ? twitchPlayer(k.channel, { autoplay: true })
-          : el("div", { class: "twitch-frame off" }, el("p", {}, "This cast streams on ", k.stream_url && /kick/i.test(k.stream_url) ? "Kick" : "YouTube", ".")));
+        $("player").replaceChildren(castPlayer(k, { autoplay: true }));
         $("player-info").replaceChildren(
           el("p", { class: "muted small", style: "margin:0 0 4px" }, "🎙 Cast live"),
           el("h2", {}, castName(k), " ", castLiveBadge(k)),
@@ -167,9 +166,9 @@
       // Without the Twitch keys the site can't tell who is live; say so to admins only.
       $("twitch-note").hidden = data.twitch_enabled || !(me && me.user.admin_access);
       $("twitch-note").textContent = "Admins: LIVE badges need the site's Twitch check switched on (Admin > Site settings > Featured stream has the steps).";
-      // Keep what's playing; otherwise start the first cast on Twitch (muted).
-      const still = playing && (playing.kind === "cast" ? casts.some((k) => k.id === playing.id && k.channel) : live.some((s) => s.id === playing.id));
-      if (!still) { const first = casts.find((k) => k.channel); play(first ? { kind: "cast", id: first.id } : null); }
+      // Keep what's playing; otherwise start the first cast that can play here (muted).
+      const still = playing && (playing.kind === "cast" ? casts.some((k) => k.id === playing.id && castEmbedSrc(k)) : live.some((s) => s.id === playing.id));
+      if (!still) { const first = casts.find((k) => castEmbedSrc(k)); play(first ? { kind: "cast", id: first.id } : null); }
     }
 
     // ---- Schedule ----

@@ -32,6 +32,25 @@ function castStreamText(k) {
   return null;
 }
 
+/** The address of Twitch's player for the cast's stream, or null when it isn't on Twitch (YouTube/Kick casts link out). */
+function castEmbedSrc(k, { autoplay = false } = {}) {
+  if (!k.channel) return null;
+  return `https://player.twitch.tv/?channel=${encodeURIComponent(k.channel)}&parent=${encodeURIComponent(location.hostname)}&muted=true&autoplay=${autoplay}`;
+}
+
+/** The cast's Twitch stream as a player on the page (16:9), or a "watch it on YouTube/Kick" box. */
+function castPlayer(k, { autoplay = false } = {}) {
+  const src = castEmbedSrc(k, { autoplay });
+  if (!src) {
+    return el("div", { class: "twitch-frame off" },
+      el("div", { style: "text-align:center;padding:12px" },
+        el("p", {}, "This cast streams on ", /kick\.com/i.test(k.stream_url || "") ? "Kick" : "YouTube", "."), castWatchButton(k, true)));
+  }
+    return el("div", { class: "twitch-frame" },
+    el("iframe", { src, title: `${castName(k)} on Twitch`, allowfullscreen: true, loading: "lazy",
+      allow: "autoplay; fullscreen; encrypted-media; picture-in-picture", referrerpolicy: "strict-origin-when-cross-origin" }));
+}
+
 function castLiveBadge(k) {
   if (k.live) return el("span", { class: "pill on-air", title: "Live on Twitch now" }, "● LIVE");
   if (k.on_air) return el("span", { class: "pill live" }, "On now");
@@ -71,8 +90,8 @@ function castCard(k, opts = {}) {
     k.match ? k.match.where : "Whole event",
     castStreamText(k) ? ` · ${castStreamText(k)}` : "");
   const actions = el("div", { class: "row cast-actions" },
-    opts.watchHere && k.channel ? el("button", { type: "button", class: "small", onclick: () => opts.watchHere(k) }, "Watch here") : null,
-    castWatchButton(k, true, { secondary: !!(opts.watchHere && k.channel) }),
+    opts.watchHere && (k.on_air || k.live) && castEmbedSrc(k) ? el("button", { type: "button", class: "small", onclick: () => opts.watchHere(k) }, "Watch here") : null,
+    castWatchButton(k, true, { secondary: !!(opts.watchHere && (k.on_air || k.live) && castEmbedSrc(k)) }),
     k.match && !opts.hideMatchLink ? el("a", { class: "button small secondary", href: `/match?id=${k.match.id}#watch` }, "Match page") : null,
     opts.onClaim && opts.viewer && opts.viewer.caster && !k.casters.some((x) => x.id === opts.viewer.id) && k.casters.length < 3
       ? el("button", { type: "button", class: "small", onclick: () => opts.onClaim(k) }, k.casters.length ? "Join as caster" : "✅ Accept")
