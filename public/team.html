@@ -288,7 +288,7 @@
         el("button", { type: "button", role: "tab", class: "small secondary" + (v === tstatsMode ? " active" : ""), "aria-selected": String(v === tstatsMode),
           onclick: () => { tstatsMode = v; renderTeamStats(); } }, label)));
       if (!tstats.players.length) { box.replaceChildren(el("p", { class: "muted" }, tstatsMode === "all" ? "No confirmed stats yet." : "No confirmed stats in this mode yet.")); return; }
-      const obj = { hardpoint: ["Hill/map", (x) => fmtTime(x.hill)], hijack: ["Obj/map", (x) => fmtTime(x.obj)], snd: ["FB/map", (x) => fmtNum(x.fb, 2)] }[tstatsMode];
+      const obj = { hardpoint: ["Hill/map", (x) => fmtTime(x.hill)], hijack: ["Obj/map", (x) => fmtTime(x.obj)] }[tstatsMode];
       const head = ["Player", "Maps", "K/D", "Kills/map", "Dmg/map", ...(obj ? [obj[0]] : []), ...(tstatsMode === "snd" ? ["Plants", "Defuses"] : [])];
       box.replaceChildren(el("div", { class: "table-wrap" }, el("table", { class: "stat-table" },
         el("thead", {}, el("tr", {}, ...head.map((h, i) => el("th", { class: i ? "num" : "" }, h)))),

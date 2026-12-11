@@ -28,3 +28,8 @@ crons = ["* * * * *"]
 [[send_email]]
 name = "CONTACT_MAIL"
 destination_address = "crownedarena@gmail.com"
+
+# Cloudflare Workers AI: reads scoreboard screenshots into player stats (src/scoreboard.ts). No key needed;
+# every account gets a free daily allowance.
+[ai]
+binding = "AI"

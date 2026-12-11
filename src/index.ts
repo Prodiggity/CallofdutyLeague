@@ -88,6 +88,8 @@ api.on("POST", "/events", rateLimit("create-event", 20, HOUR));
 api.on("POST", "/events/:id/announcements", rateLimit("announcements", 30, HOUR));
 api.on("POST", ["/series", "/series/:id/seasons"], rateLimit("create-series", 20, HOUR));
 api.on("PUT", ["/me/avatar", "/teams/:id/logo", "/events/:id/logo", "/series/:id/logo", "/sponsors/:id/logo", "/banners/:id/image", "/matches/:id/stats/shots/:n"], rateLimit("uploads", 30, HOUR));
+// Reading a scoreboard screenshot uses Cloudflare's AI (free up to a daily allowance), so keep it in check.
+api.on("POST", "/matches/:id/stats/read/:n", rateLimit("scoreboard-reads", 30, HOUR));
 api.on("POST", "/sponsor-applications", rateLimit("sponsor-applications", 10, HOUR, "ip"));
 api.on("POST", "/contact", rateLimit("contact", 5, HOUR, "ip"));
 api.on("POST", "/applications", rateLimit("applications", 10, HOUR));

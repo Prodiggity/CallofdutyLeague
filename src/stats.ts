@@ -5,6 +5,7 @@ import { eventAlert } from "./discord";
 import { bestOfFor, canManage, checkNeutral, handle, isEventAdmin, leadTeams, loadMatch, matchWhere, ResultError } from "./events";
 import type { EventRow, MatchRow } from "./events";
 import { sniff } from "./images";
+import { readScoreboard } from "./scoreboard";
 import type { AppEnv } from "./types";
 import { fail, readJson } from "./util";
 import { buildVeto, DEFAULT_ORDER, MODE_NAMES, MODES, vetoState } from "./veto";
@@ -24,15 +25,14 @@ export const stats = new Hono<AppEnv>();
 export const OBJECTIVE: Record<Mode, { key: Field; label: string; short: string; time?: boolean }[]> = {
   hardpoint: [{ key: "hill_time", label: "Hill time", short: "Hill", time: true }],
   snd: [
-    { key: "first_bloods", label: "First bloods", short: "FB" },
     { key: "plants", label: "Plants", short: "Plants" },
     { key: "defuses", label: "Defuses", short: "Defuses" },
   ],
   hijack: [{ key: "obj_time", label: "Objective time", short: "Obj", time: true }],
 };
-type Field = "kills" | "deaths" | "damage" | "hill_time" | "obj_time" | "plants" | "defuses" | "first_bloods";
+type Field = "kills" | "deaths" | "damage" | "hill_time" | "obj_time" | "plants" | "defuses";
 const LIMITS: Record<Field, number> = {
-  kills: 300, deaths: 300, damage: 60000, hill_time: 1800, obj_time: 1800, plants: 13, defuses: 13, first_bloods: 13,
+  kills: 300, deaths: 300, damage: 60000, hill_time: 1800, obj_time: 1800, plants: 13, defuses: 13,
 };
 const fieldsFor = (mode: Mode): Field[] => ["kills", "deaths", "damage", ...OBJECTIVE[mode].map((o) => o.key)];
 
@@ -151,10 +151,10 @@ async function makeFinal(db: D1Database, event: EventRow, match: StatsMatch, she
         db
           .prepare(
             `INSERT INTO player_map_stats (match_id, map_no, event_id, team_id, user_id, mode, map_name, won, kills, deaths, damage,
-               hill_time, obj_time, plants, defuses, first_bloods, played_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               hill_time, obj_time, plants, defuses, played_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .bind(match.id, m.n, event.id, teamId, Number(uid), m.mode, m.map, won ? 1 : 0, line.kills ?? 0, line.deaths ?? 0, line.damage ?? 0,
-            line.hill_time ?? null, line.obj_time ?? null, line.plants ?? null, line.defuses ?? null, line.first_bloods ?? null, playedAt),
+            line.hill_time ?? null, line.obj_time ?? null, line.plants ?? null, line.defuses ?? null, playedAt),
       );
     }
   }
@@ -235,6 +235,8 @@ stats.get(
       final: match.stats_status === "final" ? final : null,
       reports: Object.fromEntries(reports.results.map((r) => [r.team_id, { sheet: JSON.parse(r.data) as Sheet, at: r.created_at }])),
       shots: Object.fromEntries(shots.results.map((s) => [s.map_no, s.updated_at])),
+      // Screenshots can be read into stats automatically (Cloudflare Workers AI).
+      can_read: !!c.env.AI,
       viewer: {
         lead_team_ids: leads,
         can_settle: manage && neutral,
@@ -404,6 +406,41 @@ stats.delete(
   }),
 );
 
+// Reads a map's uploaded screenshot with Cloudflare's AI and returns the stats it found, by player.
+// The page fills them in and sends them as that team's version (or the host's), so the other team
+// still confirms. Nothing is saved here.
+stats.post(
+  "/matches/:id/stats/read/:n",
+  requireUser,
+  handle(async (c) => {
+    const user = c.get("user")!;
+    if (isBanned(user.banned_until)) return fail(c, 403, bannedMessage(user));
+    const { match, event, maps, players } = await loadStatsMatch(c);
+    const n = Number(c.req.param("n"));
+    const map = maps.find((m) => m.n === n);
+    if (!map) return fail(c, 400, "That map wasn't played.");
+    const db = c.env.DB;
+    const leads = await leadTeams(db, user.id, match);
+    if (!leads.length && !(await canManage(c, user, event))) return fail(c, 403, "Only the two teams' owners, captains and coaches (or the host) can do this.");
+    const shot = await db.prepare("SELECT content_type, data FROM match_stat_shots WHERE match_id = ? AND map_no = ?").bind(match.id, n).first<{ content_type: string; data: string }>();
+    if (!shot) return fail(c, 404, "Upload the scoreboard screenshot for this map first.");
+    if (!c.env.AI) return fail(c, 409, "Reading screenshots isn't set up on this site yet. Type the stats in instead.");
+    const teams = await db
+      .prepare("SELECT t.id, COALESCE(u.username, t.name) AS name FROM teams t LEFT JOIN users u ON u.id = t.solo_user_id WHERE t.id IN (?, ?)")
+      .bind(match.team1_id, match.team2_id)
+      .all<{ id: number; name: string }>();
+    const teamName = (id: number) => teams.results.find((t) => t.id === id)?.name ?? "?";
+    try {
+      const result = await readScoreboard(c.env, { type: shot.content_type, data: shot.data }, map.mode,
+        players.map((p) => ({ id: p.id, ign: p.ign, username: p.username, team: teamName(p.team_id) })));
+      return c.json({ ok: true, map: n, ...result });
+    } catch (err) {
+      console.error("scoreboard read", err);
+      return fail(c, 409, "The screenshot couldn't be read right now (the free daily limit may be used up). Type the stats in instead, or try again later.");
+    }
+  }),
+);
+
 // Anyone can look at a screenshot (it's evidence for the stats on a public match page).
 stats.get("/matches/:id/stats/shots/:n", async (c) => {
   const row = await c.env.DB.prepare("SELECT content_type, data FROM match_stat_shots WHERE match_id = ? AND map_no = ?")
@@ -421,7 +458,7 @@ stats.get("/matches/:id/stats/shots/:n", async (c) => {
 const totals = (p: string) => `COUNT(*) AS maps, SUM(${p}.won) AS maps_won, SUM(${p}.kills) AS kills, SUM(${p}.deaths) AS deaths, SUM(${p}.damage) AS damage,
   SUM(${p}.hill_time) AS hill_time, SUM(CASE WHEN ${p}.mode = 'hardpoint' THEN 1 ELSE 0 END) AS hp_maps,
   SUM(${p}.obj_time) AS obj_time, SUM(CASE WHEN ${p}.mode = 'hijack' THEN 1 ELSE 0 END) AS hijack_maps,
-  SUM(${p}.plants) AS plants, SUM(${p}.defuses) AS defuses, SUM(${p}.first_bloods) AS first_bloods,
+  SUM(${p}.plants) AS plants, SUM(${p}.defuses) AS defuses,
   SUM(CASE WHEN ${p}.mode = 'snd' THEN 1 ELSE 0 END) AS snd_maps`;
 
 const modeFilter = (mode: string | undefined) => (mode && MODES.includes(mode as Mode) ? mode : null);

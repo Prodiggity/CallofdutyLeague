@@ -675,7 +675,6 @@ function statRates(r) {
     dpm: per(r.damage, r.maps),
     hill: per(r.hill_time, r.hp_maps),
     obj: per(r.obj_time, r.hijack_maps),
-    fb: per(r.first_bloods, r.snd_maps),
     plants: r.plants || 0,
     defuses: r.defuses || 0,
   };

@@ -41,7 +41,7 @@ function seriesTotals(sheet) {
   for (const n of Object.keys(sheet)) {
     const map = statsData.maps.find((m) => String(m.n) === n);
     for (const [uid, line] of Object.entries(sheet[n])) {
-      const t = (tot[uid] ??= { kills: 0, deaths: 0, damage: 0, maps: 0, hill_time: null, obj_time: null, first_bloods: null, plants: null, defuses: null });
+      const t = (tot[uid] ??= { kills: 0, deaths: 0, damage: 0, maps: 0, hill_time: null, obj_time: null, plants: null, defuses: null });
       t.kills += line.kills; t.deaths += line.deaths; t.damage += line.damage; t.maps++;
       for (const o of statsData.objective[map.mode]) t[o.key] = (t[o.key] ?? 0) + line[o.key];
     }
@@ -55,7 +55,7 @@ function nameCell(p) {
 }
 
 /** A team's table for one map (mode set) or the series (mode null). */
-function teamStatTable(teamId, rows, mode, { editable = false, onInput, compare = null } = {}) {
+function teamStatTable(teamId, rows, mode, { editable = false, onInput, compare = null, highlightEmpty = false } = {}) {
   const cols = mode ? colsFor(mode) : [...STAT_COLS, { key: "kd", short: "K/D", label: "K/D ratio" }, { key: "pm", short: "+/-", label: "Kills minus deaths" }];
   if (!mode) cols.splice(3, 0); // series: K, D, Dmg, K/D, +/-
   const players = playersOfTeam(teamId);
@@ -67,7 +67,7 @@ function teamStatTable(teamId, rows, mode, { editable = false, onInput, compare 
         const v = line && line[c.key] !== undefined ? line[c.key] : "";
         return el("td", { class: "num" }, el("input", {
           type: c.time ? "text" : "number", inputmode: c.time ? "text" : "numeric", min: 0, value: v,
-          placeholder: c.time ? "m:ss" : "", class: c.time ? "time" : "",
+          placeholder: c.time ? "m:ss" : "", class: (c.time ? "time" : "") + (highlightEmpty && v === "" ? " empty" : ""),
           "aria-label": `${p.ign || p.username} ${c.label.toLowerCase()}`,
           oninput: (e) => onInput(p.id, c.key, e.target.value),
         }));
@@ -112,7 +112,8 @@ function statPicker(hasSeries, onPick) {
 }
 function shortMode(mode) { return { hardpoint: "HP", snd: "S&D", hijack: "Hijack" }[mode] || mode; }
 
-function shotBox(n, canUpload) {
+/** A map's screenshot, with upload/replace/remove buttons. onUploaded runs after an upload (the editor reads it with AI). */
+function shotBox(n, canUpload, onUploaded = null, onRead = null) {
   const at = statsData.shots[n];
   const box = el("div", { class: "stat-shot" });
   if (at) {
@@ -130,11 +131,13 @@ function shotBox(n, canUpload) {
           err.textContent = "";
           try {
             await uploadImage(`/matches/${data.match.id}/stats/shots/${n}`, await shrinkImage(file, { fit: true, maxWidth: 1600, maxHeight: 900 }));
-            await loadStats(); renderStats();
+            await loadStats();
+            if (onUploaded) await onUploaded(); else renderStats();
           } catch (e) { err.textContent = e.message; }
         });
         input.click();
-      } }, at ? "Replace screenshot" : "Add scoreboard screenshot"),
+      } }, at ? "Replace screenshot" : onUploaded && statsData.can_read ? "Upload scoreboard screenshot" : "Add scoreboard screenshot"),
+      at && onRead && statsData.can_read ? el("button", { type: "button", class: "small secondary", onclick: () => onRead() }, "Read it again") : null,
       at ? el("button", { type: "button", class: "small secondary", onclick: async () => {
         try { await api(`/matches/${data.match.id}/stats/shots/${n}`, { method: "DELETE" }); await loadStats(); renderStats(); } catch (e) { err.textContent = e.message; }
       } }, "Remove") : null, err));
@@ -207,7 +210,7 @@ function renderStats() {
   if (mine !== null && !s.viewer.banned && s.status !== "final") {
     const theirs = Object.keys(s.reports).map(Number).find((t) => t !== mine);
     const own = s.reports[mine];
-    const label = own ? "Change your stats" : theirs ? "Check and confirm" : "Enter stats";
+    const label = own ? "Change your stats" : theirs ? "Check and confirm" : s.can_read ? "Upload scoreboards" : "Enter stats";
     actions.push(el("button", { type: "button", onclick: () => {
       const base = own ? own.sheet : theirs ? s.reports[theirs].sheet : {};
       statsEdit = { mode: "team", draft: toDraft(base), compare: theirs ? s.reports[theirs].sheet : null };
@@ -278,6 +281,13 @@ function fromDraft(draft) {
   return out;
 }
 
+/** True when every box of a map is filled in for every player. */
+function mapComplete(draft, map) {
+  const rows = draft[String(map.n)];
+  if (!rows) return false;
+  return statsData.players.every((p) => colsFor(map.mode).every((c) => String((rows[p.id] || {})[c.key] ?? "").trim() !== ""));
+}
+
 function sameSheet(a, b) {
   if (!b) return false;
   const norm = (s) => JSON.stringify(Object.keys(s).sort().map((n) => [n, Object.keys(s[n]).sort().map((u) => [u, colsFor(statsData.maps.find((m) => String(m.n) === String(n)).mode).map((c) => s[n][u][c.key])])]));
@@ -292,6 +302,47 @@ function renderStatsEditor(box) {
   statsView = map.n;
   const rows = (ed.draft[String(map.n)] ??= {});
   const onInput = (uid, key, v) => { (rows[uid] ??= {})[key] = v; label(); };
+  ed.reads ??= {};
+  const readNote = el("p", { class: "small", role: "status" });
+  const lastRead = ed.reads[map.n];
+  if (lastRead) {
+    const bits = [];
+    if (lastRead.missing.length) bits.push(`Couldn't find ${lastRead.missing.length} player${lastRead.missing.length === 1 ? "" : "s"} on the scoreboard`);
+    if (lastRead.unmatched.length) bits.push(`didn't recognise ${lastRead.unmatched.map((x) => `"${x}"`).join(", ")}`);
+    readNote.className = bits.length || !mapComplete(ed.draft, map) ? "error small" : "notice small";
+    readNote.textContent = bits.length || !mapComplete(ed.draft, map)
+      ? `Read by AI. ${bits.join(", ")}${bits.length ? ". " : ""}Fill in the empty boxes, and check the numbers against the screenshot.`
+      : "Read by AI. Every box is filled in. Check the numbers against the screenshot.";
+  }
+  // Reads the map's screenshot with AI, fills in its boxes, and sends the team's stats once every map is filled.
+  const read = async () => {
+    readNote.className = "muted small";
+    readNote.textContent = "Reading the scoreboard…";
+    $("stats-error").textContent = "";
+    try {
+      const r = await api(`/matches/${data.match.id}/stats/read/${map.n}`, { method: "POST", body: {} });
+      const cols = colsFor(map.mode);
+      const fresh = {};
+      for (const p of statsData.players) {
+        const line = r.lines[p.id] || {};
+        fresh[p.id] = {};
+        for (const c of cols) fresh[p.id][c.key] = line[c.key] === undefined ? "" : c.time ? fmtTime(line[c.key]) : String(line[c.key]);
+      }
+      ed.draft[String(map.n)] = fresh;
+      ed.reads[map.n] = { missing: r.missing, unmatched: r.unmatched };
+      // Hands-free: once every played map is filled in, a team's first version goes to the other team.
+      if (ed.mode === "team" && !ed.compare && statsData.maps.every((m) => mapComplete(ed.draft, m))) {
+        await sendDraft(true);
+        return;
+      }
+      const next = statsData.maps.find((m) => !mapComplete(ed.draft, m) && !statsData.shots[m.n]);
+      if (mapComplete(ed.draft, map) && next) statsView = next.n;
+      renderStats();
+    } catch (e) {
+      readNote.className = "error small";
+      readNote.textContent = e.message;
+    }
+  };
   const send = el("button", { type: "button" });
   const count = el("p", { class: "muted small" });
   const label = () => {
@@ -300,7 +351,7 @@ function renderStatsEditor(box) {
     if (ed.mode === "host") { send.textContent = "Save as final"; return; }
     send.textContent = ed.compare ? (sameSheet(fromDraft(ed.draft), ed.compare) ? "Confirm these stats" : "Send different stats") : "Send stats";
   };
-  send.onclick = () => {
+  const sendDraft = async (auto) => {
     const maps = fromDraft(ed.draft);
     if (!Object.keys(maps).length) { $("stats-error").textContent = "Enter the stats for at least one map."; return; }
     if (ed.mode === "team" && ed.compare && !sameSheet(maps, ed.compare) &&
@@ -310,20 +361,25 @@ function renderStatsEditor(box) {
       const r = await api(path, { method: "POST", body: { maps } });
       statsView = "series";
       notice(ed.mode === "host" ? "Stats saved as final." : r.state === "confirmed" ? "Confirmed. The stats now count on profiles and leaderboards."
-        : r.state === "disputed" ? "Your stats don't match theirs, so the host or an event admin will settle it." : "Stats sent. The other team confirms them next.");
+        : r.state === "disputed" ? "Your stats don't match theirs, so the host or an event admin will settle it."
+        : auto ? "Every scoreboard was read, so your stats were sent. The other team confirms them next. You can still change them until then."
+        : "Stats sent. The other team confirms them next.");
     });
   };
+  send.onclick = () => sendDraft(false);
   label();
   const objHelp = statsData.objective[map.mode].map((o) => o.label + (o.time ? " as minutes:seconds (1:23)" : "")).join(", ");
   box.replaceChildren(
     el("p", { class: "muted small" }, ed.mode === "host" ? "Type the stats in from the scoreboards. Saving makes them final."
       : ed.compare ? "The other team's numbers are filled in. Check every map against the scoreboard, then confirm. Change anything that's wrong to send your own version."
+      : s.can_read ? "Upload each map's end-of-map scoreboard screenshot and the AI fills in every player's stats. Once every map is filled in, your stats go to the other team to confirm. You can type or fix any number yourself."
       : "Type each player's numbers from the end-of-map scoreboard. Leave a map empty if you don't have its scoreboard. The other team confirms."),
     statPicker(false, () => renderStats()),
     el("p", { class: "muted small" }, mapTitle(map), mapScoreText(map) ? ` · ${mapScoreText(map)}` : "", ` · Kills, deaths, damage and ${objHelp}.`),
-    teamStatTable(x, rows, map.mode, { editable: true, onInput }),
-    teamStatTable(y, rows, map.mode, { editable: true, onInput }),
-    shotBox(map.n, true),
+    teamStatTable(x, rows, map.mode, { editable: true, onInput, highlightEmpty: !!lastRead }),
+    teamStatTable(y, rows, map.mode, { editable: true, onInput, highlightEmpty: !!lastRead }),
+    shotBox(map.n, true, read, read),
+    readNote,
     count,
     el("div", { class: "row" }, send,
       el("button", { type: "button", class: "secondary", onclick: () => { statsEdit = null; statsView = "series"; renderStats(); } }, "Cancel")));

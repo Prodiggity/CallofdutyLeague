@@ -182,7 +182,6 @@
       { key: "kpm", head: "Kills/map", help: "Average kills per map.", get: (x) => x.kpm, show: (v) => fmtNum(v) },
       { key: "dpm", head: "Dmg/map", help: "Average damage per map.", get: (x) => x.dpm, show: fmtInt },
       { key: "hill", head: "Hill/map", help: "Average Hardpoint hill time per Hardpoint map.", get: (x) => x.hill, show: fmtTime, modes: ["all", "hardpoint"] },
-      { key: "fb", head: "FB/map", help: "Average Search and Destroy first bloods per S&D map.", get: (x) => x.fb, show: (v) => fmtNum(v, 2), modes: ["all", "snd"] },
       { key: "plants", head: "Plants", help: "Search and Destroy bomb plants.", get: (x) => x.plants, show: String, modes: ["snd"] },
       { key: "defuses", head: "Defuses", help: "Search and Destroy defuses.", get: (x) => x.defuses, show: String, modes: ["snd"] },
       { key: "obj", head: "Obj/map", help: "Average Hijack objective time per Hijack map.", get: (x) => x.obj, show: fmtTime, modes: ["all", "hijack"] },

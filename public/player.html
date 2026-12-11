@@ -322,7 +322,7 @@
       const extra = (m) => {
         const x = statRates(m);
         if (m.mode === "hardpoint") return `${fmtTime(x.hill)} hill time per map`;
-        if (m.mode === "snd") return `${fmtNum(x.fb, 2)} first bloods per map · ${x.plants} plants · ${x.defuses} defuses`;
+        if (m.mode === "snd") return `${x.plants} plants · ${x.defuses} defuses`;
         return `${fmtTime(x.obj)} objective time per map`;
       };
       const table = (head, rows) => el("div", { class: "table-wrap" }, el("table", { class: "stat-table" },

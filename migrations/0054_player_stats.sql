@@ -19,7 +19,7 @@ CREATE TABLE match_stat_reports (
 );
 
 -- Confirmed stats: one row per player per map played. Only the mode's own objective columns are
--- filled (Hardpoint hill time, Search and Destroy plants/defuses/first bloods, Hijack objective time).
+-- filled (Hardpoint hill time, Search and Destroy plants and defuses, Hijack objective time).
 CREATE TABLE player_map_stats (
   match_id     INTEGER NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
   map_no       INTEGER NOT NULL,
@@ -36,7 +36,6 @@ CREATE TABLE player_map_stats (
   obj_time     INTEGER,  -- seconds
   plants       INTEGER,
   defuses      INTEGER,
-  first_bloods INTEGER,
   played_at    INTEGER NOT NULL,
   PRIMARY KEY (match_id, map_no, user_id)
 );
