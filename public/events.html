@@ -18,8 +18,7 @@
   <main class="wide">
     <div class="dir-head">
       <div class="dir-title">
-        <p class="dir-eyebrow">Choose your competition</p>
-        <div class="dir-title-row"><h1 id="page-title">League directory</h1><span class="dir-count" id="dir-count"></span></div>
+        <div class="dir-title-row"><h1 id="page-title">Leagues</h1><span class="dir-count" id="dir-count"></span></div>
       </div>
       <div class="dir-tools" id="dir-tools">
         <label class="dir-search">
@@ -295,7 +294,7 @@
     let hostInfo = null;
 
     const word = pageKind === "league" ? "league" : "tournament";
-    const directory = pageKind === "league" ? "League directory" : "Tournament directory";
+    const directory = pageKind === "league" ? "Leagues" : "Tournaments";
     document.getElementById("page-title").textContent = directory;
     document.title = `${pageKind === "league" ? "Leagues" : "Tournaments"} · Crowned Arena`;
     document.getElementById("page-intro").textContent = pageKind === "league"

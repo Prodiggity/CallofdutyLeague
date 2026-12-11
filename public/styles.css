@@ -1006,7 +1006,6 @@ button.notif-clear:hover, button.notif-clear:focus-visible { color: var(--danger
 /* ---- Leagues / Tournaments directory (card grid) ---- */
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .dir-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px 24px; flex-wrap: wrap; margin-bottom: 8px; }
-.dir-eyebrow { margin: 0 0 4px; color: var(--accent); font-size: 0.78rem; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; }
 .dir-title-row { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .dir-title-row h1 { margin: 0; font-size: 2rem; }
 .dir-count { color: var(--muted); font-weight: 700; font-size: 1.05rem; }
