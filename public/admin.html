@@ -52,6 +52,9 @@
       <h2>8s</h2>
       <p class="muted">8s is run from the 8s page's Manage tab: open or close the queue, best of 3 or 5, the 8s Discord channel, disputed matches and penalties.</p>
       <a class="button" href="/8s#manage">Open 8s Manage</a>
+      <h2 style="margin-top:20px">Ranked</h2>
+      <p class="muted">Ranked is run from the Ranked page's Manage tab: open or close the queue, the Ranked Discord channel, disputed matches and penalties. Its map vote uses the maps in the CDL rules.</p>
+      <a class="button" href="/ranked#manage">Open Ranked Manage</a>
     </div>
     <div class="card" id="rules-card" hidden>
       <h2>CDL rules</h2>
@@ -253,7 +256,7 @@
       ["footer", "Footer pages", "footer-card", may("contact") || may("about") || may("applications")],
       ["menu", "League menu tab", "menu-card", may("site_menu")],
       ["twitch", "Featured stream", "twitch-card", may("twitch")],
-      ["eights", "8s", "eights-card", may("eights")],
+      ["eights", "8s & Ranked", "eights-card", may("eights")],
       ["discord", "Discord", "discord-card", may("site_discord")],
     ].filter((x) => x[3]);
     let siteSub = null;

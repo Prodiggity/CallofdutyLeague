@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ranked · Crowned Arena</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/img/favicon-192.png">
+  <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/"><img src="/img/crowned-arena-logo.png" alt="Crowned Arena" width="616" height="96"></a>
+    <nav></nav>
+  </header>
+  <main class="wide">
+    <div class="page-head">
+      <h1>Ranked</h1>
+      <button type="button" class="secondary small" onclick="showRules()">CDL Rules</button>
+    </div>
+    <p class="muted">4v4 Ranked. Queue solo or with a party of 2, 3 or 4, no team needed. Parties stay together, teams are balanced by SR,
+      everyone votes on the map, and you climb from Bronze to Top 250. Matches follow the CDL competitive rules and the current CDL Gentlemen's Agreements (GAs).</p>
+    <p class="error" id="page-error" role="alert"></p>
+    <p class="notice" id="page-notice"></p>
+
+    <div class="tabs event-tabs" id="tabs" role="tablist" aria-label="Ranked sections"></div>
+
+    <section data-panel="play" hidden>
+      <div class="card pop-card" id="active-card" hidden></div>
+      <div class="card" id="invites-card" hidden>
+        <h2>Party invites</h2>
+        <ul class="list" id="invites"></ul>
+      </div>
+      <div class="card" id="rank-card"></div>
+      <div class="card">
+        <div class="card-head"><h2>Your party</h2><span class="muted small" id="party-sub"></span></div>
+        <ul class="party-list" id="party"></ul>
+        <form class="row" id="invite-form" novalidate>
+          <input name="username" placeholder="Invite a player by username" aria-label="Username to invite" autocomplete="off">
+          <button type="submit" class="secondary">Invite</button>
+        </form>
+        <div id="party-actions" class="row" style="margin-top:8px"></div>
+      </div>
+      <div class="card">
+        <div class="q-head">
+          <div>
+            <div class="q-count" id="q-count"></div>
+            <div class="muted small" id="q-sub"></div>
+          </div>
+        </div>
+        <div class="q-parties" id="q-parties"></div>
+        <div class="q-actions" id="q-actions"></div>
+        <p class="muted small" id="q-note"></p>
+      </div>
+    </section>
+
+    <section data-panel="matches" hidden>
+      <div class="card">
+        <h2>Live now</h2>
+        <div class="table-wrap"><table><thead><tr><th>Match</th><th>Stage</th><th>Map</th><th>Avg SR</th><th>Started</th></tr></thead><tbody id="live"></tbody></table></div>
+        <p class="muted" id="no-live" hidden>No Ranked matches being played right now.</p>
+      </div>
+      <div class="card">
+        <h2>Recent matches</h2>
+        <div class="table-wrap"><table><thead><tr><th>Match</th><th>Map</th><th>Result</th><th>Finished</th></tr></thead><tbody id="recent"></tbody></table></div>
+        <p class="muted" id="no-recent" hidden>No Ranked matches finished yet.</p>
+      </div>
+    </section>
+
+    <section data-panel="leaderboard" hidden>
+      <div class="card">
+        <div class="card-head">
+          <h2>SR leaderboard</h2>
+          <select id="lb-tier" aria-label="Show rank" style="width:auto"></select>
+        </div>
+        <p class="muted small">Players ranked by SR. The <span class="lb-top"></span> Iridescent players with the most SR are Top 250. Only Ranked matches count here.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>#</th><th>Player</th><th>Rank</th><th>SR</th><th>W-L</th><th>Win %</th></tr></thead>
+          <tbody id="board"></tbody>
+        </table></div>
+        <p class="muted" id="no-board" hidden>Nobody has finished a Ranked match yet.</p>
+        <div id="board-pager"></div>
+      </div>
+    </section>
+
+    <section data-panel="ranks" hidden>
+      <div class="card">
+        <h2>Ranks</h2>
+        <p class="muted small" id="ranks-help"></p>
+        <ul class="rank-ladder" id="ladder"></ul>
+      </div>
+    </section>
+
+    <section data-panel="how" hidden>
+      <div class="card">
+        <h2>How Ranked works</h2>
+        <ol class="how-list" id="how"></ol>
+      </div>
+      <div class="card">
+        <h2>Penalties</h2>
+        <ul id="penalty-rules"></ul>
+      </div>
+    </section>
+
+    <section data-panel="manage" hidden>
+      <div class="card">
+        <h2>Queue settings</h2>
+        <form id="settings-form" novalidate>
+          <label class="check"><input type="checkbox" id="s-open"> Queue is open</label>
+          <button type="submit">Save</button>
+          <p class="muted small">Closing the queue removes every party waiting in it. Matches already popped carry on.</p>
+          <p class="error" role="alert"></p>
+        </form>
+      </div>
+      <div class="card">
+        <h2>Map vote pool</h2>
+        <p class="muted small">Each match draws 3 options from these maps, read from the CDL rules. Change them in the CDL rules box on the Admin page.</p>
+        <div id="pools"></div>
+      </div>
+      <div class="card">
+        <h2>Ranked Discord channel</h2>
+        <p class="muted small">Pops (@mentioning players), teams, the map vote result and final scores post here.</p>
+        <div id="hook"></div>
+      </div>
+      <div class="card">
+        <h2>Disputed matches</h2>
+        <ul class="list" id="disputes"></ul>
+        <p class="muted" id="no-disputes" hidden>No disputes right now.</p>
+      </div>
+      <div class="card">
+        <h2>Penalties (last 7 days)</h2>
+        <div class="table-wrap"><table><thead><tr><th>Player</th><th>Penalty</th><th>Cooldown until</th><th>SR</th><th></th></tr></thead><tbody id="penalties"></tbody></table></div>
+        <p class="muted" id="no-penalties" hidden>No penalties in the last 7 days.</p>
+      </div>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let me = null;
+    let data = null;
+    let board = null;
+    let boardPage = 1;
+    let tab = location.hash.slice(1) || "play";
+    let skew = 0;
+    let lastActive = undefined;
+    const nowMs = () => Date.now() + skew;
+    const when = (ms) => new Date(ms).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    const mins = (ms) => (ms >= 3600000 ? `${ms / 3600000} hour${ms === 3600000 ? "" : "s"}` : `${ms / 60000} minutes`);
+    const STAGE = { ready_check: "Ready check", playing: "Playing" };
+    const mapText = (m) => (m ? `${data.mode_names[m.mode]} · ${m.map}` : "–");
+    const BOARD_PER = 50;
+
+    function countdown(ms) { const span = el("strong", { "data-deadline": String(ms) }); tickOne(span); return span; }
+    function tickOne(span) {
+      const left = Number(span.dataset.deadline) - nowMs();
+      if (left <= 0) { span.textContent = "0:00"; return; }
+      const h = Math.floor(left / 3600000), mi = Math.floor((left % 3600000) / 60000), se = Math.floor((left % 60000) / 1000);
+      span.textContent = h ? `${h}h ${String(mi).padStart(2, "0")}m` : `${mi}:${String(se).padStart(2, "0")}`;
+    }
+    setInterval(() => document.querySelectorAll("[data-deadline]").forEach(tickOne), 1000);
+
+    async function act(fn, msg) {
+      $("page-error").textContent = $("page-notice").textContent = "";
+      try { const r = await fn(); if (msg) $("page-notice").textContent = msg; await load(); return r; } catch (err) { $("page-error").textContent = err.message; await load().catch(() => {}); }
+    }
+
+    // ---- Tabs ----
+    function tabList() {
+      return [["play", "Play"], ["matches", "Matches"], ["leaderboard", "Leaderboard"], ["ranks", "Ranks"], ["how", "How it works"], ...(data && data.can_manage ? [["manage", "Manage"]] : [])];
+    }
+    function showTab(t) {
+      const list = tabList();
+      if (!list.some(([k]) => k === t)) t = "play";
+      tab = t;
+      const disputes = data.live.filter((m) => m.disputed).length;
+      $("tabs").replaceChildren(...list.map(([k, label]) => el("button", {
+        type: "button", role: "tab", class: "small secondary" + (k === t ? " active" : ""), "aria-selected": String(k === t),
+        onclick: () => { history.replaceState(null, "", `#${k}`); showTab(k); },
+      }, label, k === "manage" && disputes ? el("span", { class: "count" }, String(disputes)) : null,
+        k === "play" && data.me && data.me.invites.length ? el("span", { class: "count" }, String(data.me.invites.length)) : null)));
+      document.querySelectorAll("[data-panel]").forEach((p) => { p.hidden = p.dataset.panel !== t; });
+      if (t === "leaderboard") loadBoard();
+      if (t === "manage") loadManage();
+    }
+
+    // ---- Play: rank, party, queue ----
+    function drawRank() {
+      const card = $("rank-card");
+      if (!data.me) {
+        card.replaceChildren(el("h2", {}, "Your rank"), el("p", { class: "muted" }, "Everyone starts at Bronze I with 0 SR. ", el("a", { href: `/login?next=${encodeURIComponent("/ranked")}` }, "Log in"), " to play."));
+        return;
+      }
+      const d = data.me, r = d.rank;
+      const tier = data.ranks.find((x) => x.name === r.tier);
+      let bar = null;
+      if (r.next !== null && tier) {
+        const step = r.division ? (tier.max + 1 - tier.min) / 3 : 1;
+        const from = r.next - step;
+        const pct = Math.max(0, Math.min(100, ((d.rating - from) / step) * 100));
+        bar = el("div", { class: "sr-bar" }, el("div", { class: "muted small" }, `${r.next - d.rating} SR to the next rank`),
+          el("div", { class: "track" }, el("div", { class: "fill", style: `width:${pct}%` })));
+      } else bar = el("div", { class: "sr-bar muted small" }, r.key === "top250" ? "You're in the Top 250. Stay there by winning." : `Top 250 is the ${data.rules.top_count} Iridescent players with the most SR.`);
+      card.replaceChildren(el("div", { class: "rank-card" },
+        rankBadge(r, true),
+        el("div", { class: "sr" }, String(d.rating), el("small", {}, " SR")),
+        el("div", { class: "muted" }, `${d.wins}-${d.losses}`),
+        bar));
+    }
+
+    function drawInvites() {
+      const inv = data.me ? data.me.invites : [];
+      $("invites-card").hidden = !inv.length;
+      $("invites").replaceChildren(...inv.map((i) => el("li", { class: "row" },
+        picture("user", i.from_id, i.from_avatar_at, i.from_username, 28),
+        el("span", {}, playerLink(i.from_username), ` invited you to their party (${i.size} player${i.size === 1 ? "" : "s"})`),
+        el("button", { type: "button", class: "small", onclick: () => act(() => api(`/ranked/invites/${i.party_id}/accept`, { method: "POST", body: {} }), "You joined the party.") }, "Accept"),
+        el("button", { type: "button", class: "small secondary", onclick: () => act(() => api(`/ranked/invites/${i.party_id}`, { method: "DELETE" }), "Invite declined.") }, "Decline"))));
+    }
+
+    function drawParty() {
+      const d = data.me;
+      const max = data.max_party;
+      $("invite-form").hidden = !d || !d.is_leader || !!d.active_match || d.in_queue;
+      if (!d) { $("party").replaceChildren(); $("party-sub").textContent = "Log in to make a party."; $("party-actions").replaceChildren(); return; }
+      const p = d.party;
+      const members = p ? p.members : [{ id: me.user.id, username: me.user.username, avatar_at: me.user.avatar_at, rating: d.rating }];
+      const leaderId = p ? p.leader_id : me.user.id;
+      const invites = p ? p.invites : [];
+      $("party-sub").textContent = members.length === 1 ? "Solo. Invite up to 3 players within one rank of you, or queue alone." : `${members.length} of ${max} players · all within one rank`;
+      const items = members.map((m) => el("li", {},
+        picture("user", m.id, m.avatar_at, m.username, 40),
+        el("span", { class: "q-name" }, playerLink(m.username)),
+        el("span", { class: "muted small" }, `${m.rating} SR`),
+        m.id === leaderId ? el("span", { class: "badge alt" }, "Leader") : null,
+        d.is_leader && m.id !== me.user.id && !d.active_match ? el("button", { type: "button", class: "small secondary", onclick: () => act(() => api(`/ranked/party/kick/${m.id}`, { method: "POST", body: {} }), `${m.username} was removed.`) }, "Remove") : null));
+      for (const i of invites) items.push(el("li", { class: "open" }, el("span", {}, `Invited: ${i.username}`), el("span", { class: "small" }, "Waiting…"),
+        d.is_leader ? el("button", { type: "button", class: "small secondary", onclick: () => act(() => api(`/ranked/party/invites/${i.id}`, { method: "DELETE" }), "Invite cancelled.") }, "Cancel") : null));
+      while (items.length < max) items.push(el("li", { class: "open" }, "Open spot"));
+      $("party").replaceChildren(...items);
+      $("party-actions").replaceChildren(...(p && members.length > 1 && !d.active_match
+        ? [el("button", { type: "button", class: "small danger secondary", onclick: () => { if (confirm("Leave this party?")) act(() => api("/ranked/party/leave", { method: "POST", body: {} }), "You left the party."); } }, "Leave party")]
+        : []));
+    }
+
+    function drawQueue() {
+      const d = data;
+      $("q-count").replaceChildren(String(d.in_queue), el("small", {}, ` player${d.in_queue === 1 ? "" : "s"} in queue`));
+      $("q-sub").textContent = !d.settings.open ? "The queue is closed right now." : `Pops when 8 players within one rank of each other can make two teams of 4, with every party kept together. One map, voted by all 8.`;
+      $("q-parties").replaceChildren(...d.queue.map((p) => el("div", { class: `q-party${d.me && d.me.party && d.me.party.id === p.id ? " me" : ""}` },
+        ...p.members.map((m) => picture("user", m.id, m.avatar_at, m.username, 26)),
+        el("span", {}, p.members.map((m) => m.username).join(", ")),
+        el("span", { class: "muted small" }, p.members.length > 1 ? `party of ${p.members.length}` : "solo"))));
+      const acts = [];
+      const notes = [];
+      if (!d.me) {
+        acts.push(el("a", { class: "button big", href: `/login?next=${encodeURIComponent("/ranked")}` }, "Log in to queue"));
+      } else if (d.me.active_match) {
+        acts.push(el("a", { class: "button big", href: `/ranked-match?id=${d.me.active_match.id}` }, "Go to your match"));
+      } else if (d.me.in_queue) {
+        acts.push(el("button", { type: "button", class: "big danger", onclick: () => act(() => api("/ranked/queue", { method: "DELETE" }), "You left the queue.") }, "Leave queue"));
+        if (d.me.is_leader) acts.push(el("button", { type: "button", class: "secondary", onclick: () => act(() => api("/ranked/queue", { method: "POST", body: {} }), "Your queue time was reset.") }, "Stay in queue"));
+        notes.push(`Searching since ${new Date(d.me.queued_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}. Your spot runs out in `, countdown(d.me.expires_at),
+          d.me.is_leader ? " unless you press Stay in queue." : " unless your party leader presses Stay in queue.", " Keep this page open, or connect Discord in Settings to get a DM when it pops.");
+      } else if (!d.me.is_leader) {
+        acts.push(el("button", { type: "button", class: "big", disabled: true }, "Find match"));
+        notes.push("Your party leader starts the search.");
+        if (d.me.problem) notes.push(" ", el("span", { class: "error" }, d.me.problem));
+      } else if (d.me.problem) {
+        acts.push(el("button", { type: "button", class: "big", disabled: true }, "Find match"));
+        notes.push(el("span", { class: "error" }, d.me.problem));
+        if (d.me.cooldown_until) notes.push(" You can queue again in ", countdown(d.me.cooldown_until), ".");
+        if (/Activision ID in Settings/.test(d.me.problem) && /^Add your/.test(d.me.problem)) notes.push(" ", el("a", { href: "/settings#game-ids" }, "Add it in Settings"));
+      } else {
+        const n = d.me.party ? d.me.party.members.length : 1;
+        acts.push(el("button", { type: "button", class: "big", onclick: async () => {
+          const r = await act(() => api("/ranked/queue", { method: "POST", body: {} }), "Searching for a match.");
+          if (r && r.match_id) location.href = `/ranked-match?id=${r.match_id}`;
+        } }, n > 1 ? `Find match (party of ${n})` : "Find match (solo)"));
+        notes.push(`When it pops everyone has ${mins(d.rules.ready_ms)} to ready up.`);
+      }
+      $("q-actions").replaceChildren(...acts);
+      $("q-note").replaceChildren(...notes);
+      const card = $("active-card");
+      const a = d.me && d.me.active_match;
+      card.hidden = !a;
+      if (a) card.replaceChildren(
+        el("h2", {}, a.status === "ready_check" ? "Match found!" : `You're in Ranked match #${a.id}`),
+        el("p", {}, a.status === "ready_check" ? "Ready up now or you'll get a dodge penalty." : "Head to the match page for teams, the map vote, the score and chat."),
+        el("a", { class: "button", href: `/ranked-match?id=${a.id}` }, a.status === "ready_check" ? "Ready up" : "Open the match"));
+    }
+    $("invite-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const name = e.target.username.value.trim();
+      act(() => api("/ranked/party/invite", { method: "POST", body: { username: name } }), `Invite sent to ${name}.`).then(() => { e.target.reset(); });
+    });
+
+    // ---- Matches ----
+    function drawMatches() {
+      $("no-live").hidden = data.live.length > 0;
+      $("live").replaceChildren(...data.live.map((m) => el("tr", {},
+        el("td", {}, el("a", { href: `/ranked-match?id=${m.id}` }, `Match #${m.id}`)),
+        el("td", {}, STAGE[m.status], m.disputed ? el("span", { class: "pill banned" }, "Disputed") : m.report_at ? el("span", { class: "pill pending" }, "Score reported") : m.status === "playing" && !m.map ? el("span", { class: "pill pending" }, "Map vote") : null),
+        el("td", {}, mapText(m.map)),
+        el("td", {}, String(m.avg_rating)),
+        el("td", {}, when(m.started_at || m.created_at)))));
+      $("no-recent").hidden = data.recent.length > 0;
+      $("recent").replaceChildren(...data.recent.map((m) => {
+        const last = m.map_scores ? m.map_scores[m.map_scores.length - 1] : null;
+        return el("tr", {},
+          el("td", {}, el("a", { href: `/ranked-match?id=${m.id}` }, `Match #${m.id}`)),
+          el("td", {}, mapText(m.map)),
+          el("td", {}, m.status === "completed" && last ? `Team ${m.winner} won ${Math.max(...last)}-${Math.min(...last)}` : el("span", { class: "muted" }, `Cancelled: ${m.cancel_reason || ""}`)),
+          el("td", {}, when(m.finished_at)));
+      }));
+    }
+
+    // ---- Leaderboard ----
+    async function loadBoard() {
+      if (!board) {
+        try { board = await api("/ranked/leaderboard"); } catch (err) { $("page-error").textContent = err.message; return; }
+      }
+      drawBoard();
+    }
+    function drawBoard() {
+      const tier = $("lb-tier").value;
+      const rows = board.players.filter((p) => !tier || p.rank.key === tier);
+      $("no-board").hidden = rows.length > 0;
+      const pages = Math.max(1, Math.ceil(rows.length / BOARD_PER));
+      boardPage = Math.min(boardPage, pages);
+      $("board").replaceChildren(...rows.slice((boardPage - 1) * BOARD_PER, boardPage * BOARD_PER).map((p) => {
+        const games = p.wins + p.losses;
+        return el("tr", { class: me && me.user && me.user.id === p.id ? "lb-me" : "" },
+          el("td", {}, String(p.place)),
+          el("td", {}, el("div", { class: "who" }, picture("user", p.id, p.avatar_at, p.username, 28), playerLink(p.username))),
+          el("td", {}, rankBadge(p.rank)),
+          el("td", {}, el("strong", {}, String(p.rating))),
+          el("td", {}, `${p.wins}-${p.losses}`),
+          el("td", {}, games ? `${Math.round((p.wins / games) * 100)}%` : "–"));
+      }));
+      $("board-pager").replaceChildren(...(pages > 1 ? [el("div", { class: "pager" }, el("div", { class: "pager-pages" },
+        el("button", { type: "button", class: "small secondary", disabled: boardPage <= 1, onclick: () => { boardPage--; drawBoard(); } }, "Prev"),
+        el("span", { class: "muted small" }, `Page ${boardPage} of ${pages}`),
+        el("button", { type: "button", class: "small secondary", disabled: boardPage >= pages, onclick: () => { boardPage++; drawBoard(); } }, "Next")))] : []));
+    }
+    $("lb-tier").addEventListener("change", () => { boardPage = 1; drawBoard(); });
+
+    // ---- Ranks and how it works ----
+    function drawStatic() {
+      const r = data.rules;
+      if (!$("lb-tier").options.length)
+        $("lb-tier").replaceChildren(el("option", { value: "" }, "All ranks"), el("option", { value: "top250" }, "Top 250"),
+          ...data.ranks.slice().reverse().map((x) => el("option", { value: x.key }, x.name)));
+      document.querySelectorAll(".lb-top").forEach((s) => { s.textContent = String(r.top_count); });
+      $("ranks-help").textContent = `Everyone starts at Bronze I with ${r.start_rating} SR. Bronze to Crimson have three divisions each (I, II, III). Win to gain SR, lose and you drop SR.`;
+      $("ladder").replaceChildren(
+        el("li", {}, rankBadge({ key: "top250", name: "Top 250" }, true), el("span", { class: "muted" }, `The ${r.top_count} Iridescent players with the most SR`)),
+        ...data.ranks.slice().reverse().map((x) => el("li", {}, rankBadge({ key: x.key, name: x.name }, true),
+          el("span", { class: "muted" }, x.max === null ? `${x.min.toLocaleString()}+ SR` : `${x.min.toLocaleString()} – ${x.max.toLocaleString()} SR`))));
+      $("how").replaceChildren(...[
+        "You need an account with an Activision ID (Settings, Game IDs). Banned players can't queue or join parties.",
+        `Queue solo, or make a party: invite up to 3 players by username on the Play tab. Everyone in a party must be within one rank of each other. Invites last ${mins(r.invite_ms)}. The party leader starts and stops the search for everyone.`,
+        `Your search lasts ${mins(r.queue_ms)}; press Stay in queue to keep it. The longest-waiting party is matched first.`,
+        "The queue pops when 8 players can make two teams of 4 without splitting a party (for example, a party of 3 needs a solo player on its team).",
+        "You're only matched with players within one rank of you: a Gold player plays Silver, Gold and Platinum players, and a match never mixes ranks more than one apart (for example Silver and Platinum). Top 250 counts as the rank above Iridescent.",
+        `Everyone gets a notification (and a Discord DM if you linked Discord) and has ${mins(r.ready_ms)} to ready up.`,
+        "Teams are balanced by SR, keeping every party together. Team A and Team B are drawn at random, and a random player hosts the private match (anyone can take over).",
+        `The site draws ${r.options} random map + mode options from the CDL map pools (Hardpoint, Search and Destroy and Hijack). All 8 players vote. The map with the most votes is played. A tie is a coin flip between the tied maps, and if nobody votes in ${mins(r.vote_ms)} one is drawn at random.`,
+        "Play the one map on the CDL competitive settings, following the current CDL Gentlemen's Agreements (GAs). Each team is responsible for knowing the current GAs.",
+        `Any player reports the score. Anyone on the other team confirms it. If nobody answers within ${mins(r.confirm_ms)}, the report counts. Different scores go to staff to settle.`,
+        `SR: an even win is +${r.win_sr} and an even loss is -${r.loss_sr}. Beating a team with more SR gives up to +${r.win_sr + r.sr_swing}, and losing to a team with less SR costs up to -${r.loss_sr + r.sr_swing}. SR never drops below 0.`,
+        `A match with no score reported ${mins(r.stale_ms)} after the teams were set is cancelled with no SR change.`,
+      ].map((t) => el("li", {}, t)));
+      const cd = r.cooldowns_ms.map(mins);
+      $("penalty-rules").replaceChildren(...[
+        "Dodge: missing or declining a ready check. You're taken out of your party, and everyone else goes back to the front of the queue.",
+        `Leaving a match after the teams are set cancels it and costs ${r.abandon_loss} SR.`,
+        `No-show: ${mins(r.noshow_after_ms)} after the teams are set, players can vote that someone never showed. ${r.noshow_votes} votes cancel the match and cost that player ${r.abandon_loss} SR.`,
+        `Each penalty is a Ranked queue cooldown: ${cd[0]} for the first in 7 days, then ${cd[1]}, ${cd[2]}, and ${cd[3]} from the fourth on.`,
+      ].map((t) => el("li", {}, t)));
+    }
+
+    // ---- Manage ----
+    let manage = null;
+    async function loadManage() {
+      try { manage = await api("/ranked/manage"); } catch (err) { $("page-error").textContent = err.message; return; }
+      $("s-open").checked = manage.settings.open;
+      $("pools").replaceChildren(...manage.pools.map((p) => el("p", {}, el("strong", {}, `${p.name}: `), p.maps.length ? p.maps.join(", ") : el("span", { class: "muted" }, "none (left out of the vote)"))));
+      const h = manage.webhook;
+      const input = el("input", { type: "url", placeholder: "https://discord.com/api/webhooks/…", "aria-label": "Discord webhook URL" });
+      const picker = el("div", { class: "discord-picker" });
+      discordChannelPicker(picker, { onPick: (pick) => api("/ranked/webhook", { method: "PUT", body: pick }).then(() => { $("page-notice").textContent = "Ranked channel saved. The bot posted a welcome message there."; return loadManage(); }) });
+      const routes = el("div", { class: "discord-routes" });
+      discordRoutes(routes, h, (body) => act(() => api("/ranked/routes", { method: "PUT", body }), "Saved.").then((r) => { loadManage(); return r !== undefined; }));
+      $("hook").replaceChildren(
+        el("div", { class: "row" }, discordTargetText(h, "Off"),
+          h.set ? el("button", { type: "button", class: "small secondary", onclick: () => act(() => api("/ranked/webhook", { method: "DELETE" }), "Ranked channel removed.").then(loadManage) }, "Remove") : null),
+        routes,
+        picker,
+        el("details", { class: "howto" }, el("summary", {}, "Use a webhook instead"),
+          el("div", { class: "row" }, input,
+            el("button", { type: "button", onclick: () => act(() => api("/ranked/webhook", { method: "PUT", body: { url: input.value } }), "Ranked channel saved. A welcome message was posted there.").then(loadManage) }, "Save"))));
+      $("no-disputes").hidden = manage.disputes.length > 0;
+      $("disputes").replaceChildren(...manage.disputes.map((m) => el("li", {}, el("a", { href: `/ranked-match?id=${m.id}#scores` }, `Match #${m.id}`), el("span", { class: "muted" }, ` · reported ${when(m.report_at)}`))));
+      const KIND = { dodge: "Dodge (ready check)", left: "Left a match", noshow: "No-show" };
+      $("no-penalties").hidden = manage.penalties.length > 0;
+      $("penalties").replaceChildren(...manage.penalties.map((p) => el("tr", {},
+        el("td", {}, playerLink(p.username)),
+        el("td", {}, KIND[p.kind], p.match_id ? el("a", { class: "small", href: `/ranked-match?id=${p.match_id}` }, ` #${p.match_id}`) : null),
+        el("td", {}, p.cooldown_until > nowMs() ? when(p.cooldown_until) : el("span", { class: "muted" }, "Over")),
+        el("td", {}, p.sr_loss ? `-${p.sr_loss}` : "–"),
+        el("td", {}, el("button", { type: "button", class: "small secondary", onclick: () => {
+          if (confirm(`Clear ${p.username}'s penalty? Their cooldown ends and any SR loss is given back.`))
+            act(() => api(`/ranked/penalties/${p.id}`, { method: "DELETE" }), "Penalty cleared.").then(loadManage);
+        } }, "Clear")))));
+    }
+    $("settings-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const err = e.target.querySelector(".error");
+      err.textContent = "";
+      try {
+        await api("/ranked/settings", { method: "PUT", body: { open: $("s-open").checked } });
+        $("page-notice").textContent = "Ranked settings saved.";
+        await load();
+        await loadManage();
+      } catch (x) { err.textContent = x.message; }
+    });
+
+    // ---- Loading and polling ----
+    async function load() {
+      data = await api("/ranked/state");
+      skew = data.server_time - Date.now();
+      const active = data.me && data.me.active_match;
+      if (lastActive === null && active && active.status === "ready_check") {
+        try {
+          const ctx = new AudioContext();
+          const o = ctx.createOscillator(); const g = ctx.createGain();
+          o.connect(g); g.connect(ctx.destination); o.frequency.value = 880; g.gain.value = 0.15;
+          o.start(); o.stop(ctx.currentTime + 0.35);
+        } catch { /* no sound */ }
+        location.href = `/ranked-match?id=${active.id}`;
+        return;
+      }
+      lastActive = active ? active : null;
+      document.title = data.me && data.me.in_queue ? `(Searching) Ranked · Crowned Arena` : "Ranked · Crowned Arena";
+      drawStatic();
+      drawInvites();
+      drawRank();
+      drawParty();
+      drawQueue();
+      drawMatches();
+    }
+
+    (async () => {
+      me = await getMe();
+      renderNav(me);
+      try { await load(); } catch (err) { $("page-error").textContent = err.message; return; }
+      showTab(tab);
+      let ticks = 0;
+      setInterval(() => {
+        ticks++;
+        if (document.hidden && ticks % 5) return;
+        load().catch(() => {});
+      }, 4000);
+    })();
+  </script>
+</body>
+</html>
