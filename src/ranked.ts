@@ -20,7 +20,8 @@ import { fail, readJson } from "./util";
 //    players by username, and joins or leaves the queue for the whole party. Every member must be able
 //    to queue: logged in, Activision ID, not banned, no Ranked cooldown, not in another Ranked match.
 // 2. The queue pops when 8 players in waiting parties can be split into two teams of 4 without
-//    splitting a party (findMatch). The longest-waiting party goes first.
+//    splitting a party, all within one rank of each other (findMatch). The longest-waiting party goes
+//    first. Parties too: everyone in a party must be within one rank of each other (Richard, 2026-12-12).
 // 3. Everyone has READY_MS to ready up. Who misses it (or declines) gets a dodge penalty and is taken
 //    out of their party; everyone else's party goes back to the front of the queue.
 // 4. Once all 8 are ready: parties are kept together and the teams are balanced by Ranked rating
@@ -96,6 +97,15 @@ export function rankOf(sr: number, place: number | null = null) {
   const nextMin = d < DIVISIONS.length - 1 ? Math.round(r.min + step * (d + 1)) : top;
   return { key: r.key, name: `${r.name} ${DIVISIONS[d]}`, tier: r.name, division: DIVISIONS[d], next: nextMin };
 }
+
+/** How far apart ranks can be: players are only matched with, and can only party with, players within this many ranks. */
+export const RANK_RANGE = 1;
+/** A rank as a number for the rank limit: Bronze 0, Silver 1 ... Iridescent 6, Top 250 7. Divisions don't count. */
+export function rankLevel(sr: number, place: number | null = null) {
+  const r = rankOf(sr, place);
+  return r.key === TOP_RANK.key ? RANKS.length : RANKS.findIndex((x) => x.key === r.key);
+}
+const levelName = (level: number) => (level >= RANKS.length ? TOP_RANK.name : RANKS[level].name);
 
 /** SR change for one player: + for a win, - for a loss, scaled by the two teams' average SR. */
 export function srChange(myAvg: number, theirAvg: number, won: boolean) {
@@ -257,6 +267,28 @@ async function playerProblem(c: Context<AppEnv>, userId: number, you: boolean): 
   return null;
 }
 
+/** Each player's rank level (see rankLevel). Places are only looked up for Iridescent SR, where Top 250 matters. */
+async function levelsOf(db: D1Database, ids: number[]) {
+  const out = new Map<number, number>();
+  if (!ids.length) return out;
+  const rows = (await db.prepare("SELECT u.id, COALESCE(r.sr, 0) AS sr FROM users u LEFT JOIN ranked_players r ON r.user_id = u.id WHERE u.id IN (SELECT value FROM json_each(?))")
+    .bind(JSON.stringify(ids)).all<{ id: number; sr: number }>()).results;
+  for (const r of rows) out.set(r.id, rankLevel(r.sr, r.sr >= RANKS[RANKS.length - 1].min ? await placeOf(db, r.id) : null));
+  return out;
+}
+
+/** Why these players can't be in one party (their ranks are more than RANK_RANGE apart), or null. */
+async function rankGapProblem(db: D1Database, ids: number[], you: number | null) {
+  const levels = await levelsOf(db, ids);
+  const vals = [...levels.values()];
+  if (vals.length < 2 || Math.max(...vals) - Math.min(...vals) <= RANK_RANGE) return null;
+  const hi = [...levels].find(([, l]) => l === Math.max(...vals))!;
+  const lo = [...levels].find(([, l]) => l === Math.min(...vals))!;
+  const n = await names(db, [hi[0], lo[0]]);
+  const who = (id: number) => (id === you ? "you" : n.get(id) ?? "a player");
+  return `Party members must be within one rank of each other: ${who(hi[0])} (${levelName(hi[1])}) and ${who(lo[0])} (${levelName(lo[1])}) are too far apart.`;
+}
+
 /** Why this party can't queue right now (the first problem found, checking the viewer first), or null. */
 async function partyProblem(c: Context<AppEnv>, party: Party | null, viewerId: number, settings: Settings): Promise<string | null> {
   if (!settings.open) return "The Ranked queue is closed right now.";
@@ -265,12 +297,13 @@ async function partyProblem(c: Context<AppEnv>, party: Party | null, viewerId: n
     const p = await playerProblem(c, id, id === viewerId);
     if (p) return p;
   }
-  return null;
+  // Ranks can drift apart after matches, so check again before queueing.
+  return rankGapProblem(c.env.DB, ids, viewerId);
 }
 
 // ---- Matchmaking ----
 
-export interface QueuedParty { id: number; joined_at: number; members: { id: number; rating: number }[] }
+export interface QueuedParty { id: number; joined_at: number; members: { id: number; rating: number; level?: number }[] }
 
 /**
  * Splits groups (parties) into two teams of TEAM_SIZE players without splitting a group, with the
@@ -313,30 +346,37 @@ function splittable(sizes: number[]) {
 /**
  * Picks the parties for the next match: the longest-waiting party that can be matched, plus the
  * earliest-queued parties that together make 8 players who fit into two teams of 4 (e.g. a 3 needs a
- * 1 on its team). Returns their ids in queue order, or null.
+ * 1 on its team), with every player within `range` ranks of every other (Gold can play Silver, Gold
+ * and Platinum, but a match can't have both Silver and Platinum). Returns their ids in queue order, or null.
  */
-export function findMatch(queue: QueuedParty[]): number[] | null {
+export function findMatch(queue: QueuedParty[], range = RANK_RANGE): number[] | null {
   const q = queue.slice(0, LOOK_AHEAD);
+  // Each party's lowest and highest rank level: all 8 players must be within `range` ranks of each other.
+  const lo = q.map((p) => Math.min(...p.members.map((m) => m.level ?? 0)));
+  const hi = q.map((p) => Math.max(...p.members.map((m) => m.level ?? 0)));
   let budget = 50_000;
   const pick: number[] = [];
-  const dfs = (from: number, total: number): boolean => {
+  const dfs = (from: number, total: number, min: number, max: number): boolean => {
     if (total === TEAM_SIZE * 2) return splittable(pick.map((i) => q[i].members.length));
     for (let i = from; i < q.length; i++) {
       if (--budget < 0) return false;
       const s = q[i].members.length;
       if (!s || total + s > TEAM_SIZE * 2) continue;
+      const nMin = Math.min(min, lo[i]);
+      const nMax = Math.max(max, hi[i]);
+      if (nMax - nMin > range) continue;
       pick.push(i);
-      if (dfs(i + 1, total + s)) return true;
+      if (dfs(i + 1, total + s, nMin, nMax)) return true;
       pick.pop();
     }
     return false;
   };
   for (let anchor = 0; anchor < q.length && budget > 0; anchor++) {
     const s = q[anchor].members.length;
-    if (!s || s > MAX_PARTY) continue;
+    if (!s || s > MAX_PARTY || hi[anchor] - lo[anchor] > range) continue;
     pick.length = 0;
     pick.push(anchor);
-    if (dfs(anchor + 1, s)) return pick.map((i) => q[i].id);
+    if (dfs(anchor + 1, s, lo[anchor], hi[anchor])) return pick.map((i) => q[i].id);
   }
   return null;
 }
@@ -411,8 +451,10 @@ async function queuedParties(db: D1Database, now: number) {
   for (const r of rows) {
     let p = out.find((x) => x.id === r.party_id);
     if (!p) out.push((p = { id: r.party_id, joined_at: r.joined_at, expires_at: r.expires_at, members: [] }));
-    p.members.push({ id: r.user_id, rating: r.rating });
+    p.members.push({ id: r.user_id, rating: r.rating, level: rankLevel(r.rating) });
   }
+  // Top 250 needs the player's leaderboard place; only Iridescent SR can be Top 250.
+  for (const p of out) for (const m of p.members) if (m.rating >= RANKS[RANKS.length - 1].min) m.level = rankLevel(m.rating, await placeOf(db, m.id));
   return out;
 }
 
@@ -727,7 +769,7 @@ ranked.get("/ranked/state", async (c) => {
     rules: {
       queue_ms: QUEUE_MS, ready_ms: READY_MS, vote_ms: VOTE_MS, options: MAP_OPTIONS, invite_ms: INVITE_MS, confirm_ms: CONFIRM_MS, noshow_after_ms: NOSHOW_AFTER_MS,
       noshow_votes: NOSHOW_VOTES, stale_ms: STALE_MS, abandon_loss: ABANDON_SR, cooldowns_ms: COOLDOWNS_MS, start_rating: START_SR,
-      win_sr: WIN_SR, loss_sr: LOSS_SR, sr_swing: SR_SWING, top_count: TOP_COUNT,
+      win_sr: WIN_SR, loss_sr: LOSS_SR, sr_swing: SR_SWING, top_count: TOP_COUNT, rank_range: RANK_RANGE,
     },
     ranks: RANKS.map((r, i) => ({ ...r, max: i < RANKS.length - 1 ? RANKS[i + 1].min - 1 : null })),
   });
@@ -762,6 +804,8 @@ ranked.post("/ranked/party/invite", async (c) => {
   if (await partyLocked(db, party)) return fail(c, 409, "Your party is in a Ranked match. Invite players after it.");
   party ??= await ensureParty(db, user.id, now);
   if (party.members.some((m) => m.id === other.id)) return fail(c, 400, `${other.username} is already in your party.`);
+  const gap = await rankGapProblem(db, [...party.members.map((m) => m.id), other.id], user.id);
+  if (gap) return fail(c, 409, `You can't invite ${other.username}. ${gap}`);
   const pending = await db.prepare("SELECT COUNT(*) AS n FROM ranked_party_invites WHERE party_id = ?").bind(party.id).first<{ n: number }>();
   if (party.members.length + (pending?.n ?? 0) >= MAX_PARTY) return fail(c, 409, `A party can have at most ${MAX_PARTY} players (invites waiting count too).`);
   await db.batch([
@@ -799,6 +843,8 @@ ranked.post("/ranked/invites/:partyId{[0-9]+}/accept", async (c) => {
   if (await partyLocked(db, targetParty)) return fail(c, 409, "That party is in a Ranked match right now. Try again after it.");
   const mine = await partyOf(db, user.id);
   if (mine?.id === pid) return fail(c, 400, "You're already in that party.");
+  const gap = await rankGapProblem(db, [...(targetParty?.members ?? []).map((m) => m.id), user.id], user.id);
+  if (gap) return fail(c, 409, `You can't join this party. ${gap}`);
   await db.batch([
     ...(mine ? await removeFromParty(db, user.id) : []),
     // Joining changes the party, so it leaves the queue (the leader queues again with everyone).

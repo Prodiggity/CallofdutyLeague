@@ -229,7 +229,7 @@
       const members = p ? p.members : [{ id: me.user.id, username: me.user.username, avatar_at: me.user.avatar_at, rating: d.rating }];
       const leaderId = p ? p.leader_id : me.user.id;
       const invites = p ? p.invites : [];
-      $("party-sub").textContent = members.length === 1 ? "Solo. Invite up to 3 friends, or queue alone." : `${members.length} of ${max} players`;
+      $("party-sub").textContent = members.length === 1 ? "Solo. Invite up to 3 players within one rank of you, or queue alone." : `${members.length} of ${max} players · all within one rank`;
       const items = members.map((m) => el("li", {},
         picture("user", m.id, m.avatar_at, m.username, 40),
         el("span", { class: "q-name" }, playerLink(m.username)),
@@ -248,7 +248,7 @@
     function drawQueue() {
       const d = data;
       $("q-count").replaceChildren(String(d.in_queue), el("small", {}, ` player${d.in_queue === 1 ? "" : "s"} in queue`));
-      $("q-sub").textContent = !d.settings.open ? "The queue is closed right now." : `Pops when 8 players can make two teams of 4 with every party kept together. One map, voted by all 8.`;
+      $("q-sub").textContent = !d.settings.open ? "The queue is closed right now." : `Pops when 8 players within one rank of each other can make two teams of 4, with every party kept together. One map, voted by all 8.`;
       $("q-parties").replaceChildren(...d.queue.map((p) => el("div", { class: `q-party${d.me && d.me.party && d.me.party.id === p.id ? " me" : ""}` },
         ...p.members.map((m) => picture("user", m.id, m.avatar_at, m.username, 26)),
         el("span", {}, p.members.map((m) => m.username).join(", ")),
@@ -361,9 +361,10 @@
           el("span", { class: "muted" }, x.max === null ? `${x.min.toLocaleString()}+ SR` : `${x.min.toLocaleString()} – ${x.max.toLocaleString()} SR`))));
       $("how").replaceChildren(...[
         "You need an account with an Activision ID (Settings, Game IDs). Banned players can't queue or join parties.",
-        `Queue solo, or make a party: invite up to 3 players by username on the Play tab. Invites last ${mins(r.invite_ms)}. The party leader starts and stops the search for everyone.`,
+        `Queue solo, or make a party: invite up to 3 players by username on the Play tab. Everyone in a party must be within one rank of each other. Invites last ${mins(r.invite_ms)}. The party leader starts and stops the search for everyone.`,
         `Your search lasts ${mins(r.queue_ms)}; press Stay in queue to keep it. The longest-waiting party is matched first.`,
         "The queue pops when 8 players can make two teams of 4 without splitting a party (for example, a party of 3 needs a solo player on its team).",
+        "You're only matched with players within one rank of you: a Gold player plays Silver, Gold and Platinum players, and a match never mixes ranks more than one apart (for example Silver and Platinum). Top 250 counts as the rank above Iridescent.",
         `Everyone gets a notification (and a Discord DM if you linked Discord) and has ${mins(r.ready_ms)} to ready up.`,
         "Teams are balanced by SR, keeping every party together. Team A and Team B are drawn at random, and a random player hosts the private match (anyone can take over).",
         `The site draws ${r.options} random map + mode options from the CDL map pools (Hardpoint, Search and Destroy and Hijack). All 8 players vote. The map with the most votes is played. A tie is a coin flip between the tied maps, and if nobody votes in ${mins(r.vote_ms)} one is drawn at random.`,
