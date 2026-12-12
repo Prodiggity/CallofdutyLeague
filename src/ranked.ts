@@ -816,6 +816,44 @@ ranked.post("/ranked/party/invite", async (c) => {
   return c.json({ ok: true });
 });
 
+// Search players to invite while typing (Play tab). Each result says whether they can be invited and why not.
+ranked.get("/ranked/invite-search", async (c) => {
+  const user = needUser(c);
+  if (!user) return fail(c, 401, "Please log in first.");
+  const db = c.env.DB;
+  const q = String(c.req.query("q") ?? "").trim().replace(/^@/, "").slice(0, 30);
+  if (!q) return c.json({ players: [] });
+  const esc = q.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+  const rows = (await db
+    .prepare(
+      `SELECT u.id, u.username, u.ign, u.avatar_at, u.banned_until, COALESCE(r.sr, 0) AS sr FROM users u LEFT JOIN ranked_players r ON r.user_id = u.id
+        WHERE u.id != ?3 AND (u.username LIKE ?1 ESCAPE '\\' OR u.ign LIKE ?1 ESCAPE '\\')
+        ORDER BY (u.username LIKE ?2 ESCAPE '\\') DESC, u.username COLLATE NOCASE LIMIT 8`,
+    )
+    .bind(`%${esc}%`, `${esc}%`, user.id).all<{ id: number; username: string; ign: string | null; avatar_at: number | null; banned_until: number | null; sr: number }>()).results;
+  const party = await partyOf(db, user.id);
+  const memberIds = party ? party.members.map((m) => m.id) : [user.id];
+  const levels = await levelsOf(db, memberIds);
+  const lo = Math.min(...levels.values());
+  const hi = Math.max(...levels.values());
+  const pending = party ? (await db.prepare("SELECT user_id FROM ranked_party_invites WHERE party_id = ?").bind(party.id).all<{ user_id: number }>()).results.map((x) => x.user_id) : [];
+  const blocked = new Set((await db.prepare("SELECT blocker_id, blocked_id FROM user_blocks WHERE blocker_id = ?1 OR blocked_id = ?1").bind(user.id)
+    .all<{ blocker_id: number; blocked_id: number }>()).results.map((b) => (b.blocker_id === user.id ? b.blocked_id : b.blocker_id)));
+  const players = [];
+  for (const r of rows) {
+    const place = r.sr >= RANKS[RANKS.length - 1].min ? await placeOf(db, r.id) : null;
+    const level = rankLevel(r.sr, place);
+    let why: string | null = null;
+    if (memberIds.includes(r.id)) why = "In your party";
+    else if (pending.includes(r.id)) why = "Invited";
+    else if (blocked.has(r.id)) why = "Can't invite";
+    else if (isBanned(r.banned_until)) why = "Banned";
+    else if (Math.max(hi, level) - Math.min(lo, level) > RANK_RANGE) why = "More than one rank apart";
+    players.push({ id: r.id, username: r.username, ign: r.ign, avatar_at: r.avatar_at, sr: r.sr, rank: rankOf(r.sr, place), can_invite: !why, why });
+  }
+  return c.json({ players });
+});
+
 ranked.delete("/ranked/party/invites/:userId{[0-9]+}", async (c) => {
   const user = needUser(c);
   if (!user) return fail(c, 401, "Please log in first.");
