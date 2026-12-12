@@ -37,9 +37,13 @@
       <div class="card">
         <div class="card-head"><h2>Your party</h2><span class="muted small" id="party-sub"></span></div>
         <ul class="party-list" id="party"></ul>
-        <form class="row" id="invite-form" novalidate>
-          <input name="username" placeholder="Invite a player by username" aria-label="Username to invite" autocomplete="off">
-          <button type="submit" class="secondary">Invite</button>
+        <form class="invite-search" id="invite-form" novalidate role="search">
+          <div class="row">
+            <input name="username" type="search" placeholder="Search players to invite (username or in-game name)" aria-label="Search players to invite"
+              autocomplete="off" aria-controls="invite-results" aria-expanded="false">
+            <button type="submit" class="secondary">Invite</button>
+          </div>
+          <ul class="invite-results" id="invite-results" hidden></ul>
         </form>
         <div id="party-actions" class="row" style="margin-top:8px"></div>
       </div>
@@ -291,10 +295,42 @@
         el("p", {}, a.status === "ready_check" ? "Ready up now or you'll get a dodge penalty." : "Head to the match page for teams, the map vote, the score and chat."),
         el("a", { class: "button", href: `/ranked-match?id=${a.id}` }, a.status === "ready_check" ? "Ready up" : "Open the match"));
     }
+    // Invite search: results show while typing; each says if the player can be invited (rank limit, already invited...).
+    function sendInvite(name) {
+      hideResults();
+      return act(() => api("/ranked/party/invite", { method: "POST", body: { username: name } }), `Invite sent to ${name}.`).then(() => { $("invite-form").reset(); });
+    }
+    function hideResults() { $("invite-results").hidden = true; $("invite-form").username.setAttribute("aria-expanded", "false"); }
+    let searchTimer = null;
+    let searchSeq = 0;
+    $("invite-form").username.addEventListener("input", (e) => {
+      clearTimeout(searchTimer);
+      const q = e.target.value.trim();
+      if (!q) { hideResults(); return; }
+      searchTimer = setTimeout(async () => {
+        const seq = ++searchSeq;
+        let r;
+        try { r = await api(`/ranked/invite-search?q=${encodeURIComponent(q)}`); } catch { return; }
+        if (seq !== searchSeq) return; // a newer search is on its way
+        const box = $("invite-results");
+        box.replaceChildren(...(r.players.length ? r.players.map((p) => el("li", { class: p.can_invite ? "" : "off" },
+          picture("user", p.id, p.avatar_at, p.username, 32),
+          el("div", { class: "ir-who" }, el("strong", {}, p.username), p.ign ? el("span", { class: "muted small" }, ` ${p.ign}`) : null,
+            el("div", {}, rankBadge(p.rank), el("span", { class: "muted small" }, ` ${p.sr} SR`))),
+          p.can_invite
+            ? el("button", { type: "button", class: "small", onclick: () => sendInvite(p.username) }, "Invite")
+            : el("span", { class: "muted small" }, p.why)))
+          : [el("li", { class: "off" }, el("span", { class: "muted" }, `No players found for "${q}".`))]));
+        box.hidden = false;
+        $("invite-form").username.setAttribute("aria-expanded", "true");
+      }, 200);
+    });
+    $("invite-form").username.addEventListener("keydown", (e) => { if (e.key === "Escape") hideResults(); });
+    document.addEventListener("click", (e) => { if (!$("invite-form").contains(e.target)) hideResults(); });
     $("invite-form").addEventListener("submit", (e) => {
       e.preventDefault();
       const name = e.target.username.value.trim();
-      act(() => api("/ranked/party/invite", { method: "POST", body: { username: name } }), `Invite sent to ${name}.`).then(() => { e.target.reset(); });
+      if (name) sendInvite(name);
     });
 
     // ---- Matches ----
