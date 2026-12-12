@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ranked match · Crowned Arena</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/img/favicon-192.png">
+  <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/"><img src="/img/crowned-arena-logo.png" alt="Crowned Arena" width="616" height="96"></a>
+    <nav></nav>
+  </header>
+  <main class="wide">
+    <p><a href="/ranked">&larr; Back to Ranked</a></p>
+    <div class="page-head">
+      <h1 id="title">Ranked match</h1>
+      <button type="button" class="secondary small" onclick="showRules()">CDL Rules</button>
+    </div>
+    <p class="muted" id="sub"></p>
+    <p class="error" id="page-error" role="alert"></p>
+    <p class="notice" id="page-notice"></p>
+
+    <div class="card pop-card" id="ready-card" hidden></div>
+    <div class="card scoreboard" id="scoreboard" hidden></div>
+    <p class="error banner" id="banner" role="status" hidden></p>
+
+    <div class="tabs event-tabs" id="tabs" role="tablist" aria-label="Match sections"></div>
+
+    <section data-panel="teams" hidden>
+      <div class="card">
+        <h2>Teams</h2>
+        <p class="muted small" id="teams-help"></p>
+        <div class="teams-2" id="teams"></div>
+        <div id="team-actions"></div>
+      </div>
+    </section>
+
+    <section data-panel="vote" hidden>
+      <div class="card">
+        <h2>Map vote</h2>
+        <div id="vote"></div>
+      </div>
+    </section>
+
+    <section data-panel="scores" hidden>
+      <div class="card">
+        <h2>Scores</h2>
+        <div id="scores"></div>
+      </div>
+    </section>
+
+    <section data-panel="chat" hidden>
+      <div class="card">
+        <h2>Match chat</h2>
+        <p class="muted small">Only the 8 players (and staff who run Ranked) can read this chat. Use it for the lobby invite and anything else.</p>
+        <div class="messages short" id="messages"></div>
+        <form class="send" id="send-form" novalidate>
+          <textarea name="body" maxlength="500" placeholder="Message all 8 players" aria-label="Message"></textarea>
+          <button type="submit">Send</button>
+        </form>
+        <p class="error" id="chat-error" role="alert"></p>
+      </div>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    const matchId = new URLSearchParams(location.search).get("id");
+    const $ = (id) => document.getElementById(id);
+    let data = null;
+    let lastJson = "";
+    let tab = location.hash.slice(1) || null;
+    let draft = null;   // score boxes being typed: [[a, b], ...] as strings
+    let dirty = false;
+    let skew = 0;
+    let lastChat = "";
+    const nowMs = () => Date.now() + skew;
+    const when = (ms) => new Date(ms).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    const mins = (ms) => (ms >= 3600000 ? `${ms / 3600000} hours` : `${ms / 60000} minutes`);
+    const playing = () => data.match.status === "playing";
+    const side = (s) => data.players.filter((p) => p.side === s);
+    const avg = (s) => { const t = side(s); return t.length ? Math.round(t.reduce((n, p) => n + p.rating, 0) / t.length) : 0; };
+    const byId = (id) => data.players.find((p) => p.id === id);
+    const modeName = (m) => data.mode_names[m] || m;
+
+    function countdown(ms) { const s = el("strong", { "data-deadline": String(ms) }); tickOne(s); return s; }
+    function tickOne(span) {
+      const left = Number(span.dataset.deadline) - nowMs();
+      if (left <= 0) { span.textContent = "0:00"; return; }
+      const h = Math.floor(left / 3600000), mi = Math.floor((left % 3600000) / 60000), se = Math.floor((left % 60000) / 1000);
+      span.textContent = h ? `${h}h ${String(mi).padStart(2, "0")}m` : `${mi}:${String(se).padStart(2, "0")}`;
+    }
+    setInterval(() => document.querySelectorAll("[data-deadline]").forEach(tickOne), 1000);
+
+    async function act(fn, msg) {
+      $("page-error").textContent = $("page-notice").textContent = "";
+      try { await fn(); if (msg) $("page-notice").textContent = msg; await load(true); } catch (err) { $("page-error").textContent = err.message; await load(true).catch(() => {}); }
+    }
+
+    // ---- Ready check ----
+    function renderReady() {
+      const m = data.match, v = data.viewer, card = $("ready-card");
+      card.hidden = m.status !== "ready_check";
+      if (card.hidden) return;
+      const ready = data.players.filter((p) => p.ready).length;
+      const parts = [
+        el("h2", {}, "Match found! Ready check"),
+        el("p", {}, `${ready} of 8 ready. Time left: `, countdown(m.ready_deadline), ". Anyone who doesn't ready up gets a dodge penalty and leaves their party, and everyone else goes back to the front of the queue."),
+        el("div", { class: "q-slots" }, ...data.players.map((p) => el("div", { class: `q-slot filled${p.ready ? " ready" : ""}${p.id === v.id ? " me" : ""}` },
+          picture("user", p.id, p.avatar_at, p.username, 40), el("span", { class: "q-name" }, p.username),
+          p.party ? el("span", { class: "party-tag" }, `Party ${p.party}`) : null,
+          el("span", { class: "q-rating" }, p.ready ? "✓ Ready" : "Waiting…")))),
+      ];
+      if (v.in_match && !v.ready)
+        parts.push(el("div", { class: "q-actions" },
+          el("button", { type: "button", class: "big", onclick: () => act(() => api(`/ranked/matches/${m.id}/ready`, { method: "POST", body: {} })) }, "Ready"),
+          el("button", { type: "button", class: "secondary", onclick: () => {
+            if (confirm("Decline this match? It counts as a dodge: you'll get a queue cooldown.")) act(() => api(`/ranked/matches/${m.id}/decline`, { method: "POST", body: {} }).then(() => { location.href = "/ranked"; }));
+          } }, "Decline")));
+      else if (v.in_match) parts.push(el("p", { class: "notice" }, "You're ready. Waiting for the others. This page updates by itself."));
+      card.replaceChildren(...parts);
+    }
+
+    // ---- Scoreboard ----
+    function renderScoreboard() {
+      const m = data.match;
+      const box = $("scoreboard");
+      box.hidden = m.status === "ready_check" || (m.status === "cancelled" && !data.players.some((p) => p.side));
+      if (box.hidden) return;
+      const block = (s, align) => {
+        const won = m.winner === s;
+        const score = m.status === "completed" ? (s === "A" ? m.score_a : m.score_b) : null;
+        return el("div", { class: `sb-team ${align}${won ? " won" : ""}` },
+          el("div", { class: "sb-name" }, el("strong", {}, `Team ${s}`),
+            el("div", {}, el("span", { class: "pill" }, `Avg ${avg(s)} SR`), data.viewer.side === s ? el("span", { class: "pill live" }, "Your team") : null, won ? el("span", { class: "pill open" }, "Winner") : null)),
+          el("div", { class: "sb-score" }, score === null ? "–" : String(mapScore(s))));
+      };
+      box.replaceChildren(block("A", "left"), el("div", { class: "sb-vs" }, "vs"), block("B", "right"));
+    }
+
+    // ---- Tabs ----
+    function tabs() {
+      if (data.match.status === "ready_check") return [];
+      const list = [["teams", "Teams"], ["vote", "Map vote"], ["scores", "Score"]];
+      if (data.viewer.can_chat) list.push(["chat", "Chat"]);
+      return list;
+    }
+    function defaultTab() {
+      const m = data.match;
+      if (m.status !== "playing") return m.status === "completed" ? "scores" : "teams";
+      if (m.report_side || data.vote.closed) return "scores";
+      return "vote";
+    }
+    function showTab(t) {
+      const list = tabs();
+      if (!list.some(([k]) => k === t)) t = list.length ? defaultTab() : null;
+      tab = t;
+      $("tabs").replaceChildren(...list.map(([k, label]) => el("button", {
+        type: "button", role: "tab", class: "small secondary" + (k === t ? " active" : ""), "aria-selected": String(k === t),
+        onclick: () => { history.replaceState(null, "", `#${k}`); showTab(k); },
+      }, label)));
+      document.querySelectorAll("[data-panel]").forEach((p) => { p.hidden = p.dataset.panel !== t; });
+      if (t === "chat") loadChat();
+    }
+
+    // ---- Teams ----
+    function renderTeams() {
+      const m = data.match, v = data.viewer;
+      const votable = playing() && v.in_match && !m.report_side && m.started_at + data.rules.noshow_after_ms <= nowMs();
+      $("teams-help").textContent = playing()
+        ? "Teams were balanced by SR with every party kept together. The host makes a private match on the CDL settings and invites everyone (share the lobby details in Chat). Follow the current CDL GAs."
+        : m.status === "completed" ? "Final teams and SR changes." : "";
+      const col = (s) => el("div", { class: "team-col" },
+        el("h3", {}, `Team ${s}`, el("span", { class: "muted small" }, `Avg ${avg(s)} SR`)),
+        el("ul", {}, ...side(s).map((p) => {
+          const mine = p.id === v.id;
+          const voted = v.my_votes.includes(p.id);
+          return el("li", {},
+            picture("user", p.id, p.avatar_at, p.username, 36),
+            el("div", { class: "who-text" },
+              el("div", {}, playerLink(p.username), mine ? el("span", { class: "pill live" }, "You") : null, m.host_id === p.id ? el("span", { class: "badge alt" }, "Host") : null,
+                p.party ? el("span", { class: "party-tag" }, `Party ${p.party}`) : null,
+                p.noshow_votes && playing() ? el("span", { class: "pill banned" }, `No-show votes: ${p.noshow_votes}/${data.rules.noshow_votes}`) : null),
+              el("div", { class: "muted" }, p.ign ? `In-game: ${p.ign}` : "No in-game name")),
+            el("span", {}, rankBadge({ key: p.rank.toLowerCase().replace(/ /g, ""), name: p.rank }), ` ${p.rating} SR`,
+              p.rating_change !== null ? el("span", { class: p.rating_change > 0 ? "rating-up" : "rating-down" }, ` ${p.rating_change > 0 ? "+" : ""}${p.rating_change}`) : null),
+            votable && !mine ? el("button", { type: "button", class: "small secondary", onclick: () => {
+              if (voted) act(() => api(`/ranked/matches/${m.id}/noshow/${p.id}`, { method: "DELETE" }), "Vote taken back.");
+              else if (confirm(`Vote that ${p.username} never showed up? ${data.rules.noshow_votes} votes cancel the match and give them a no-show penalty.`))
+                act(() => api(`/ranked/matches/${m.id}/noshow`, { method: "POST", body: { user_id: p.id } }), "No-show vote counted.");
+            } }, voted ? "Take back no-show vote" : "No-show?") : null);
+        })));
+      $("teams").replaceChildren(col("A"), col("B"));
+      const acts = [];
+      if (playing() && v.in_match) {
+        const row = el("div", { class: "row", style: "margin-top:12px" });
+        if (m.host_id !== v.id) row.append(el("button", { type: "button", class: "secondary small", onclick: () => act(() => api(`/ranked/matches/${m.id}/host`, { method: "POST", body: {} }), "You're the host now.") }, "I'll host instead"));
+        if (!m.report_side) row.append(el("button", { type: "button", class: "danger small", onclick: () => {
+          if (confirm(`Leave this match? It's cancelled for everyone, you lose up to ${data.rules.abandon_loss} SR and get a Ranked queue cooldown.`))
+            act(() => api(`/ranked/matches/${m.id}/leave`, { method: "POST", body: {} }), "You left the match.");
+        } }, "Leave match"));
+        acts.push(row);
+        if (!votable && !m.report_side) acts.push(el("p", { class: "muted small" }, "No-show votes open ", countdown(m.started_at + data.rules.noshow_after_ms), " after the teams were set."));
+      }
+      if (playing() && v.can_manage && !v.in_match)
+        acts.push(el("div", { class: "host-box" }, el("h3", {}, "Staff"), el("button", { type: "button", class: "danger small", onclick: () => {
+          if (confirm("Cancel this match? No SR changes.")) act(() => api(`/ranked/matches/${m.id}/cancel`, { method: "POST", body: {} }), "Match cancelled.");
+        } }, "Cancel match")));
+      $("team-actions").replaceChildren(...acts);
+    }
+
+    // ---- Map vote ----
+    const pickedMap = () => (data.vote.closed && data.vote.choice !== null ? data.vote.options[data.vote.choice] : null);
+    /** The real score on the map (e.g. 250), or 1/0 when no map score is stored. */
+    function mapScore(s) {
+      const ms = data.match.map_scores;
+      if (!ms || !ms.length) return s === "A" ? data.match.score_a : data.match.score_b;
+      const last = ms[ms.length - 1];
+      return s === "A" ? last[0] : last[1];
+    }
+    function renderVote() {
+      const box = $("vote"), vt = data.vote, m = data.match, v = data.viewer;
+      if (m.status === "ready_check") { box.replaceChildren(el("p", { class: "muted" }, "The map vote starts once everyone is ready.")); return; }
+      if (!vt.options.length) { box.replaceChildren(el("p", { class: "muted" }, "The CDL rules have no map pool stored, so agree on the map in the chat.")); return; }
+      const open = playing() && !vt.closed;
+      const max = Math.max(1, ...vt.counts);
+      const parts = [];
+      if (open) parts.push(el("p", {}, el("strong", {}, v.in_match ? (v.vote === null ? "Vote for the map you want to play. " : "Vote counted. You can change it until the vote ends. ") : "The players are voting. "),
+        `${vt.voted} of 8 voted. The vote ends when everyone has voted, or in `, countdown(vt.deadline), "."));
+      else if (pickedMap()) {
+        const o = pickedMap();
+        const n = vt.counts[vt.choice];
+        parts.push(el("p", { class: "notice" }, `The map is ${modeName(o.mode)} on ${o.map}`,
+          n === 0 ? ". Nobody voted, so it was drawn at random." : vt.tied ? ` (${n} vote${n === 1 ? "" : "s"}, a tie settled by a coin flip).` : ` (${n} of 8 votes).`,
+          m.status === "playing" ? " Play it on the CDL settings, then report the score in the Score tab." : ""));
+      }
+      parts.push(el("div", { class: "vote-grid" }, ...vt.options.map((o, i) => {
+        const cls = ["vote-opt"];
+        if (v.vote === i) cls.push("mine");
+        if (vt.closed) cls.push(vt.choice === i ? "won" : "lost");
+        return el("button", { type: "button", class: cls.join(" "), disabled: !(open && v.in_match), "aria-pressed": String(v.vote === i),
+          onclick: () => act(() => api(`/ranked/matches/${m.id}/vote`, { method: "POST", body: { option: i } })) },
+          el("span", { class: "vo-mode" }, modeName(o.mode)),
+          el("span", { class: "vo-map" }, o.map),
+          el("span", { class: "vo-bar" }, el("span", { style: `width:${(vt.counts[i] / max) * 100}%` })),
+          el("span", { class: "muted small" }, `${vt.counts[i]} vote${vt.counts[i] === 1 ? "" : "s"}${v.vote === i ? " · your vote" : ""}${vt.closed && vt.choice === i ? " · playing this" : ""}`));
+      })));
+      parts.push(el("p", { class: "muted small" }, "Options are drawn at random from the CDL map pools for Hardpoint, Search and Destroy and Hijack. Most votes wins; a tie is a coin flip between the tied maps."));
+      if (playing()) parts.push(el("div", { class: "row" }, ...data.players.map((p) => el("span", { class: `pill${p.voted ? " open" : ""}` }, `${p.username}${p.voted ? " ✓" : ""}`))));
+      box.replaceChildren(...parts);
+    }
+
+    // ---- Scores ----
+    function gameCell(n) {
+      const o = pickedMap();
+      return [el("strong", {}, o ? o.map : `Map ${n}`), o ? el("div", { class: "small" }, modeName(o.mode)) : null];
+    }
+    function tally(rows) {
+      let a = 0, b = 0, decidedAt = null;
+      rows.forEach((r, i) => {
+        if (decidedAt !== null || r[0] === "" || r[1] === "" || r[0] === undefined || r[1] === undefined || Number(r[0]) === Number(r[1])) return;
+        if (Number(r[0]) > Number(r[1])) a++; else b++;
+        if (a === data.match.to_win || b === data.match.to_win) decidedAt = i;
+      });
+      return { a, b, decidedAt };
+    }
+    function scoreTable(values, editable) {
+      const m = data.match;
+      const rows = Array.from({ length: m.best_of }, (_, i) => (values[i] ? [...values[i]] : ["", ""]));
+      if (editable) draft = rows;
+      const t = tally(rows);
+      const body = rows.map((r, i) => {
+        const locked = t.decidedAt !== null && i > t.decidedAt;
+        const cell = (idx) => {
+          const val = locked ? "" : r[idx];
+          if (!editable) return el("td", { class: "map-score" }, val === "" || val === undefined ? "–" : String(val));
+          return el("td", { class: "map-score" }, el("input", { type: "number", min: 0, max: 9999, inputmode: "numeric", value: val, disabled: locked,
+            "aria-label": `Team ${idx ? "B" : "A"} score, map ${i + 1}`,
+            oninput: (e) => { draft[i][idx] = e.target.value; dirty = true; renderScores(true); } }));
+        };
+        return el("tr", { class: locked ? "locked" : "" }, cell(0), el("td", { class: "map-name" }, gameCell(i + 1), locked ? el("div", { class: "muted small" }, "Not played") : null), cell(1));
+      });
+      return el("div", {}, el("table", { class: "map-table" },
+        el("thead", {}, el("tr", {}, el("th", {}, "Team A"), el("th", {}, "Map"), el("th", {}, "Team B"))), el("tbody", {}, ...body)),
+        el("p", { class: "series" }, winLine(t)));
+    }
+    const winLine = (t) => (t.a ? "Team A wins" : t.b ? "Team B wins" : "Enter both teams' score (no ties).");
+    function toMaps(rows) {
+      const t = tally(rows);
+      const n = t.decidedAt === null ? rows.filter((r) => r[0] !== "" && r[1] !== "").length : t.decidedAt + 1;
+      return rows.slice(0, n).map((r) => [Number(r[0]), Number(r[1])]);
+    }
+    const asRows = (maps) => (maps || []).map((p) => [String(p[0]), String(p[1])]);
+
+    function renderScores(keepDraft = false) {
+      const m = data.match, v = data.viewer, box = $("scores");
+      if (keepDraft && document.activeElement && box.contains(document.activeElement)) {
+        // Only redraw the series line while typing, so the box being typed in keeps focus.
+        const t = tally(draft);
+        const line = box.querySelector(".series");
+        if (line) line.textContent = winLine(t);
+        box.querySelectorAll("tbody tr").forEach((tr, i) => {
+          const locked = t.decidedAt !== null && i > t.decidedAt;
+          tr.classList.toggle("locked", locked);
+          tr.querySelectorAll("input").forEach((inp) => { inp.disabled = locked; });
+        });
+        return;
+      }
+      const parts = [];
+      if (m.status === "completed") {
+        parts.push(el("p", { class: "notice" }, `Final: Team ${m.winner} won ${Math.max(mapScore("A"), mapScore("B"))}-${Math.min(mapScore("A"), mapScore("B"))}.`), scoreTable(asRows(m.map_scores), false));
+        box.replaceChildren(...parts);
+        return;
+      }
+      if (m.status === "cancelled") { box.replaceChildren(el("p", { class: "muted" }, `This match was cancelled: ${m.cancel_reason || ""} No SR changed.`)); return; }
+      if (m.status === "ready_check") { box.replaceChildren(el("p", { class: "muted" }, "Scores are reported after the match.")); return; }
+      if (!data.vote.closed && !v.can_manage) { box.replaceChildren(el("p", { class: "muted" }, "Finish the map vote first. The score is reported after you play the map.")); return; }
+      const reporter = m.report_by ? byId(m.report_by) : null;
+      if (m.disputed) {
+        parts.push(el("p", { class: "error" }, "Disputed: the teams reported different scores. Staff who run Ranked will settle it."),
+          el("div", { class: "grid-2" },
+            el("div", {}, el("h3", {}, `Team ${m.report_side}'s scores`), scoreTable(asRows(m.report_maps), false)),
+            el("div", {}, el("h3", {}, `Team ${m.report_side === "A" ? "B" : "A"}'s scores`), scoreTable(asRows(m.counter_maps), false))));
+      } else if (m.report_side) {
+        parts.push(el("p", {}, `${reporter ? reporter.username : "A player"} (Team ${m.report_side}) reported these scores at ${when(m.report_at)}. `,
+          "They count by themselves in ", countdown(m.report_at + data.rules.confirm_ms), " unless the other team answers."), scoreTable(asRows(m.report_maps), false));
+        if (v.in_match && v.side !== m.report_side) {
+          parts.push(el("div", { class: "row" },
+            el("button", { type: "button", onclick: () => act(() => api(`/ranked/matches/${m.id}/confirm`, { method: "POST", body: {} }), "Score confirmed. SR updated.") }, "Confirm this score")),
+            el("h3", {}, "Score wrong? Enter what really happened"),
+            el("p", { class: "muted small" }, "If yours are different, the match goes to staff to settle."));
+          if (!dirty) draft = asRows(m.report_maps);
+          parts.push(scoreTable(draft, true), el("button", { type: "button", class: "secondary", onclick: () => act(() => api(`/ranked/matches/${m.id}/report`, { method: "POST", body: { maps: toMaps(draft) } }).then(() => { dirty = false; })) }, "Send our score"));
+        } else if (v.in_match) parts.push(el("p", { class: "muted small" }, "Waiting for the other team to confirm. You can fix your report below until they do."),
+          scoreTable(dirty ? draft : asRows(m.report_maps), true),
+          el("button", { type: "button", class: "secondary", onclick: () => act(() => api(`/ranked/matches/${m.id}/report`, { method: "POST", body: { maps: toMaps(draft) } }).then(() => { dirty = false; }), "Report updated.") }, "Update report"));
+      } else if (v.in_match) {
+        parts.push(el("p", { class: "muted small" }, "After you play, enter the score (Team A on the left). Anyone on the other team confirms."));
+        if (!dirty) draft = [];
+        parts.push(scoreTable(draft, true), el("button", { type: "button", onclick: () => act(() => api(`/ranked/matches/${m.id}/report`, { method: "POST", body: { maps: toMaps(draft) } }).then(() => { dirty = false; }), "Score reported. The other team has been asked to confirm.") }, "Report score"));
+      } else parts.push(el("p", { class: "muted" }, "Being played. Scores show here when they're reported."));
+      if (v.can_manage && !v.in_match) {
+        // Staff aren't in the match, so the score boxes here are the only ones on their page.
+        if (!dirty) draft = m.counter_maps ? asRows(m.counter_maps) : asRows(m.report_maps);
+        parts.push(el("div", { class: "host-box" }, el("h3", {}, "Staff: settle this match"),
+          el("p", { class: "muted small" }, "Enter the final score (Team A on the left). SR updates straight away."), scoreTable(draft, true),
+          el("div", { class: "row" },
+            el("button", { type: "button", onclick: () => act(() => api(`/ranked/matches/${m.id}/settle`, { method: "POST", body: { maps: toMaps(draft) } }).then(() => { dirty = false; }), "Match settled.") }, "Settle with this score"),
+            el("button", { type: "button", class: "danger secondary", onclick: () => { if (confirm("Cancel this match? No SR changes.")) act(() => api(`/ranked/matches/${m.id}/cancel`, { method: "POST", body: {} }), "Match cancelled."); } }, "Cancel match"))));
+      }
+      box.replaceChildren(...parts.filter(Boolean));
+    }
+
+    // ---- Chat ----
+    async function loadChat() {
+      try {
+        const r = await api(`/ranked/matches/${matchId}/chat`);
+        const json = JSON.stringify(r.messages);
+        $("send-form").hidden = !r.can_send;
+        if (json === lastChat) return;
+        lastChat = json;
+        const box = $("messages");
+        const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+        box.replaceChildren(...(r.messages.length ? r.messages.map((msg) => {
+          const mine = msg.user_id === data.viewer.id;
+          return el("div", { class: `msg${mine ? " mine" : ""}` },
+            mine ? null : picture("user", msg.user_id, msg.avatar_at, msg.username, 28),
+            el("div", { class: "bubble" }, el("div", { class: "msg-meta" }, mine ? "You" : playerLink(msg.username), " · ", formatDateTime(msg.created_at)),
+              el("div", { class: "msg-body" }, msg.body)));
+        }) : [el("p", { class: "muted" }, "No messages yet. The host can share the lobby details here.")]));
+        if (atBottom) box.scrollTop = box.scrollHeight;
+      } catch (err) { $("chat-error").textContent = err.message; }
+    }
+    $("send-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("chat-error").textContent = "";
+      try {
+        await api(`/ranked/matches/${matchId}/chat`, { method: "POST", body: { body: e.target.body.value } });
+        e.target.reset();
+        await loadChat();
+        $("messages").scrollTop = $("messages").scrollHeight;
+      } catch (err) { $("chat-error").textContent = err.message; }
+    });
+
+    // ---- Loading ----
+    function renderBanner() {
+      const m = data.match, b = $("banner");
+      const msg = m.status === "cancelled" ? `This match was cancelled: ${m.cancel_reason || ""}`
+        : m.status === "playing" && data.players.some((p) => p.noshow_votes) && data.viewer.in_match && byId(data.viewer.id)?.noshow_votes
+          ? "Players have voted that you haven't shown up. Get in the lobby now or the match is cancelled and you get a penalty." : "";
+      b.hidden = !msg;
+      b.textContent = msg;
+    }
+
+    async function load(force = false) {
+      const d = await api(`/ranked/matches/${matchId}`);
+      skew = d.server_time - Date.now();
+      const json = JSON.stringify({ ...d, server_time: 0 });
+      if (!force && json === lastJson) return;
+      const wasStatus = data && data.match.status;
+      lastJson = json;
+      data = d;
+      const m = d.match;
+      $("title").textContent = `Ranked match #${m.id}`;
+      document.title = `${m.status === "ready_check" ? "Ready check! " : m.status === "playing" && !d.vote.closed ? "Map vote! " : ""}Ranked match #${m.id} · Crowned Arena`;
+      const STATUS = { ready_check: "Ready check", playing: "Being played", completed: "Final", cancelled: "Cancelled" };
+      $("sub").textContent = [pickedMap() ? `${modeName(pickedMap().mode)} on ${pickedMap().map}` : "One map, voted by the players", STATUS[m.status], m.host_id && byId(m.host_id) ? `Host: ${byId(m.host_id).username}` : null, `Popped ${when(m.created_at)}`].filter(Boolean).join(" · ");
+      renderReady();
+      renderScoreboard();
+      renderBanner();
+      renderTeams();
+      renderVote();
+      renderScores(dirty);
+      // Moving from the ready check to the match: open the right tab.
+      if (wasStatus !== m.status) tab = wasStatus ? null : tab;
+      showTab(tab);
+    }
+
+    (async () => {
+      renderNav(await getMe());
+      if (!matchId) { $("page-error").textContent = "No match picked."; return; }
+      try { await load(true); } catch (err) { $("page-error").textContent = err.message; return; }
+      // No live updates on this site: check every 4 seconds while the page is showing.
+      setInterval(() => { if (!document.hidden) { load(false).catch(() => {}); if (tab === "chat") loadChat(); } }, 4000);
+    })();
+  </script>
+</body>
+</html>

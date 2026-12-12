@@ -92,6 +92,18 @@ export const ALERT_TYPES = {
       { key: "disputes", label: "Disputes" },
     ] },
   ],
+  // Ranked (src/ranked.ts), set on the Ranked page's Manage tab.
+  ranked: [
+    { key: "pops", label: "Queue pops", hint: "@mentions the 8 players", subs: [] },
+    { key: "matches", label: "Matches", hint: "Teams when a match starts, then the map the players voted for", subs: [
+      { key: "teams", label: "Teams" },
+      { key: "map", label: "Map vote result" },
+    ] },
+    { key: "results", label: "Results", hint: "Final scores and disputes", subs: [
+      { key: "finals", label: "Final scores" },
+      { key: "disputes", label: "Disputes" },
+    ] },
+  ],
   // The site's own Discord server (Admin > Site settings > Discord, src/sitediscord.ts).
   site: [
     { key: "scrims", label: "Scrim Finder", hint: "New scrims, marked taken or cancelled later", subs: [] },
@@ -107,6 +119,7 @@ export const ALERT_TYPES = {
       { key: "noshows", label: "No-shows and forfeits" },
       { key: "checkin", label: "Check-in" },
       { key: "eights", label: "8s" },
+      { key: "ranked", label: "Ranked" },
     ] },
     { key: "events", label: "Events", hint: "Sign-ups, announcements, playoffs, casts", subs: [
       { key: "signups", label: "Sign-ups and approvals" },
@@ -137,6 +150,7 @@ export type RouteKey<K extends RouteKind> = Entry<K> extends infer E
 export type TeamAlertType = RouteKey<"team">;
 export type EventAlertType = RouteKey<"event">;
 export type EightsAlertType = RouteKey<"eights">;
+export type RankedAlertType = RouteKey<"ranked">;
 export type PlayerAlertType = RouteKey<"player">;
 export type SiteAlertType = RouteKey<"site">;
 
@@ -155,6 +169,7 @@ export function isRouteKey(kind: RouteKind, type: string) {
 export function playerAlertType(link: string, message: string): PlayerAlertType {
   const m = message;
   if (/^\/(?:8s-match|8s)(?:[?#/]|$)/.test(link)) return "matches_eights";
+  if (/^\/(?:ranked-match|ranked)(?:[?#/]|$)/.test(link)) return "matches_ranked";
   if (/check-?in/i.test(m)) return "matches_checkin";
   if (/^\/match(?:[?#/]|$)/.test(link)) {
     if (/🎙|\bcast/i.test(m)) return "events_casts";
@@ -418,7 +433,7 @@ async function officialMentions(db: D1Database, eventId: number) {
   return r.results.map((x) => x.discord_id);
 }
 
-type OutboxRow = { id: number; kind: "team" | "event" | "user" | "eights" | "site"; target_id: number; event_id: number | null; message: string; link: string; mention: number; alert_type: string | null; created_at: number; tries: number };
+type OutboxRow = { id: number; kind: "team" | "event" | "user" | "eights" | "ranked" | "site"; target_id: number; event_id: number | null; message: string; link: string; mention: number; alert_type: string | null; created_at: number; tries: number };
 
 async function flushOutbox(env: Env, origin: string) {
   const db = env.DB;
@@ -448,20 +463,23 @@ async function flushOutbox(env: Env, origin: string) {
         .first<{ id: number; discord_id: string; discord_channel: string | null }>();
       if (!u) continue;
       sent = await sendDm(env, u, row.message, row.link, origin);
-    } else if (row.kind === "eights") {
-      // The 8s channel (src/eights.ts). event_id holds the 8s match id; pops @mention its linked players.
-      const st = await db.prepare("SELECT key, value FROM app_state WHERE key IN ('eights_webhook', 'eights_routes')").all<{ key: string; value: string }>();
-      const main = st.results.find((x) => x.key === "eights_webhook")?.value ?? null;
-      const routes = parseRoutes(st.results.find((x) => x.key === "eights_routes")?.value);
+    } else if (row.kind === "eights" || row.kind === "ranked") {
+      // The 8s channel (src/eights.ts) or the Ranked channel (src/ranked.ts). event_id holds the match id;
+      // pops @mention its linked players.
+      const pre = row.kind;
+      const st = await db.prepare("SELECT key, value FROM app_state WHERE key IN (?, ?)").bind(`${pre}_webhook`, `${pre}_routes`).all<{ key: string; value: string }>();
+      const main = st.results.find((x) => x.key === `${pre}_webhook`)?.value ?? null;
+      const routes = parseRoutes(st.results.find((x) => x.key === `${pre}_routes`)?.value);
       const { target, key } = resolveRoute(main, routes, row.alert_type);
       if (!target) continue;
+      const players = pre === "eights" ? "eights_match_players" : "ranked_match_players";
       const mentions = !row.mention || !row.event_id ? [] : (await db
-        .prepare("SELECT u.discord_id FROM eights_match_players p JOIN users u ON u.id = p.user_id WHERE p.match_id = ? AND u.discord_id IS NOT NULL")
+        .prepare(`SELECT u.discord_id FROM ${players} p JOIN users u ON u.id = p.user_id WHERE p.match_id = ? AND u.discord_id IS NOT NULL`)
         .bind(row.event_id).all<{ discord_id: string }>()).results.map((x) => x.discord_id);
       sent = await sendTarget(env, target, row.message, row.link, origin, mentions);
       if (!sent.ok && sent.gone) {
-        if (!key) await db.prepare("DELETE FROM app_state WHERE key = 'eights_webhook' AND value = ?").bind(main).run();
-        else await setRoute(db, "eights", 0, key, "off", target);
+        if (!key) await db.prepare("DELETE FROM app_state WHERE key = ? AND value = ?").bind(`${pre}_webhook`, main).run();
+        else await setRoute(db, pre, 0, key, "off", target);
       }
     } else {
       const table = row.kind === "team" ? "teams" : "events";
@@ -517,9 +535,9 @@ export function typeLabel(kind: RouteKind, type: string) {
  * if the route is still that (so a channel picked again meanwhile isn't undone). Returns whether it changed.
  */
 export async function setRoute(db: D1Database, kind: RouteKind, id: number, type: string, value: string | null, onlyIf?: string) {
-  if (kind === "eights" || kind === "site") {
+  if (kind === "eights" || kind === "ranked" || kind === "site") {
     // Site-wide settings live in app_state.
-    const stateKey = kind === "eights" ? "eights_routes" : "site_discord_routes";
+    const stateKey = kind === "site" ? "site_discord_routes" : `${kind}_routes`;
     const row = await db.prepare("SELECT value FROM app_state WHERE key = ?").bind(stateKey).first<{ value: string }>();
     const routes = parseRoutes(row?.value);
     if (onlyIf !== undefined && routes[type] !== onlyIf) return false;

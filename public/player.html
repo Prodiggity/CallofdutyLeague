@@ -83,6 +83,20 @@
       <div id="recent-pager"></div>
     </div>
 
+    <!-- Ranked: SR, rank and record from the Ranked queue, kept apart from 8s and the league and tournament record. -->
+    <div class="card" id="ranked-card" hidden>
+      <div class="card-head"><h2>Ranked</h2><a class="small" href="/ranked#leaderboard">SR leaderboard</a></div>
+      <div class="rank-card" id="ranked-rank"></div>
+      <div class="stats" id="ranked-stats"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Result</th><th>Map</th><th>SR</th><th>Date</th></tr></thead>
+          <tbody id="ranked-recent"></tbody>
+        </table>
+      </div>
+      <div id="ranked-pager"></div>
+    </div>
+
     <!-- 8s pickup games: their own rating and record, kept apart from the league and tournament record above. -->
     <div class="card" id="eights-card" hidden>
       <div class="card-head"><h2>8s</h2><a class="small" href="/8s#leaderboard">8s leaderboard</a></div>
@@ -262,6 +276,30 @@
       $("eights-pager").replaceChildren(pager({ total: d.total, page, per, storeKey: "perPage:8s", onChange: (pg, n) => renderEights(pg, n) }));
     }
 
+    /** The Ranked card: rank, SR and record from the Ranked queue. Hidden for players who haven't played Ranked. */
+    let rankedPer = savedPerPage("perPage:ranked");
+    async function renderRanked(page = 1, per = rankedPer) {
+      rankedPer = per;
+      let d;
+      try { d = await api(`/ranked/players/${encodeURIComponent(username)}?per=${per}&page=${page}`); } catch { return; }
+      $("ranked-card").hidden = !d.player;
+      if (!d.player) return;
+      const p = d.player;
+      const games = p.wins + p.losses;
+      const stat = (v, label) => el("div", { class: "stat" }, el("span", { class: "stat-value" }, v), el("span", { class: "stat-label" }, label));
+      $("ranked-rank").replaceChildren(rankBadge(p.sr_rank, true), el("div", { class: "sr" }, String(p.rating), el("small", {}, " SR")));
+      $("ranked-stats").replaceChildren(
+        stat(p.rank ? `#${p.rank}` : "–", "SR leaderboard"),
+        stat(`${p.wins}-${p.losses}`, "Ranked record"),
+        stat(games ? `${Math.round((p.wins / games) * 100)}%` : "–", "Win rate"));
+      $("ranked-recent").replaceChildren(...d.recent.map((m) => el("tr", {},
+        el("td", {}, el("span", { class: m.won ? "result win" : "result loss" }, m.won ? "W" : "L"), " ", el("a", { href: `/ranked-match?id=${m.id}` }, m.score)),
+        el("td", {}, m.map || "–"),
+        el("td", {}, m.rating_change === null ? "–" : el("span", { class: m.rating_change > 0 ? "rating-up" : "rating-down" }, `${m.rating_change > 0 ? "+" : ""}${m.rating_change}`)),
+        el("td", {}, formatDate(m.at)))));
+      $("ranked-pager").replaceChildren(pager({ total: d.total, page, per, storeKey: "perPage:ranked", onChange: (pg, n) => renderRanked(pg, n) }));
+    }
+
     /** Add friend / Request sent / Accept / Friends, depending on where you stand with this player. */
     function friendActions(p, f) {
       const run = (fn, notice) => async () => {
@@ -396,7 +434,7 @@
                 el("span", { class: "muted" }, `${a.progress.target > 1 ? `${a.progress.value} / ${a.progress.target} · ` : "Locked · "}${a.percent}% of players`))));
     }
 
-    render().then(() => { showTab(tab); renderEights(); renderAchievements(); });
+    render().then(() => { showTab(tab); renderRanked(); renderEights(); renderAchievements(); });
   </script>
 </body>
 </html>

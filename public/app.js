@@ -134,6 +134,7 @@ function renderNav(me) {
     navMenu("compete", "Compete", [
       link("/leagues", "Leagues"),
       link("/tournaments", "Tournaments"),
+      link("/ranked", "Ranked", ["/ranked", "/ranked-match"], { title: "Ranked 4v4 queue: solo or with a party, SR and ranks" }),
       link("/8s", "8s", ["/8s", "/8s-match"], { title: "8s pickup games" }),
       link("/scrims", "Scrim Finder"),
     ]),
@@ -554,6 +555,12 @@ function rulesContent(text) {
     }
   }
   return out;
+}
+
+/** A Ranked rank pill ({ key, name } from the API, e.g. "Gold II" or "Top 250 #4"). */
+function rankBadge(rank, big = false) {
+  if (!rank) return null;
+  return el("span", { class: `rank-badge rank-${rank.key}${big ? " big" : ""}`, title: "Ranked rank" }, rank.key === "top250" ? "👑 " : "", rank.name);
 }
 
 async function showRules() {

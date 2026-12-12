@@ -11,6 +11,7 @@ import { checkin, checkinTick } from "./checkin";
 import { discord, flushDiscord } from "./discord";
 import { achievements } from "./achievements";
 import { eights, eightsTick } from "./eights";
+import { ranked, rankedTick } from "./ranked";
 import { events } from "./events";
 import { friends } from "./friends";
 import { images } from "./images";
@@ -120,6 +121,8 @@ api.route("/", apply);
 api.route("/", checkin);
 // 8s pickup queues (public pages; joining and playing need a login, checked there).
 api.route("/", eights);
+// Ranked queue: solo or parties of 2-4, SR and ranks (public pages; joining and playing need a login, checked there).
+api.route("/", ranked);
 api.route("/", announcements);
 // Host series (a host's recurring league or tournament and its seasons).
 api.route("/", series);
@@ -175,6 +178,8 @@ export default {
         await checkinTick(env).catch((e) => console.error("checkin", e?.stack ?? e));
         // 8s: failed ready checks, unanswered score reports, stale matches and queue pops.
         await eightsTick(env).catch((e) => console.error("8s", e?.stack ?? e));
+        // Ranked: the same, plus map votes that ran out of time.
+        await rankedTick(env).catch((e) => console.error("ranked", e?.stack ?? e));
         await flushDiscord(env).catch((e) => console.error("discord", e?.stack ?? e));
       })(),
     );
