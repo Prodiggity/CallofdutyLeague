@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { isBanned } from "./auth";
 import { staffTargetCheck } from "./admintarget";
+import { applyAlert, applyDiscordSettings } from "./applydiscord";
 import { notifyStaff } from "./perms";
 import { notifyAdmins } from "./sitepages";
 import type { AppEnv } from "./types";
@@ -160,6 +161,15 @@ apply.post("/applications", async (c) => {
       kind === "staff"
         ? notifyAdmins(db, `${me.username} applied to ${what}.`, `/apply?tab=applications`, now)
         : notifyStaff(db, "applications", `${me.username} applied to ${what}.`, `/apply?tab=applications`, now),
+      // And a Discord post in that type's channel, if the owner set one up (Edit tab).
+      applyAlert(db, kind, {
+        who: me.username,
+        username: me.username,
+        detail: kind === "staff" ? roleName : kind === "host" ? [leagues && "Leagues", tournaments && "Tournaments"].filter(Boolean).join(" and ") : "",
+        about,
+        links,
+        discord,
+      }),
     ]);
   } catch (e) {
     if (String(e).includes("UNIQUE")) return fail(c, 409, "You already have an application like this waiting for an answer.");
@@ -277,6 +287,9 @@ adminApply.use("/apply-settings/*", async (c, next) => {
   if (!c.get("user")?.is_owner) return fail(c, 403, "Only the site owner can change this.");
   await next();
 });
+
+// Discord posts for new applications, one channel per type (GET/PUT/DELETE /apply-settings/discord, PUT .../routes).
+adminApply.route("/apply-settings", applyDiscordSettings);
 
 /** Turn a kind of application on or off: { kind, enabled }. */
 adminApply.put("/apply-settings/options", async (c) => {

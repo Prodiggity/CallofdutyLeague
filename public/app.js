@@ -762,7 +762,7 @@ async function discordChannelPicker(box, { onPick, button = "Use this channel" }
     parts.push(el("div", { class: "row discord-pick" }, server, channel, go), err,
       invite ? el("p", { class: "muted small" }, "Server missing? ", invite, ", then reload.") : null);
   }
-  box.replaceChildren(...parts);
+  box.replaceChildren(...parts.filter(Boolean));
 }
 
 /** Which alert types have their sub-alert list open (kept across re-renders of the page). */

@@ -5,6 +5,7 @@ import { randomToken } from "./crypto";
 import type { AppEnv, Env } from "./types";
 import { fail, readJson } from "./util";
 import { sendSitePost } from "./sitediscord";
+import { sendApplyPost } from "./applydiscord";
 
 // Discord alerts.
 //
@@ -109,6 +110,14 @@ export const ALERT_TYPES = {
     { key: "scrims", label: "Scrim Finder", hint: "New scrims, marked taken or cancelled later", subs: [] },
     { key: "freeagents", label: "Free agents", hint: "Players who switch on Looking for team (once a day at most)", subs: [] },
     { key: "sponsors", label: "Sponsors", hint: "New sponsors with their logo, and the pinned sponsor list", subs: [] },
+  ],
+  // New applications on the Apply page (its Edit tab, site owner only; src/applydiscord.ts).
+  apply: [
+    { key: "staff", label: "Staff", hint: "Staff applications, with the role they want", subs: [] },
+    { key: "host", label: "Host", hint: "Players asking to host leagues or tournaments", subs: [] },
+    { key: "partner", label: "Partner", hint: "Partnered host applications", subs: [] },
+    { key: "caster", label: "Caster", hint: "Caster applications", subs: [] },
+    { key: "sponsor", label: "Sponsor", hint: "\"Become a sponsor\" applications", subs: [] },
   ],
   // A player's own alert channel (Settings > Discord). Sorted by playerAlertType().
   player: [
@@ -433,7 +442,7 @@ async function officialMentions(db: D1Database, eventId: number) {
   return r.results.map((x) => x.discord_id);
 }
 
-type OutboxRow = { id: number; kind: "team" | "event" | "user" | "eights" | "ranked" | "site"; target_id: number; event_id: number | null; message: string; link: string; mention: number; alert_type: string | null; created_at: number; tries: number };
+type OutboxRow = { id: number; kind: "team" | "event" | "user" | "eights" | "ranked" | "site" | "apply"; target_id: number; event_id: number | null; message: string; link: string; mention: number; alert_type: string | null; created_at: number; tries: number };
 
 async function flushOutbox(env: Env, origin: string) {
   const db = env.DB;
@@ -456,6 +465,9 @@ async function flushOutbox(env: Env, origin: string) {
       const r = await sendSitePost(env, row, origin);
       if (r === "wait") { wait.push(row.id); continue; }
       sent = r;
+    } else if (row.kind === "apply") {
+      // New applications (src/applydiscord.ts).
+      sent = await sendApplyPost(env, row, origin);
     } else if (row.kind === "user") {
       const u = await db
         .prepare("SELECT id, discord_id, discord_channel FROM users WHERE id = ? AND discord_id IS NOT NULL AND discord_dm = 1")
@@ -535,9 +547,9 @@ export function typeLabel(kind: RouteKind, type: string) {
  * if the route is still that (so a channel picked again meanwhile isn't undone). Returns whether it changed.
  */
 export async function setRoute(db: D1Database, kind: RouteKind, id: number, type: string, value: string | null, onlyIf?: string) {
-  if (kind === "eights" || kind === "ranked" || kind === "site") {
+  if (kind === "eights" || kind === "ranked" || kind === "site" || kind === "apply") {
     // Site-wide settings live in app_state.
-    const stateKey = kind === "site" ? "site_discord_routes" : `${kind}_routes`;
+    const stateKey = kind === "site" ? "site_discord_routes" : kind === "apply" ? "apply_discord_routes" : `${kind}_routes`;
     const row = await db.prepare("SELECT value FROM app_state WHERE key = ?").bind(stateKey).first<{ value: string }>();
     const routes = parseRoutes(row?.value);
     if (onlyIf !== undefined && routes[type] !== onlyIf) return false;

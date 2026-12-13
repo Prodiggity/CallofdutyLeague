@@ -1,4 +1,5 @@
 import { notifyStaff } from "./perms";
+import { applyAlert } from "./applydiscord";
 import { Hono } from "hono";
 import { sniff } from "./images";
 import type { AppEnv } from "./types";
@@ -101,6 +102,8 @@ sponsors.post("/sponsor-applications", async (c) => {
       .bind(name, link.url, "", email, discord, logoType, logoData, c.get("user")?.id ?? null, now),
     // Let every site admin know (dashboard notification).
     notifyStaff(db, "sponsors", `New sponsor application from ${name}.`, "/sponsors?tab=manage", now),
+    // Discord post in the Sponsor applications channel, if set up on the Apply page's Edit tab. No email in it.
+    applyAlert(db, "sponsor", { who: name, username: null, detail: "", about: "", links: "", discord, website: link.url }),
   ]);
   return c.json({ ok: true });
 });

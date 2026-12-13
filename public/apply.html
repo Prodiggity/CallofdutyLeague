@@ -264,7 +264,46 @@
           return li;
         })) : el("p", { class: "muted" }, "No staff roles yet. Add one below."),
         addForm);
-      return el("div", {}, optCard, roleCard);
+      return el("div", {}, optCard, discordCard(), roleCard);
+    }
+
+    // Discord posts for new applications: a main channel, then each type in its own channel (or off).
+    let discordData = null;
+    function discordCard() {
+      const box = el("div", { id: "apply-discord" }, el("p", { class: "muted small" }, "Loading…"));
+      const card = el("div", { class: "card" },
+        el("h2", { style: "margin-top:0" }, "Discord alerts"),
+        el("p", { class: "muted small" }, "The site's bot posts each new application in your Discord server, with who applied, what for and what they wrote. Pick a main channel, then send each type to its own channel or switch it off. If the server has #staff-applications, #host-applications, #partner-applications, #caster-applications or #sponsor-applications, they're picked for you. Sponsor posts never show the contact email."),
+        box);
+      if (discordData) drawDiscord(box, discordData);
+      else api("/admin/apply-settings/discord").then((d) => { discordData = d; drawDiscord(box, d); }).catch((err) => { box.replaceChildren(el("p", { class: "error" }, err.message)); });
+      return card;
+    }
+    async function discordAct(fn, notice) {
+      try {
+        const r = await fn();
+        discordData = r;
+        say(typeof notice === "function" ? notice(r) : notice);
+        const box = document.getElementById("apply-discord");
+        if (box) drawDiscord(box, r);
+        return r;
+      } catch (err) { oops(err); }
+    }
+    function drawDiscord(box, d) {
+      if (!d.bot_ready) { box.replaceChildren(el("p", { class: "muted" }, "The site's Discord bot isn't set up (DISCORD_BOT_TOKEN in Cloudflare).")); return; }
+      const h = d.channel;
+      const picker = el("div", { class: "discord-picker" });
+      discordChannelPicker(picker, { onPick: (pick) => discordAct(() => api("/admin/apply-settings/discord", { method: "PUT", body: pick }),
+        (r) => `Main channel saved. The bot posted a welcome message there.${r.defaults && r.defaults.length ? ` Also picked ${r.defaults.join(", ")} for you.` : ""}`) });
+      const routes = el("div", { class: "discord-routes" });
+      discordRoutes(routes, h, (body) => discordAct(() => api("/admin/apply-settings/discord/routes", { method: "PUT", body }), "Saved.").then((r) => r !== undefined));
+      box.replaceChildren(
+        el("div", { class: "row" }, discordTargetText(h, "Off. Pick a channel below."),
+          h.set ? el("button", { type: "button", class: "small secondary", onclick: () => {
+            if (confirm("Stop all application posts in Discord? The channel picks for each type are forgotten too.")) discordAct(() => api("/admin/apply-settings/discord", { method: "DELETE" }), "Application posts in Discord are off.");
+          } }, "Remove") : null),
+        routes,
+        picker);
     }
 
     async function reload() {
