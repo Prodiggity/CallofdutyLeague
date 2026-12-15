@@ -367,26 +367,29 @@
         el("thead", {}, el("tr", {}, ...head.map((h, i) => el("th", { class: i ? "num" : "" }, h)))), el("tbody", {}, ...rows)));
       box.replaceChildren(
         el("div", { class: "stats" },
+          el("div", { class: "stat impact-tile" }, el("span", { class: "stat-value" }, ratingChip(r.rating)),
+            el("span", { class: "stat-label" }, "Impact rating"), impactHelpLink()),
           tile(fmtKd(r.kd), "K/D"), tile(fmtNum(r.kpm), "Kills per map"), tile(fmtInt(r.dpm), "Damage per map"),
           tile(String(r.maps), "Maps with stats"), tile(`${o.kills.toLocaleString()} / ${o.deaths.toLocaleString()}`, "Kills / deaths")),
         el("h3", {}, "By mode"),
-        table(["Mode", "Maps", "K/D", "Kills/map", "Dmg/map", "Objective"], modes.map((m) => {
+        table(["Mode", "Maps", "Impact", "K/D", "Kills/map", "Dmg/map", "Objective"], modes.map((m) => {
           const x = statRates(m);
           return el("tr", {}, el("td", {}, el("strong", {}, pstats.mode_names[m.mode] || m.mode)), el("td", { class: "num" }, String(m.maps)),
+            el("td", { class: "num" }, ratingChip(x.rating)),
             el("td", { class: "num" }, fmtKd(x.kd)), el("td", { class: "num" }, fmtNum(x.kpm)), el("td", { class: "num" }, fmtInt(x.dpm)),
             el("td", { class: "num small" }, extra(m)));
         })),
         el("h3", {}, "Recent matches"),
-        table(["Match", "Maps", "K-D", "K/D", "Damage"], pstats.recent.map((m) => el("tr", {},
+        table(["Match", "Maps", "Impact", "K-D", "K/D", "Damage"], pstats.recent.map((m) => el("tr", {},
           el("td", {}, el("a", { href: `/match?id=${m.match_id}#stats` }, m.won ? "W" : "L", " vs ", m.opponent || "?"),
             el("div", { class: "muted small" }, m.event_name, " · ", formatDate(m.played_at))),
-          el("td", { class: "num" }, String(m.maps)), el("td", { class: "num" }, `${m.kills}-${m.deaths}`),
+          el("td", { class: "num" }, String(m.maps)), el("td", { class: "num" }, ratingChip(m.rating)), el("td", { class: "num" }, `${m.kills}-${m.deaths}`),
           el("td", { class: "num" }, fmtKd(m.deaths ? m.kills / m.deaths : m.kills)), el("td", { class: "num" }, m.damage.toLocaleString())))),
         el("h3", {}, "By event"),
-        table(["Event", "Maps", "K/D", "Kills/map", "Dmg/map"], pstats.by_event.map((e) => {
+        table(["Event", "Maps", "Impact", "K/D", "Kills/map", "Dmg/map"], pstats.by_event.map((e) => {
           const x = statRates(e);
           return el("tr", {}, el("td", {}, el("a", { href: `/event?id=${e.event_id}` }, e.name), el("div", { class: "muted small" }, e.kind === "league" ? "League" : "Tournament")),
-            el("td", { class: "num" }, String(e.maps)), el("td", { class: "num" }, fmtKd(x.kd)), el("td", { class: "num" }, fmtNum(x.kpm)), el("td", { class: "num" }, fmtInt(x.dpm)));
+            el("td", { class: "num" }, String(e.maps)), el("td", { class: "num" }, ratingChip(x.rating)), el("td", { class: "num" }, fmtKd(x.kd)), el("td", { class: "num" }, fmtNum(x.kpm)), el("td", { class: "num" }, fmtInt(x.dpm)));
         })),
         el("p", { class: "small" }, el("a", { href: "/rankings?tab=stats" }, "See the stats leaderboard")));
     }

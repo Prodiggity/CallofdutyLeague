@@ -685,11 +685,62 @@ function statRates(r) {
     obj: per(r.obj_time, r.hijack_maps),
     plants: r.plants || 0,
     defuses: r.defuses || 0,
+    rating: r.rating === null || r.rating === undefined ? null : Number(r.rating),
   };
 }
 const fmtKd = (v) => (v === null || v === undefined ? "–" : v.toFixed(2));
 const fmtNum = (v, digits = 1) => (v === null || v === undefined ? "–" : v.toFixed(digits));
 const fmtInt = (v) => (v === null || v === undefined ? "–" : Math.round(v).toLocaleString());
+
+// ---- Impact rating (src/impact.ts): 1.00 = the average player in that map's lobby ----
+const fmtRating = (v) => (v === null || v === undefined ? "–" : Number(v).toFixed(2));
+/** Colour band for a rating: great (1.20+), good (1.00+), below (under 0.85). */
+function ratingClass(v) {
+  if (v === null || v === undefined) return "";
+  v = Math.round(Number(v) * 100) / 100; // band by the number shown
+  return v >= 1.2 ? "rt-great" : v >= 1 ? "rt-good" : v < 0.85 ? "rt-low" : "rt-mid";
+}
+/** A coloured rating chip, e.g. on profile tiles and table cells. */
+function ratingChip(v) {
+  return el("span", { class: `rating ${ratingClass(v)}`, title: "Impact rating (1.00 = lobby average)" }, fmtRating(v));
+}
+/** A small "How it's calculated" link that opens the Impact rating pop-up. */
+function impactHelpLink(text = "How it's calculated") {
+  return el("a", { href: "#", class: "small impact-help", onclick: (e) => { e.preventDefault(); showImpactHelp(); } }, text);
+}
+/** The "How it's calculated" pop-up. Keep in step with src/impact.ts. */
+function showImpactHelp() {
+  let dialog = document.getElementById("impact-dialog");
+  if (!dialog) {
+    const row = (mode, k, a, d, o, obj) => el("tr", {}, el("td", {}, el("strong", {}, mode)),
+      ...[k, a, d, o].map((v) => el("td", { class: "num" }, `${v}%`)), el("td", { class: "small muted" }, obj));
+    dialog = el("dialog", { id: "impact-dialog", class: "modal", "aria-labelledby": "impact-title" },
+      el("div", { class: "modal-head" },
+        el("h2", { id: "impact-title" }, "Impact rating"),
+        el("button", { type: "button", class: "small secondary", "aria-label": "Close", onclick: () => dialog.close() }, "✕")),
+      el("p", {}, "One number for how much a player did on a map. ", el("strong", {}, "1.00 is the average player in that map"),
+        " (everyone with stats on it, both teams). 1.20 means 20% more impact than the lobby average; 0.80 means 20% less."),
+      el("h3", { class: "rules-h" }, "How it's worked out"),
+      el("ul", { class: "rules-list" },
+        el("li", {}, "Each map, a player's kills, damage and objective play are compared with the lobby's average. Staying alive is the lobby's average deaths against theirs, so fewer deaths scores higher."),
+        el("li", {}, "The four parts are blended with the mode's weights below."),
+        el("li", {}, "A small cushion is added to every comparison so tiny numbers don't swing it, and no part can count for more than 3x the average, so one stat can't carry the rating."),
+        el("li", {}, "A player's overall rating is the average of their ratings on every map with confirmed stats.")),
+      el("div", { class: "table-wrap" }, el("table", { class: "stat-table impact-weights" },
+        el("thead", {}, el("tr", {}, ...["Mode", "Kills", "Alive", "Damage", "Objective", "Objective is"].map((h, i) => el("th", { class: i && i < 5 ? "num" : "" }, h)))),
+        el("tbody", {},
+          row("Hardpoint", 30, 20, 20, 30, "Hill time"),
+          row("Search and Destroy", 35, 30, 20, 15, "Plants + defuses"),
+          row("Hijack", 30, 20, 20, 30, "Objective time")))),
+      el("h3", { class: "rules-h" }, "Why compare with the lobby?"),
+      el("p", {}, "Comparing every player with the others in the same map keeps it fair whether it was a 1v1 or a 4v4, a quick stomp or a long, close map. 25 kills in a slow lobby counts for more than 25 in a lobby where everybody got 25."),
+      el("p", { class: "legend-row small" }, ratingChip(1.25), " 1.20 and up ", ratingChip(1.05), " 1.00 to 1.19 ", ratingChip(0.92), " 0.85 to 0.99 ", ratingChip(0.7), " under 0.85"),
+      el("p", { class: "muted small" }, "Only confirmed scoreboard stats from league and tournament matches count. First bloods and other things the scoreboard doesn't show aren't part of it."));
+    dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); });
+    document.body.append(dialog);
+  }
+  dialog.showModal();
+}
 
 const PER_PAGE_OPTIONS = [5, 10, 25, 50];
 function savedPerPage(storeKey) {

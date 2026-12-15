@@ -5,6 +5,7 @@ import { eventAlert } from "./discord";
 import { bestOfFor, canManage, checkNeutral, handle, isEventAdmin, leadTeams, loadMatch, matchWhere, ResultError } from "./events";
 import type { EventRow, MatchRow } from "./events";
 import { sniff } from "./images";
+import { rateSheet } from "./impact";
 import { readScoreboard } from "./scoreboard";
 import type { AppEnv } from "./types";
 import { fail, readJson } from "./util";
@@ -139,6 +140,7 @@ async function makeFinal(db: D1Database, event: EventRow, match: StatsMatch, she
   const maps = await playedMaps(db, event, match);
   const now = Date.now();
   const playedAt = match.updated_at ?? now;
+  const ratings = rateSheet(sheet, maps);
   const inserts: D1PreparedStatement[] = [];
   for (const m of maps) {
     const rows = sheet[String(m.n)];
@@ -151,10 +153,11 @@ async function makeFinal(db: D1Database, event: EventRow, match: StatsMatch, she
         db
           .prepare(
             `INSERT INTO player_map_stats (match_id, map_no, event_id, team_id, user_id, mode, map_name, won, kills, deaths, damage,
-               hill_time, obj_time, plants, defuses, played_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               hill_time, obj_time, plants, defuses, played_at, rating) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .bind(match.id, m.n, event.id, teamId, Number(uid), m.mode, m.map, won ? 1 : 0, line.kills ?? 0, line.deaths ?? 0, line.damage ?? 0,
-            line.hill_time ?? null, line.obj_time ?? null, line.plants ?? null, line.defuses ?? null, playedAt),
+            line.hill_time ?? null, line.obj_time ?? null, line.plants ?? null, line.defuses ?? null, playedAt,
+            ratings[String(m.n)]?.[uid] ?? null),
       );
     }
   }
@@ -212,7 +215,9 @@ stats.get(
       db.prepare("SELECT map_no, updated_at FROM match_stat_shots WHERE match_id = ?").bind(match.id).all<{ map_no: number; updated_at: number }>(),
     ]);
     const final: Sheet = {};
+    const finalRatings: Record<string, Record<string, number | null>> = {};
     for (const r of finals.results) {
+      (finalRatings[String(r.map_no)] ??= {})[String(r.user_id)] = r.rating as number | null;
       const line: Line = {};
       for (const f of fieldsFor(r.mode as Mode)) line[f] = r[f] as number;
       (final[String(r.map_no)] ??= {})[String(r.user_id)] = line;
@@ -233,7 +238,12 @@ stats.get(
       objective: OBJECTIVE,
       limits: LIMITS,
       final: match.stats_status === "final" ? final : null,
-      reports: Object.fromEntries(reports.results.map((r) => [r.team_id, { sheet: JSON.parse(r.data) as Sheet, at: r.created_at }])),
+      reports: Object.fromEntries(reports.results.map((r) => {
+        const sheet = JSON.parse(r.data) as Sheet;
+        return [r.team_id, { sheet, at: r.created_at, ratings: rateSheet(sheet, maps) }];
+      })),
+      // Impact ratings (src/impact.ts): map number -> user id -> rating.
+      ratings: match.stats_status === "final" ? finalRatings : null,
       shots: Object.fromEntries(shots.results.map((s) => [s.map_no, s.updated_at])),
       // Screenshots can be read into stats automatically (Cloudflare Workers AI).
       can_read: !!c.env.AI,
@@ -459,7 +469,7 @@ const totals = (p: string) => `COUNT(*) AS maps, SUM(${p}.won) AS maps_won, SUM(
   SUM(${p}.hill_time) AS hill_time, SUM(CASE WHEN ${p}.mode = 'hardpoint' THEN 1 ELSE 0 END) AS hp_maps,
   SUM(${p}.obj_time) AS obj_time, SUM(CASE WHEN ${p}.mode = 'hijack' THEN 1 ELSE 0 END) AS hijack_maps,
   SUM(${p}.plants) AS plants, SUM(${p}.defuses) AS defuses,
-  SUM(CASE WHEN ${p}.mode = 'snd' THEN 1 ELSE 0 END) AS snd_maps`;
+  SUM(CASE WHEN ${p}.mode = 'snd' THEN 1 ELSE 0 END) AS snd_maps, AVG(${p}.rating) AS rating`;
 
 const modeFilter = (mode: string | undefined) => (mode && MODES.includes(mode as Mode) ? mode : null);
 
@@ -481,7 +491,7 @@ stats.get("/players/:username/stats", async (c) => {
     db
       .prepare(
         `SELECT s.match_id, s.team_id, s.event_id, e.name AS event_name, MAX(s.played_at) AS played_at, COUNT(*) AS maps,
-                SUM(s.kills) AS kills, SUM(s.deaths) AS deaths, SUM(s.damage) AS damage,
+                SUM(s.kills) AS kills, SUM(s.deaths) AS deaths, SUM(s.damage) AS damage, AVG(s.rating) AS rating,
                 (SELECT COALESCE(ou.username, t.name) FROM matches m JOIN teams t ON t.id = CASE WHEN m.team1_id = s.team_id THEN m.team2_id ELSE m.team1_id END
                    LEFT JOIN users ou ON ou.id = t.solo_user_id WHERE m.id = s.match_id) AS opponent,
                 (SELECT m.winner_id = s.team_id FROM matches m WHERE m.id = s.match_id) AS won
