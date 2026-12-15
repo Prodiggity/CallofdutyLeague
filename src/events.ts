@@ -426,7 +426,7 @@ function groupStage(matches: MatchRow[]) {
 }
 
 /** Standings for each group, in group order. Teams from before groups existed are in group 1. */
-function groupStandings(event: EventRow, teams: { team_id: number; group_no: number | null }[], matches: MatchRow[], rules: TableRules = {}) {
+export function groupStandings(event: EventRow, teams: { team_id: number; group_no: number | null }[], matches: MatchRow[], rules: TableRules = {}) {
   const league = groupStage(matches);
   const out: { group: number; standings: Standing[] }[] = [];
   for (let g = 1; g <= Math.max(1, event.groups || 1); g++) {

@@ -67,6 +67,7 @@
   </main>
   <script src="/app.js"></script>
   <script src="/casts.js"></script>
+  <script src="/match-preview.js"></script>
   <script>
     const $ = (id) => document.getElementById(id);
     const TABS = [["live", "Live now"], ["schedule", "Cast schedule"], ["casters", "Casters"], ["streamers", "Streamers"]];
@@ -153,7 +154,7 @@
       const casts = data.live_casts;
       const live = data.streamers.filter((s) => s.live);
       $("live-casts-title").hidden = !casts.length;
-      $("live-casts").replaceChildren(...casts.map((k) => castCard(k, { showEvent: true, watchHere: (x) => { play({ kind: "cast", id: x.id }); scrollTo({ top: 0, behavior: "smooth" }); } })));
+      $("live-casts").replaceChildren(...casts.map((k) => castCard(k, { showEvent: true, preview: true, watchHere: (x) => { play({ kind: "cast", id: x.id }); scrollTo({ top: 0, behavior: "smooth" }); } })));
       $("live-streams-title").hidden = !live.length;
       $("live-streams").replaceChildren(...live.map((s) => streamerCard(s)));
       const nothing = !casts.length && !live.length;
@@ -186,7 +187,7 @@
         onclick: () => { filter = k; renderSchedule(); },
       }, label, n ? el("span", { class: "count" }, String(n)) : null)));
       const list = filter === "open" ? open : filter === "mine" ? mine : all;
-      $("schedule").replaceChildren(...list.map((k) => castCard(k, { showEvent: true, viewer: v, onAccept: v && v.caster && !v.banned ? accept : null })));
+      $("schedule").replaceChildren(...list.map((k) => castCard(k, { showEvent: true, preview: true, viewer: v, onAccept: v && v.caster && !v.banned ? accept : null })));
       $("schedule-empty").hidden = list.length > 0;
       $("schedule-empty").textContent = filter === "open" ? "No matches are asking for a caster right now." : filter === "mine" ? "You aren't casting anything coming up. Accept a match on the Caster wanted tab." : "No casts coming up yet. When a match asks for a caster, it shows here and casters can accept it.";
     }

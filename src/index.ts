@@ -31,6 +31,7 @@ import { sponsors } from "./sponsors";
 import { banners } from "./banners";
 import { messages } from "./messages";
 import { teams } from "./teams";
+import { preview } from "./preview";
 import { transfers } from "./transfers";
 import { TWITCH_CHECK_MINUTES, syncTwitch, twitch, twitchEnabled } from "./twitch";
 import { HOUR, MINUTE, rateLimit } from "./ratelimit";
@@ -103,6 +104,7 @@ api.route("/", events);
 // Player stats from match scoreboards (league and tournament matches), profiles and the leaderboard.
 // Before matches: its "/matches/:id/*" login check would otherwise hide the public stats pages.
 api.route("/", stats);
+api.route("/", preview);
 api.route("/", matches);
 api.route("/", schedule);
 api.route("/", images);

@@ -1165,6 +1165,37 @@ table.stat-table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
 .invite-results li.off { opacity: .6; }
 .invite-results .ir-who { flex: 1 1 auto; min-width: 0; }
 
+/* ---- Match preview and head-to-head (public/match-preview.js) ---- */
+.pv-stories { margin: 0 0 16px; padding-left: 20px; }
+.pv-stories li { margin: 4px 0; }
+.pv-tape { max-width: 720px; margin: 0 auto; }
+.pv-row { display: grid; grid-template-columns: 1fr 200px 1fr; gap: 12px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--border); }
+.pv-row.pv-head { border-bottom: 2px solid var(--border); }
+.pv-l { text-align: right; }
+.pv-r { text-align: left; }
+.pv-label { text-align: center; color: var(--muted); font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.pv-better { color: var(--accent); font-weight: 700; }
+.pv-team { display: inline-flex; align-items: center; gap: 8px; }
+.pv-dots { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.pv-dots.right { justify-content: flex-end; }
+.pv-dot { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 5px; font-size: 0.72rem; font-weight: 700; text-decoration: none; color: #111; flex: 0 0 auto; }
+.pv-dot.w { background: var(--ok); }
+.pv-dot.l { background: var(--danger); }
+.pv-h2h-sum { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; max-width: 480px; margin: 0 auto 4px; }
+.pv-form-list { list-style: none; margin: 0; padding: 0; }
+.pv-form-list li { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.pv-form-list .grow { flex: 1; min-width: 0; }
+.stat-table tr.pv-star td { background: rgba(242, 169, 0, 0.08); }
+.stat-table tr.pv-star td.stat-player { background: #2a2617; }
+.center { text-align: center; }
+.cast-stories { margin-top: 8px; font-size: 0.9rem; }
+.cast-stories summary { cursor: pointer; color: var(--accent); }
+.cast-stories ul { margin: 6px 0 0; padding-left: 18px; }
+@media (max-width: 640px) {
+  .pv-row { grid-template-columns: 1fr 96px 1fr; gap: 6px; font-size: 0.9rem; }
+  .pv-label { font-size: 0.7rem; }
+  .pv-dot { width: 18px; height: 18px; font-size: 0.65rem; }
+  .pv-team .pic { display: none; }
 /* Impact rating chips (1.00 = lobby average) */
 .rating { display: inline-block; min-width: 3.1em; text-align: center; font-weight: 700; border-radius: 6px; padding: 0 6px; font-variant-numeric: tabular-nums; }
 .rating.rt-great { color: var(--accent-ink); background: var(--accent); }

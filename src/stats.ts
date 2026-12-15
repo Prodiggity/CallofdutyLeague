@@ -465,7 +465,7 @@ stats.get("/matches/:id/stats/shots/:n", async (c) => {
 
 // ---- Totals for profiles, team pages and the leaderboard ----
 /** Sums for a group of player_map_stats rows (table alias p). Averages are worked out on the page. */
-const totals = (p: string) => `COUNT(*) AS maps, SUM(${p}.won) AS maps_won, SUM(${p}.kills) AS kills, SUM(${p}.deaths) AS deaths, SUM(${p}.damage) AS damage,
+export const totals = (p: string) => `COUNT(*) AS maps, SUM(${p}.won) AS maps_won, SUM(${p}.kills) AS kills, SUM(${p}.deaths) AS deaths, SUM(${p}.damage) AS damage,
   SUM(${p}.hill_time) AS hill_time, SUM(CASE WHEN ${p}.mode = 'hardpoint' THEN 1 ELSE 0 END) AS hp_maps,
   SUM(${p}.obj_time) AS obj_time, SUM(CASE WHEN ${p}.mode = 'hijack' THEN 1 ELSE 0 END) AS hijack_maps,
   SUM(${p}.plants) AS plants, SUM(${p}.defuses) AS defuses,
