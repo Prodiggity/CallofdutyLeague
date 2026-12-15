@@ -1176,6 +1176,15 @@ table.stat-table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
 .invite-results li.off { opacity: .6; }
 .invite-results .ir-who { flex: 1 1 auto; min-width: 0; }
 
+/* Shareable cards (public/share-card.js): the pop-up with the card preview and share buttons. */
+dialog.share-modal { width: min(880px, calc(100vw - 32px)); }
+.share-preview { background: #000; border-radius: var(--radius); overflow: hidden; margin: 8px 0 12px; }
+.share-canvas { display: block; width: 100%; height: auto; }
+.share-actions { flex-wrap: wrap; gap: 8px; }
+.share-discord { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.share-discord .row { flex-wrap: wrap; gap: 8px; }
+.share-discord select { width: auto; max-width: 100%; }
+ul.list li.trophy-item { flex-wrap: nowrap; }
 /* ---- Match preview and head-to-head (public/match-preview.js) ---- */
 .pv-stories { margin: 0 0 16px; padding-left: 20px; }
 .pv-stories li { margin: 4px 0; }

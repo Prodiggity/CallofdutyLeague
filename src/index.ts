@@ -24,6 +24,7 @@ import { adminRules, rules } from "./rules";
 import { matches } from "./matches";
 import { rankings } from "./rankings";
 import { series } from "./series";
+import { sharePage, shareCards } from "./sharecards";
 import { stats } from "./stats";
 import { siteMenu } from "./sitemenu";
 import { sitePages } from "./sitepages";
@@ -99,6 +100,9 @@ api.on("POST", "/matches/:id/stats/read/:n", rateLimit("scoreboard-reads", 30, H
 api.on("POST", "/sponsor-applications", rateLimit("sponsor-applications", 10, HOUR, "ip"));
 api.on("POST", "/contact", rateLimit("contact", 5, HOUR, "ip"));
 api.on("POST", "/applications", rateLimit("applications", 10, HOUR));
+// Saving a card picture and posting it to Discord.
+api.on("POST", "/cards", rateLimit("share-cards", 30, HOUR));
+api.on("POST", "/cards/:token/discord", rateLimit("share-cards-discord", 20, HOUR));
 api.on(["PUT", "POST"], ["/me/game-ids", "/auth/ign", "/auth/username"], rateLimit("ids", 20, HOUR));
 
 api.route("/auth", auth);
@@ -112,6 +116,8 @@ api.route("/", matches);
 api.route("/", schedule);
 api.route("/", images);
 api.route("/", profiles);
+// Shareable match, trophy and season recap cards (src/sharecards.ts). Before the routers that need a login for everything.
+api.route("/", shareCards);
 api.route("/", achievements);
 api.route("/", scrims);
 // Team recruiting posts (Free Agents page, Teams recruiting tab).
@@ -169,6 +175,9 @@ app.get("/leagues", (c) => c.env.ASSETS.fetch(new URL("/events", c.req.url)));
 app.get("/tournaments", (c) => c.env.ASSETS.fetch(new URL("/events", c.req.url)));
 // The old combined page now goes to Leagues (keeping ?kind=tournament links working).
 app.get("/events", (c) => c.redirect(c.req.query("kind") === "tournament" ? "/tournaments" : "/leagues", 301));
+
+// Share links for cards: a small page with the card as its link preview picture.
+app.get("/c/:token", sharePage);
 
 // Everything else is a static page from /public.
 app.all("*", (c) => c.env.ASSETS.fetch(c.req.raw));

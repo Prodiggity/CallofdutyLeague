@@ -131,6 +131,7 @@
     </section>
   </main>
   <script src="/app.js"></script>
+  <script src="/share-card.js"></script>
   <script>
     const username = new URLSearchParams(location.search).get("u") || "";
     const $ = (id) => document.getElementById(id);
@@ -194,6 +195,8 @@
           } catch (err) { $("page-error").textContent = err.message; }
         } }, "Invite to team")));
       }
+      // Season recap card: record, best mode, achievements and titles for a year or a series season.
+      actions.push(shareCardButton({ kind: "season", path: `/cards/season/${encodeURIComponent(p.username)}`, username: p.username, file: `crowned-arena-${p.username}-recap` }, "Season recap"));
       $("actions").replaceChildren(...actions);
 
       $("bio-card").hidden = !p.bio;
@@ -220,7 +223,13 @@
 
       $("trophies-card").hidden = false;
       $("no-trophies").hidden = d.trophies.length > 0;
-      $("trophies").replaceChildren(...trophyItems(d.trophies));
+      // Each trophy can be shared as a picture card.
+      $("trophies").replaceChildren(...trophyItems(d.trophies).map((li, i) => {
+        const t = d.trophies[i];
+        li.classList.add("trophy-item");
+        li.append(shareCardButton({ kind: "trophy", path: `/cards/trophy/${encodeURIComponent(p.username)}/${t.event_id}`, ref: `${p.username}:${t.event_id}`, file: `crowned-arena-trophy-${t.event_id}` }, "Share"));
+        return li;
+      }));
       $("active-title").hidden = d.active_events.length === 0;
       $("active").replaceChildren(...d.active_events.map((e) => el("li", {},
         el("div", { class: "event-item" }, eventLogo(e, 36),

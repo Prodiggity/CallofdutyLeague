@@ -396,27 +396,31 @@ export function sendWebhook(env: Env, hook: string, message: string, link: strin
   });
 }
 
+/** The bot's DM channel with a player, opened (and saved) the first time. A Sent failure when Discord refuses. */
+export async function dmChannel(env: Env, user: { id: number; discord_id: string; discord_channel: string | null }): Promise<string | Sent> {
+  if (user.discord_channel) return user.discord_channel;
+  try {
+    const res = await fetch(`${api(env)}/users/@me/channels`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+      body: JSON.stringify({ recipient_id: user.discord_id }),
+    });
+    if (!res.ok) return { ok: false, retry: res.status === 429 || res.status >= 500, gone: false, status: res.status };
+    const channel = ((await res.json()) as { id: string }).id;
+    await env.DB.prepare("UPDATE users SET discord_channel = ? WHERE id = ?").bind(channel, user.id).run();
+    return channel;
+  } catch {
+    return { ok: false, retry: true, gone: false, status: 0 };
+  }
+}
+
 /** Sends a DM from the site's bot, opening (and saving) the DM channel the first time. */
 export async function sendDm(env: Env, user: { id: number; discord_id: string; discord_channel: string | null }, message: string, link: string, origin: string): Promise<Sent> {
   const token = env.DISCORD_BOT_TOKEN;
   if (!token) return { ok: false, retry: false, gone: false, status: 0 };
-  const auth = `Bot ${token}`;
-  let channel = user.discord_channel;
-  if (!channel) {
-    try {
-      const res = await fetch(`${api(env)}/users/@me/channels`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: auth },
-        body: JSON.stringify({ recipient_id: user.discord_id }),
-      });
-      if (!res.ok) return { ok: false, retry: res.status === 429 || res.status >= 500, gone: false, status: res.status };
-      channel = ((await res.json()) as { id: string }).id;
-      await env.DB.prepare("UPDATE users SET discord_channel = ? WHERE id = ?").bind(channel, user.id).run();
-    } catch {
-      return { ok: false, retry: true, gone: false, status: 0 };
-    }
-  }
-  return post(`${api(env)}/channels/${channel}/messages`, { embeds: [embed(message, link, origin)], allowed_mentions: { parse: [] } }, auth);
+  const channel = await dmChannel(env, user);
+  if (typeof channel !== "string") return channel;
+  return post(`${api(env)}/channels/${channel}/messages`, { embeds: [embed(message, link, origin)], allowed_mentions: { parse: [] } }, `Bot ${token}`);
 }
 
 /** Linked Discord ids of a team's owner, captain and coach, plus the players it picked for the event. */
@@ -995,7 +999,7 @@ async function botChannelPerms(env: Env, guildId: string, channelId: string) {
 }
 
 /** A plain-words reason the bot couldn't post in a channel, with the Discord steps to fix it. */
-async function cantPostMessage(env: Env, guildId: string, channelId: string, name: string) {
+export async function cantPostMessage(env: Env, guildId: string, channelId: string, name: string) {
   const info = await botChannelPerms(env, guildId, channelId);
   const who = info?.botRole ? `the "${info.botRole}" role` : "the bot";
   const steps = `In Discord, right-click #${name} > Edit Channel > Permissions > add ${who}, and set View Channel and Send Messages to the green tick. Then try again.`;
