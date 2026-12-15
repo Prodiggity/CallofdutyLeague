@@ -289,7 +289,7 @@
           onclick: () => { tstatsMode = v; renderTeamStats(); } }, label)));
       if (!tstats.players.length) { box.replaceChildren(el("p", { class: "muted" }, tstatsMode === "all" ? "No confirmed stats yet." : "No confirmed stats in this mode yet.")); return; }
       const obj = { hardpoint: ["Hill/map", (x) => fmtTime(x.hill)], hijack: ["Obj/map", (x) => fmtTime(x.obj)] }[tstatsMode];
-      const head = ["Player", "Maps", "K/D", "Kills/map", "Dmg/map", ...(obj ? [obj[0]] : []), ...(tstatsMode === "snd" ? ["Plants", "Defuses"] : [])];
+      const head = ["Player", "Maps", "Impact", "K/D", "Kills/map", "Dmg/map", ...(obj ? [obj[0]] : []), ...(tstatsMode === "snd" ? ["Plants", "Defuses"] : [])];
       box.replaceChildren(el("div", { class: "table-wrap" }, el("table", { class: "stat-table" },
         el("thead", {}, el("tr", {}, ...head.map((h, i) => el("th", { class: i ? "num" : "" }, h)))),
         el("tbody", {}, ...tstats.players.map((p) => {
@@ -297,7 +297,7 @@
           return el("tr", {},
             el("td", { class: "stat-player" }, el("strong", {}, p.ign || p.username), p.current ? null : el("span", { class: "pill" }, "Past"),
               el("div", { class: "muted small" }, playerLink(p.username))),
-            el("td", { class: "num" }, String(p.maps)), el("td", { class: "num" }, fmtKd(x.kd)), el("td", { class: "num" }, fmtNum(x.kpm)),
+            el("td", { class: "num" }, String(p.maps)), el("td", { class: "num" }, ratingChip(x.rating)), el("td", { class: "num" }, fmtKd(x.kd)), el("td", { class: "num" }, fmtNum(x.kpm)),
             el("td", { class: "num" }, fmtInt(x.dpm)), ...(obj ? [el("td", { class: "num" }, obj[1](x))] : []),
             ...(tstatsMode === "snd" ? [el("td", { class: "num" }, String(x.plants)), el("td", { class: "num" }, String(x.defuses))] : []));
         })))));

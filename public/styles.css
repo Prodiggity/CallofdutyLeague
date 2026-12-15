@@ -1164,3 +1164,16 @@ table.stat-table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
 .invite-results li + li { border-top: 1px solid var(--border); }
 .invite-results li.off { opacity: .6; }
 .invite-results .ir-who { flex: 1 1 auto; min-width: 0; }
+
+/* Impact rating chips (1.00 = lobby average) */
+.rating { display: inline-block; min-width: 3.1em; text-align: center; font-weight: 700; border-radius: 6px; padding: 0 6px; font-variant-numeric: tabular-nums; }
+.rating.rt-great { color: var(--accent-ink); background: var(--accent); }
+.rating.rt-good { color: var(--ok); background: rgba(60, 207, 122, 0.12); }
+.rating.rt-mid { color: var(--text); background: var(--panel-2); }
+.rating.rt-low { color: var(--danger); background: rgba(255, 91, 91, 0.1); }
+.stat-value .rating { font-size: inherit; padding: 0 8px; }
+.stat.impact-tile { border-color: var(--accent); }
+.stat.impact-tile .impact-help { margin-top: 2px; }
+.legend-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.stat-mvp { color: var(--accent); margin-left: 4px; font-size: 0.85em; }
+th .impact-help, .st-help-row .impact-help { font-weight: 400; }
