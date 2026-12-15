@@ -140,6 +140,7 @@ function renderNav(me) {
     ]),
     navMenu("community", "Community", [
       link("/free-agents", "Free Agents"),
+      link("/transfers", "Transfers", ["/transfers"], { title: "Who joined and left which team" }),
       link("/rankings", "Rankings"),
       link("/watch", "Watch", ["/watch"], { title: "Live casts, casters and streamers" }),
     ]),
@@ -842,4 +843,26 @@ async function discordRoutes(box, d, save) {
   box.replaceChildren(el("h3", {}, "Alerts"), ...rows,
     ...(d.kind === "channel" ? [] : [el("p", { class: "muted small" }, "Pick the main channel from the list to send each type to its own channel.")]),
     el("h3", { class: "route-main" }, "Change main channel"));
+}
+
+// ---- Transfers feed (Transfers page and the home page's "Latest moves") ----
+const MOVE_ROLES = { owner: "Owner", captain: "Captain", coach: "Coach", starter: "Starter", sub: "Sub" };
+const MOVE_VERBS = { join: "joined", found: "created", leave: "left", disband: "left" };
+/** One join or leave: player, what happened, team, role and when. */
+function moveItem(m, { showDate = true } = {}) {
+  const joined = m.kind === "join" || m.kind === "found";
+  const teamName = el("span", {}, el("span", { class: "tag" }, m.team_tag), el("strong", {}, m.team_name));
+  const team = m.team_exists
+    // A logo when the team has one; otherwise the tag alone says who it is.
+    ? el("a", { href: `/team?id=${m.team_id}`, class: "who move-team" }, m.logo_at ? picture("team", m.team_id, m.logo_at, m.team_tag, 26) : null, teamName)
+    : el("span", { class: "who move-team gone", title: "This team has been disbanded" }, teamName);
+  const role = MOVE_ROLES[m.role] ? el("span", { class: "pill" }, MOVE_ROLES[m.role]) : null;
+  const note = m.kind === "disband" ? el("span", { class: "muted small" }, " (team disbanded)")
+    : m.kind === "found" ? el("span", { class: "muted small" }, " (new team)") : null;
+  return el("li", { class: `move ${joined ? "move-in" : "move-out"}` },
+    el("span", { class: "move-arrow", title: joined ? "Joined" : "Left", "aria-hidden": "true" }, joined ? "→" : "←"),
+    el("div", { class: "move-body" },
+      el("a", { href: `/player?u=${encodeURIComponent(m.username)}`, class: "who" }, picture("user", m.user_id, m.avatar_at, m.username, 26), el("strong", {}, m.username)),
+      el("span", { class: "move-verb" }, ` ${MOVE_VERBS[m.kind]} `), team, role, note),
+    showDate ? el("span", { class: "muted small move-when", title: formatDateTime(m.at) }, formatDate(m.at)) : null);
 }
