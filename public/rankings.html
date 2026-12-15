@@ -99,7 +99,7 @@
     function setUrl() {
       const url = new URL(location.href);
       for (const [k, v, d] of [["tab", tab, "teams"], ["sort", tab === "stats" ? null : sort, "wins"], ["period", period, "all"],
-        ["mode", tab === "stats" ? stMode : null, "all"], ["by", tab === "stats" ? stSort : null, "kd"], ["min", tab === "stats" ? String(stMin) : null, "5"],
+        ["mode", tab === "stats" ? stMode : null, "all"], ["by", tab === "stats" ? stSort : null, "rating"], ["min", tab === "stats" ? String(stMin) : null, "5"],
         ["kind", tab === "stats" ? stKind : null, "all"]]) {
         if (v && v !== d) url.searchParams.set(k, v); else url.searchParams.delete(k);
       }
@@ -170,7 +170,7 @@
 
     // ---- Player stats leaderboard ----
     let stMode = ["hardpoint", "snd", "hijack"].includes(params.get("mode")) ? params.get("mode") : "all";
-    let stSort = params.get("by") || "kd";
+    let stSort = params.get("by") || "rating";
     let stMin = Number(params.get("min")) || 5;
     let stKind = ["league", "tournament"].includes(params.get("kind")) ? params.get("kind") : "all";
     let stData = null;
@@ -178,6 +178,7 @@
     const ST_MODES = [["all", "All modes"], ["hardpoint", "Hardpoint"], ["snd", "Search and Destroy"], ["hijack", "Hijack"]];
     /** Columns: key, header, value from statRates, how to show it, which modes have it. */
     const ST_COLS = [
+      { key: "rating", head: "Impact", help: "Average Impact rating per map (1.00 = the average player in each map's lobby).", get: (x) => x.rating, show: ratingChip },
       { key: "kd", head: "K/D", help: "Kills divided by deaths.", get: (x) => x.kd, show: fmtKd },
       { key: "kpm", head: "Kills/map", help: "Average kills per map.", get: (x) => x.kpm, show: (v) => fmtNum(v) },
       { key: "dpm", head: "Dmg/map", help: "Average damage per map.", get: (x) => x.dpm, show: fmtInt },
@@ -192,11 +193,11 @@
       $("st-modes").replaceChildren(...ST_MODES.map(([v, label]) => el("button", { type: "button", role: "tab", class: "small secondary" + (v === stMode ? " active" : ""),
         "aria-selected": String(v === stMode), onclick: () => { stMode = v; stShown = 50; setUrl(); loadStats(); } }, label)));
       const cols = stCols();
-      if (!cols.some((c) => c.key === stSort)) stSort = "kd";
+      if (!cols.some((c) => c.key === stSort)) stSort = "rating";
       $("st-sorts").replaceChildren(el("span", { class: "muted small" }, "Rank by"), ...cols.map((c) => el("button", { type: "button", class: "small secondary" + (c.key === stSort ? " active" : ""),
         onclick: () => { stSort = c.key; setUrl(); drawStats(); } }, c.head)));
       const col = cols.find((c) => c.key === stSort);
-      $("st-help").textContent = `${col.help} Only confirmed scoreboard stats count, and players need at least ${stMin} map${stMin === 1 ? "" : "s"} with stats${stMode !== "all" ? " in this mode" : ""} to be ranked.`;
+      $("st-help").replaceChildren(`${col.help} Only confirmed scoreboard stats count, and players need at least ${stMin} map${stMin === 1 ? "" : "s"} with stats${stMode !== "all" ? " in this mode" : ""} to be ranked. `, impactHelpLink("How Impact is calculated"));
       if (!stData) return;
       const q = $("st-filter").value.trim().toLowerCase();
       const all = stData.players.filter((r) => r.maps >= stMin).map((r) => ({ r, x: statRates(r) }))

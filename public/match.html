@@ -35,6 +35,14 @@
     <!-- Each part of the match has its own tab so the page stays short. -->
     <div class="tabs event-tabs" id="tabs" role="tablist" aria-label="Match sections"></div>
 
+    <section data-panel="preview" hidden>
+      <div class="card">
+        <h2>Match preview</h2>
+        <p class="error" id="preview-error" role="alert"></p>
+        <div id="preview"></div>
+      </div>
+    </section>
+
     <section data-panel="time" hidden>
       <div class="card">
         <h2 id="time-title">Match time</h2>
@@ -109,6 +117,7 @@
   <script src="/casts.js"></script>
   <script src="/match-stats.js"></script>
   <script src="/share-card.js"></script>
+  <script src="/match-preview.js"></script>
   <script>
     const matchId = new URLSearchParams(location.search).get("id");
     const $ = (id) => document.getElementById(id);
@@ -179,6 +188,7 @@
     function tabs() {
       const m = data.match;
       const list = [];
+      if (previewShown()) list.push(["preview", "Preview"]);
       if (m.team1_id && m.team2_id && !m.is_bye && data.event.status !== "registration")
         list.push(["time", isLeague() ? "Match time" : "Ready & no-show"]);
       list.push(["veto", "Map veto"], ["scores", "Scores"]);
@@ -190,8 +200,13 @@
       if (data.viewer.can_chat && data.match.team1_id && data.match.team2_id && !data.match.is_bye) list.push(["chat", "Chat"]);
       return list;
     }
+    /** The Preview tab: matches still to play where both teams are known. */
+    const previewShown = () => data.match.status === "pending" && !data.match.is_bye && data.match.team1_id !== null && data.match.team2_id !== null;
     function defaultTab() {
       const m = data.match;
+      // Upcoming matches open on the Preview, unless the viewer's team has something to do first.
+      const acting = involved() && open() && (m.noshow_team_id || (isLeague() && m.sched_prop_at && m.sched_prop_team !== myTeam()) || (isLeague() && !m.sched_at && !m.team_a_id));
+      if (previewShown() && !acting && m.report_team_id === null && !(data.veto && data.veto.choices.length) && !m.team_a_id) return "preview";
       if (open() && (m.noshow_team_id || (isLeague() && m.sched_prop_at && m.sched_prop_team !== myTeam()))) return "time";
       if (open() && isLeague() && !m.sched_at && !m.team_a_id) return "time";
       if (m.status === "completed" || m.report_team_id !== null) return "scores";
@@ -207,6 +222,19 @@
       }, label)));
       document.querySelectorAll("[data-panel]").forEach((p) => { p.hidden = p.dataset.panel !== t; });
       if (t === "chat") loadChat();
+      if (t === "preview") loadPreview();
+    }
+
+    // ---- Preview: records, form, head-to-head and top players (public/match-preview.js) ----
+    let previewData = null, previewAt = 0, previewTab = "tape";
+    async function loadPreview() {
+      if (previewData && Date.now() - previewAt < 120000) return;
+      previewAt = Date.now();
+      try {
+        previewData = await api(`/matches/${encodeURIComponent(matchId)}/preview`);
+        $("preview-error").textContent = "";
+        renderPreview($("preview"), previewData, { tab: previewTab, onTab: (k) => { previewTab = k; } });
+      } catch (err) { $("preview-error").textContent = err.message; }
     }
 
     // ---- Team A / Team B ----

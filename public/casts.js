@@ -93,6 +93,9 @@ function castCard(k, opts = {}) {
     opts.watchHere && (k.on_air || k.live) && castEmbedSrc(k) ? el("button", { type: "button", class: "small", onclick: () => opts.watchHere(k) }, "Watch here") : null,
     castWatchButton(k, true, { secondary: !!(opts.watchHere && (k.on_air || k.live) && castEmbedSrc(k)) }),
     k.match && !opts.hideMatchLink ? el("a", { class: "button small secondary", href: `/match?id=${k.match.id}#watch` }, "Match page") : null,
+    // Casters' prep: the match preview (records, form, head-to-head, top players).
+    k.match && opts.preview && k.match.status === "pending" && k.match.team1 && k.match.team2
+      ? el("a", { class: "button small secondary", href: `/match?id=${k.match.id}#preview` }, "📋 Preview") : null,
     opts.onClaim && opts.viewer && opts.viewer.caster && !k.casters.some((x) => x.id === opts.viewer.id) && k.casters.length < 3
       ? el("button", { type: "button", class: "small", onclick: () => opts.onClaim(k) }, k.casters.length ? "Join as caster" : "✅ Accept")
       : null,
@@ -101,8 +104,28 @@ function castCard(k, opts = {}) {
       ? el("button", { type: "button", class: "small", onclick: () => opts.onAccept(k) }, "✅ Accept")
       : null);
   return el("div", { class: `card cast-card${k.on_air ? " on-air" : ""}${k.needs_caster ? " needs" : ""}` },
-    el("div", { class: "cast-body" }, head, what, meta),
+    el("div", { class: "cast-body" }, head, what, meta, opts.preview ? castStories(k) : null),
     el("div", { class: "cast-foot" }, el("div", {}, castCasterList(k)), actions, opts.extra || null));
+}
+
+/**
+ * "Storylines" for casters on a match cast: talking points from the match preview, loaded when opened.
+ * Needs public/match-preview.js on the page.
+ */
+function castStories(k) {
+  if (!k.match || k.match.status !== "pending" || !k.match.team1 || !k.match.team2 || typeof previewStorylines !== "function") return null;
+  const body = el("div", {}, el("p", { class: "muted small" }, "Loading…"));
+  let loaded = false;
+  const box = el("details", { class: "cast-stories", ontoggle: async () => {
+    if (!box.open || loaded) return;
+    loaded = true;
+    try {
+      const p = await api(`/matches/${k.match.id}/preview`);
+      body.replaceChildren(p.ready ? previewStorylines(p) : el("p", { class: "muted small" }, p.reason),
+        el("a", { class: "small", href: `/match?id=${k.match.id}#preview` }, "Full preview: tale of the tape, head-to-head, form and top players"));
+    } catch (err) { loaded = false; body.replaceChildren(el("p", { class: "error small" }, err.message)); }
+  } }, el("summary", {}, "🎙 Storylines"), body);
+  return box;
 }
 
 /**

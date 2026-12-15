@@ -160,7 +160,7 @@
 
     <div class="card" id="discord-card" hidden>
       <h2>Site Discord</h2>
-      <p class="muted">Posts in the site's own Discord server: new scrims from the Scrim Finder, players who switch on "Looking for team", and new sponsors with their logo.
+      <p class="muted">Posts in the site's own Discord server: new scrims from the Scrim Finder, players who switch on "Looking for team", teams recruiting players, and new sponsors with their logo.
         Pick a main channel, then send each type to its own channel. If the server has #scrim-finder, #free-agents and #sponsors, they're picked for you.
         A scrim's post is marked taken or cancelled later. A free agent is posted once a day at most, and banned players never.</p>
       <div id="site-discord"></div>
@@ -577,7 +577,7 @@
     })();
     document.getElementById("search").addEventListener("input", draw);
 
-    // ---- Site Discord: scrims, free agents and sponsors posted in the site's own server ----
+    // ---- Site Discord: scrims, free agents, teams recruiting and sponsors posted in the site's own server ----
     async function siteDiscordAct(fn, notice) {
       pageError.textContent = pageNotice.textContent = "";
       try { const r = await fn(); if (notice) pageNotice.textContent = typeof notice === "function" ? notice(r) : notice; drawSiteDiscord(r); return r; }
