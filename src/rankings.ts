@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { placements } from "./profiles";
+import { listMoves } from "./transfers";
 import type { AppEnv } from "./types";
 import { fail } from "./util";
 
@@ -210,7 +211,7 @@ rankings.get("/home", async (c) => {
     (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
     e.logo_at, e.series_id, (SELECT logo_at FROM series WHERE id = e.series_id) AS series_logo_at,
     (SELECT is_partner FROM users WHERE id = e.organizer_id) AS partner`;
-  const [counts, upcoming, live, results, champions] = await Promise.all([
+  const [counts, upcoming, live, results, champions, moves] = await Promise.all([
     db
       .prepare(
         `SELECT (SELECT COUNT(*) FROM users) AS players,
@@ -255,6 +256,8 @@ rankings.get("/home", async (c) => {
           ORDER BY finished_at DESC LIMIT 6`,
       )
       .all(),
+    // "Latest moves": the newest team joins and leaves (see src/transfers.ts).
+    listMoves(db, { limit: 6 }),
   ]);
   // Top 5 of all time.
   const board = await computeRankings(db);
@@ -264,6 +267,7 @@ rankings.get("/home", async (c) => {
     live: live.results,
     results: results.results,
     champions: champions.results,
+    moves: moves.moves,
     top: { teams: board.teams.slice(0, 5), players: board.players.slice(0, 5) },
   });
 });

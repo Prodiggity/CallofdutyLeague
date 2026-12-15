@@ -32,6 +32,7 @@ import { banners } from "./banners";
 import { messages } from "./messages";
 import { teams } from "./teams";
 import { preview } from "./preview";
+import { transfers } from "./transfers";
 import { TWITCH_CHECK_MINUTES, syncTwitch, twitch, twitchEnabled } from "./twitch";
 import { HOUR, MINUTE, rateLimit } from "./ratelimit";
 import type { AppEnv, Env } from "./types";
@@ -134,6 +135,8 @@ api.route("/", twitch);
 api.route("/", casts);
 // My Schedule (needs a login, checked there) and its calendar feed (public, the address holds a private key).
 api.route("/", calendar);
+// Transfers feed: team joins and leaves (public).
+api.route("/", transfers);
 // Home page summary, rankings, seasons and site-wide search are public too.
 api.route("/", rankings);
 

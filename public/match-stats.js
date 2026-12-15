@@ -49,20 +49,45 @@ function seriesTotals(sheet) {
   return tot;
 }
 
+/** Impact ratings for the shown sheet: map number -> user id -> rating (or null). */
+function shownRatings(label) {
+  if (statsData.final) return statsData.ratings || {};
+  return (statsData.reports[label] && statsData.reports[label].ratings) || {};
+}
+/** Each player's average rating over the maps with ratings (the series view). */
+function seriesRatings(byMap) {
+  const sum = {};
+  for (const rows of Object.values(byMap)) for (const [uid, r] of Object.entries(rows)) {
+    if (r === null || r === undefined) continue;
+    const t = (sum[uid] ??= { s: 0, n: 0 });
+    t.s += r; t.n++;
+  }
+  return Object.fromEntries(Object.entries(sum).map(([uid, t]) => [uid, t.s / t.n]));
+}
+/** The player with the highest rating (only when someone has one). */
+function topRated(ratings) {
+  let best = null;
+  for (const [uid, r] of Object.entries(ratings || {})) if (r !== null && r !== undefined && (best === null || r > ratings[best])) best = uid;
+  return best;
+}
+
 function playersOfTeam(teamId) { return statsData.players.filter((p) => p.team_id === teamId); }
-function nameCell(p) {
-  return el("td", { class: "stat-player" }, el("strong", {}, p.ign || p.username), el("div", { class: "muted small" }, playerLink(p.username)));
+function nameCell(p, mvp = false) {
+  return el("td", { class: "stat-player" }, el("strong", {}, p.ign || p.username),
+    mvp ? el("span", { class: "stat-mvp", title: "Highest Impact rating" }, "★ MVP") : null,
+    el("div", { class: "muted small" }, playerLink(p.username)));
 }
 
 /** A team's table for one map (mode set) or the series (mode null). */
-function teamStatTable(teamId, rows, mode, { editable = false, onInput, compare = null, highlightEmpty = false } = {}) {
+function teamStatTable(teamId, rows, mode, { editable = false, onInput, compare = null, highlightEmpty = false, ratings = null, mvp = null } = {}) {
   const cols = mode ? colsFor(mode) : [...STAT_COLS, { key: "kd", short: "K/D", label: "K/D ratio" }, { key: "pm", short: "+/-", label: "Kills minus deaths" }];
   if (!mode) cols.splice(3, 0); // series: K, D, Dmg, K/D, +/-
   const players = playersOfTeam(teamId);
-  const headCols = mode && !editable ? [...cols.slice(0, 2), { key: "kd", short: "K/D", label: "K/D ratio" }, ...cols.slice(2)] : cols;
+  let headCols = mode && !editable ? [...cols.slice(0, 2), { key: "kd", short: "K/D", label: "K/D ratio" }, ...cols.slice(2)] : cols;
+  if (ratings) headCols = [{ key: "rating", short: "Impact", label: "Impact rating (1.00 = lobby average)" }, ...headCols];
   const body = players.map((p) => {
     const line = rows ? rows[p.id] : null;
-    return el("tr", {}, nameCell(p), ...headCols.map((c) => {
+    return el("tr", {}, nameCell(p, String(p.id) === String(mvp)), ...headCols.map((c) => {
       if (editable) {
         const v = line && line[c.key] !== undefined ? line[c.key] : "";
         return el("td", { class: "num" }, el("input", {
@@ -73,6 +98,7 @@ function teamStatTable(teamId, rows, mode, { editable = false, onInput, compare 
         }));
       }
       if (!line) return el("td", { class: "num muted" }, "–");
+      if (c.key === "rating") return el("td", { class: "num" }, ratingChip(ratings[p.id]));
       if (c.key === "kd") return el("td", { class: "num" }, kdText(line.kills, line.deaths));
       if (c.key === "pm") { const d = line.kills - line.deaths; return el("td", { class: `num ${d > 0 ? "pos" : d < 0 ? "neg" : ""}` }, d > 0 ? `+${d}` : String(d)); }
       const v = line[c.key];
@@ -189,8 +215,10 @@ function renderStats() {
     if (statsView === "series") {
       const tot = seriesTotals(shown.sheet);
       const n = Object.keys(shown.sheet).length;
-      parts.push(el("p", { class: "muted small" }, `Totals over ${n} map${n === 1 ? "" : "s"} with stats${n < s.maps.length ? ` (of ${s.maps.length} played)` : ""}.`),
-        teamStatTable(x, tot, null, { compare: cmp && seriesTotals(cmp) }), teamStatTable(y, tot, null, { compare: cmp && seriesTotals(cmp) }));
+      const ratings = seriesRatings(shownRatings(shown.label));
+      const mvp = topRated(ratings);
+      parts.push(el("p", { class: "muted small" }, `Totals over ${n} map${n === 1 ? "" : "s"} with stats${n < s.maps.length ? ` (of ${s.maps.length} played)` : ""}. Impact is the average over those maps. `, impactHelpLink()),
+        teamStatTable(x, tot, null, { compare: cmp && seriesTotals(cmp), ratings, mvp }), teamStatTable(y, tot, null, { compare: cmp && seriesTotals(cmp), ratings, mvp }));
       if (cmp) parts.push(el("p", { class: "muted small" }, "Numbers that don't match the other version are outlined. On a computer, hover over one to see the other team's number."));
     } else {
       const map = s.maps.find((q) => String(q.n) === String(statsView));
@@ -199,7 +227,10 @@ function renderStats() {
       if (!rows) parts.push(el("p", { class: "muted" }, "No stats for this map."));
       else {
         const c = cmp ? cmp[String(map.n)] || {} : null;
-        parts.push(teamStatTable(x, rows, map.mode, { compare: c }), teamStatTable(y, rows, map.mode, { compare: c }));
+        const ratings = shownRatings(shown.label)[String(map.n)] || {};
+        const mvp = topRated(ratings);
+        parts.push(teamStatTable(x, rows, map.mode, { compare: c, ratings, mvp }), teamStatTable(y, rows, map.mode, { compare: c, ratings, mvp }),
+          el("p", { class: "muted small" }, "Impact: 1.00 is the average player in this map. ", impactHelpLink()));
       }
       parts.push(shotBox(map.n, s.status !== "final" ? mine !== null && !s.viewer.banned : s.viewer.can_settle));
     }

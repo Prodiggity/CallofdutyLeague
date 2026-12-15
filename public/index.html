@@ -83,6 +83,12 @@
       </div>
     </div>
 
+    <div class="card" id="moves-card">
+      <div class="card-head"><h2>Latest moves</h2><a class="small" href="/transfers">All transfers →</a></div>
+      <ul class="moves" id="moves"></ul>
+      <p class="muted" id="no-moves" hidden>No team moves yet.</p>
+    </div>
+
     <div class="card" id="how">
       <h2>How it works</h2>
       <ol class="muted steps">
@@ -250,6 +256,8 @@
       $("top-players").replaceChildren(...d.top.players.map((r) => boardRow(r, "players")));
       $("no-teams").hidden = d.top.teams.length > 0;
       $("no-players").hidden = d.top.players.length > 0;
+      $("moves").replaceChildren(...(d.moves || []).map((m) => moveItem(m)));
+      $("no-moves").hidden = (d.moves || []).length > 0;
     }
 
     $("tabs").addEventListener("click", (e) => {
