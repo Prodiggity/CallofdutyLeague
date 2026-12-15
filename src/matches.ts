@@ -5,6 +5,7 @@ import {
   bestOfFor,
   canManage,
   checkNeutral,
+  daysTeamCount,
   handle,
   isEventAdmin,
   leadTeams,
@@ -18,6 +19,7 @@ import { fail, readJson } from "./util";
 import { expireNoShows, noShowBlock, NOSHOW_RULES, pickWindow, playWindow } from "./schedule";
 import { applyVeto, autoSteps, buildVeto, MODE_NAMES, SIDES, vetoState } from "./veto";
 import type { AB, Veto } from "./veto";
+import { dayOfMatch, dayStarts, parseDays, tournamentRounds } from "./tournamentdays";
 
 // The match page (/match?id=N): both teams and lineups, Team A / Team B, the CDL map veto,
 // map-by-map scores (reported and confirmed through /matches/:id/report in events.ts), league subs
@@ -184,6 +186,8 @@ matches.get(
         noshow_wait: NOSHOW_RULES[event.kind].wait,
         noshow_reply: NOSHOW_RULES[event.kind].reply,
         noshow_block: match.status === "pending" && match.team1_id && match.team2_id ? noShowBlock(event, match) : null,
+        // Tournaments over several days: the day this match is on, and when that day starts.
+        day: await matchDay(db, event, match),
       },
       event: {
         id: event.id,
@@ -360,3 +364,14 @@ matches.delete(
     return c.json({ ok: true });
   }),
 );
+
+/** The day a tournament match is played on (tournaments over several days), or null. */
+async function matchDay(db: D1Database, event: EventRow, match: MatchRow) {
+  const cfg = event.kind === "tournament" ? parseDays(event.tournament_days) : null;
+  if (!cfg) return null;
+  const n = (await db.prepare("SELECT COUNT(*) AS n FROM event_teams WHERE event_id = ?").bind(event.id).first<{ n: number }>())?.n ?? 0;
+  const rounds = tournamentRounds(event, daysTeamCount(event, n), cfg);
+  const day = dayOfMatch(rounds, match);
+  if (!day) return null;
+  return { day, start: dayStarts(event, day, cfg)[day - 1] };
+}

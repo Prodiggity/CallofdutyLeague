@@ -98,6 +98,23 @@
         </form>
       </div>
 
+      <div class="card" id="days-card" hidden>
+        <h2>Tournament days</h2>
+        <p class="muted small">Play the bracket over several days, for example rounds 1 and 2 on Day 1 and rounds 3 and 4 on Day 2. Day 1 starts at the tournament's start time and each day after starts 24 hours later, unless you pick another date and time. Matches on a later day become ready (the ready alert and the 10-minute no-show wait) when their day starts.</p>
+        <label class="check"><input type="checkbox" id="days-on"> Play over several days</label>
+        <form id="days-form" novalidate hidden>
+          <div class="row" style="align-items:center;margin-top:10px">
+            <label for="days-per" style="margin:0">Rounds per day</label>
+            <input id="days-per" type="number" min="1" max="20" style="width:90px;flex:0 0 90px">
+            <button type="button" class="small secondary" id="days-fill">Fill rounds</button>
+          </div>
+          <div class="tabs sub" id="days-tabs" style="margin-top:12px"></div>
+          <div id="days-panel"></div>
+          <div class="row"><button type="submit">Save days</button></div>
+          <p class="error" role="alert"></p>
+        </form>
+      </div>
+
       <div class="card" id="checkin-settings-card" hidden>
         <h2>Start time and check-in</h2>
         <p class="muted small">Check-in opens before the start and closes at the start time. When you start the tournament, entries that haven't checked in are dropped before the seeds are drawn. Everyone signed up gets an alert when check-in opens, and again 5 minutes before it closes if they still haven't checked in.</p>
@@ -225,6 +242,7 @@
     <section data-panel="schedule" hidden>
       <div class="card">
         <h2 id="matches-title">Schedule</h2>
+        <div class="tabs sub" id="day-picker" hidden></div>
         <div class="tabs sub" id="week-picker" hidden></div>
         <div class="tabs sub" id="group-picker" hidden></div>
         <div id="matches"></div>
@@ -234,6 +252,7 @@
     <section data-panel="playoffs" hidden>
       <div class="card">
         <h2>Playoffs</h2>
+        <div class="tabs sub" id="po-day-picker" hidden></div>
         <div class="tabs sub" id="bracket-picker" hidden></div>
         <div id="playoffs"></div>
       </div>
@@ -248,7 +267,7 @@
     // What's picked on the page. Kept across refreshes after an action. The tab is also kept in the address (#standings).
     const TABS = ["overview", "announcements", "teams", "standings", "schedule", "playoffs", "minors", "watch"];
     let tab = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : null;
-    let groupPick = null, weekPick = null, bracketPick = null, teamsPick = null, teamsState = null;
+    let groupPick = null, weekPick = null, bracketPick = null, teamsPick = null, teamsState = null, dayPick = null;
 
     /** A row of small buttons where one is picked (tabs, groups, weeks). */
     function picker(id, options, current, onPick) {
@@ -398,6 +417,58 @@
     /** The playoff week a playoff match is played in, or null for brackets without playoff weeks. */
     const playoffWeekOf = (m) => (data.event.kind === "league" && m.stage === "playoff" && m.week ? m.week : null);
 
+    // ---- Tournament days (tournaments played over several days) ----
+    /** The days in use, or null when the whole tournament is one day. */
+    const tDays = () => (data.tournament_days && data.tournament_days.on ? data.tournament_days : null);
+    const roundKeyOf = (m) => (m.stage === "playoff" && m.pkey ? m.pkey.split("-")[0] : `W${m.round}`);
+    /** The day a tournament match is on, or null. */
+    function dayOf(m) {
+      const td = tDays();
+      if (!td) return null;
+      const r = td.rounds.find((x) => x.key === roundKeyOf(m));
+      return r ? r.day : null;
+    }
+    /** "Sat, Dec 19, 6:00 PM": when a day starts, in the viewer's time zone. "" while not known. */
+    function dayWhen(d) {
+      const td = tDays();
+      const day = td && td.days[d - 1];
+      return day && day.start ? new Date(day.start).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+    }
+    const dayText = (d) => `Day ${d}${dayWhen(d) ? ` · ${dayWhen(d)}` : ""}`;
+    /** "Round 1, Round 2" for the rounds on a day. */
+    const roundsOnDay = (d) => tDays().rounds.filter((r) => r.day === d).map((r) => r.label).join(", ");
+    /** The day picker over the bracket: Whole bracket, Day 1, Day 2 ... Returns the picked day, or null for the whole bracket. */
+    function dayPicker(id, list, rerender) {
+      const td = tDays();
+      if (!td || td.days.length < 2) { document.getElementById(id).hidden = true; return null; }
+      const days = td.days.map((d) => d.day);
+      const pendingDay = days.find((d) => list.some((m) => m.status === "pending" && !m.is_bye && dayOf(m) === d));
+      if (dayPick !== "all" && !days.includes(dayPick)) dayPick = "all";
+      const begun = (d) => !td.days[d - 1].start || td.days[d - 1].start <= Date.now();
+      picker(id, [{ value: "all", label: "Whole bracket" }, ...days.map((d) => ({ value: d,
+        label: `Day ${d}` + (d === pendingDay && data.event.status === "in_progress" ? (begun(d) ? " (now)" : " (next)") : "") }))],
+        dayPick, (v) => { dayPick = v === "all" ? "all" : Number(v); rerender(); });
+      return dayPick === "all" ? null : dayPick;
+    }
+    /** One day of a tournament: its rounds, each with its matches. */
+    function renderDay(d, list) {
+      const rounds = tDays().rounds.filter((r) => r.day === d);
+      const ms = list.filter((m) => dayOf(m) === d && !m.is_bye);
+      const left = ms.filter((m) => m.status === "pending").length;
+      const started = tDays().days[d - 1] && tDays().days[d - 1].start && tDays().days[d - 1].start <= Date.now();
+      return [
+        el("p", { class: "muted small" }, `${dayText(d)}: ` + (!ms.length ? "no matches yet." : left ? `${left} of ${ms.length} matches to play.` : "all matches played.") +
+          (d > 1 && !started && data.event.status === "in_progress" ? " Matches become ready when the day starts." : "")),
+        ...rounds.map((r) => {
+          const rm = ms.filter((m) => roundKeyOf(m) === r.key);
+          return el("div", { class: "week-group" },
+            el("h3", {}, r.label, el("span", { class: "muted small" }, ` · ${r.matches} match${r.matches === 1 ? "" : "es"}`)),
+            rm.length ? el("div", { class: "match-grid" }, ...rm.map(matchBox))
+              : el("p", { class: "muted small" }, r.key === "GF2" ? "Only played if the losers-bracket team wins the grand final." : "Teams come from earlier rounds."));
+        }),
+      ];
+    }
+
     /** One playoff week on the Schedule tab: its rounds, with their matches once the bracket is drawn. */
     function renderPlayoffWeek(w) {
       const rounds = data.playoff_schedule.rounds.filter((r) => r.week === w);
@@ -430,10 +501,16 @@
         const game = event.game_mode
           ? el("p", { class: "muted small game-note" }, event.best_of === 1 ? `Every match is one game: ${modeText(event)}.` : `Every match is best of ${event.best_of}: ${modeText(event)}.`) : null;
         const total = Math.max(...rounds);
+        // Tournaments over several days: a picker for each day, and the day under each round's name.
+        const d = dayPicker("day-picker", matches, renderMatches);
+        if (d) { wrap.replaceChildren(game || "", ...renderDay(d, matches)); return; }
         wrap.replaceChildren(game || "", el("div", { class: "bracket" },
-          ...rounds.map((r) => el("div", { class: "round" },
-            el("h3", {}, roundName(r, total)),
-            ...matches.filter((m) => m.round === r).map(matchBox)))));
+          ...rounds.map((r) => {
+            const day = dayOf({ stage: null, round: r });
+            return el("div", { class: "round" },
+              el("h3", {}, roundName(r, total), day ? el("div", { class: "muted small round-week" }, dayText(day)) : null),
+              ...matches.filter((m) => m.round === r).map(matchBox));
+          })));
         return;
       }
       document.getElementById("matches-title").textContent = event.phase === "playoffs" && !playoffWeeks().length ? "League schedule" : "Schedule";
@@ -489,7 +566,8 @@
             ((ms[0].bracket === "GF" || ms[0].label === "Final") && data.event.final_best_of ? ` · Bo${data.event.final_best_of}` : "") +
             (ms[0].bracket === "GF" && data.event.game_mode && data.event.final_best_of && data.event.final_best_of !== data.event.best_of
               ? ` · ${modeFor(data.event, data.event.final_best_of)}` : ""),
-            playoffWeekOf(ms[0]) ? el("div", { class: "muted small round-week" }, `Playoff week ${ms[0].week}${playoffWeekDates(ms[0].week)}`) : null), ...ms.map((m) =>
+            playoffWeekOf(ms[0]) ? el("div", { class: "muted small round-week" }, `Playoff week ${ms[0].week}${playoffWeekDates(ms[0].week)}`) : null,
+            dayOf(ms[0]) ? el("div", { class: "muted small round-week" }, dayText(dayOf(ms[0]))) : null), ...ms.map((m) =>
             m.bracket === "GF" && m.bround === 2 && m.is_bye
               ? el("div", { class: "match" }, el("div", { class: "side tbd" }, "Not needed: the winners-bracket team won"))
               : matchBox(m)));
@@ -505,8 +583,16 @@
         const mine = po.find((m) => m.status === "pending" && (data.viewer.member_team_ids.includes(m.team1_id) || data.viewer.member_team_ids.includes(m.team2_id)));
         bracketPick = mine && parts.some((p) => p.value === mine.bracket) ? mine.bracket : parts[0].value;
       }
-      picker("bracket-picker", parts, bracketPick, (b) => { bracketPick = b; renderPlayoffs(); });
       const ev = data.event;
+      // Tournaments over several days: Whole bracket (winners, losers, grand final) or one day at a time.
+      const day = ev.kind === "tournament" ? dayPicker("po-day-picker", po, renderPlayoffs) : null;
+      if (day) {
+        document.getElementById("bracket-picker").hidden = true;
+        document.querySelector("section[data-panel=playoffs] h2").textContent = "Bracket";
+        document.getElementById("playoffs").replaceChildren(...renderDay(day, po));
+        return;
+      }
+      picker("bracket-picker", parts, bracketPick, (b) => { bracketPick = b; renderPlayoffs(); });
       document.querySelector("section[data-panel=playoffs] h2").textContent = ev.kind === "tournament" ? "Bracket" : "Playoffs";
       const note = ev.kind === "tournament" && ev.game_mode
         ? el("p", { class: "muted small game-note" }, `Matches are best of ${ev.best_of}: ${modeText(ev)}.` +
@@ -575,7 +661,7 @@
         el("div", { class: "muted small" }, event.kind === "tournament"
           ? (() => {
               const bo = m.bracket === "GF" && event.final_best_of ? event.final_best_of : event.best_of;
-              return `${m.label ? `${m.label} · ` : ""}Best of ${bo}${event.game_mode ? ` · ${modeFor(event, bo)}` : ""}`;
+              return `${m.label ? `${m.label} · ` : ""}${dayOf(m) ? `${dayText(dayOf(m))} · ` : ""}Best of ${bo}${event.game_mode ? ` · ${modeFor(event, bo)}` : ""}`;
             })()
           : m.stage === "playoff" ? (m.label || "Playoffs") + (playoffWeekOf(m) ? ` · Playoff week ${m.week}${playoffWeekDates(m.week)}` : "") : `Week ${m.week ?? m.round}${m.group_no && event.groups > 1 ? ` · Group ${m.group_no}` : ""}`),
         matchBox(m))));
@@ -619,9 +705,24 @@
             leaders.length > 1 ? el("span", { class: "muted" }, `G${data.group_standings[i].group} `) : null, teamLabel(s.team_id)))), ["standings", "Standings"]);
         }
       } else {
-        const ms = matches.filter(ready);
-        row("Status", event.status === "completed" ? "Finished" : `${ms.length} match${ms.length === 1 ? "" : "es"} ready to play`,
+        // Tournaments over several days: matches whose teams are known but whose day hasn't started are waiting, not ready.
+        const ms = matches.filter((m) => ready(m) && (!tDays() || m.ready_at));
+        const waiting = tDays() ? matches.filter((m) => ready(m) && !m.ready_at) : [];
+        const nextDay = waiting.length ? Math.min(...waiting.map((m) => dayOf(m) || 99)) : null;
+        row("Status", event.status === "completed" ? "Finished" : `${ms.length} match${ms.length === 1 ? "" : "es"} ready to play` +
+          (waiting.length ? ` · ${waiting.length} waiting for Day ${nextDay}` : ""),
           [matches.some((m) => m.stage === "playoff") ? "playoffs" : "schedule", "See bracket"]);
+      }
+      // Tournaments over several days: what's played each day.
+      if (tDays() && event.kind === "tournament" && event.status !== "completed") {
+        const go = (d) => () => { dayPick = d; };
+        const tabName = matches.some((m) => m.stage === "playoff") ? "playoffs" : "schedule";
+        items.push(el("li", { class: "days-row" }, el("span", { class: "muted" }, "Days"),
+          el("ul", { class: "days-list" }, ...tDays().days.map((d) => el("li", {},
+            el("strong", {}, `Day ${d.day}`), d.start ? ` · ${dayWhen(d.day)}` : " · when the tournament starts",
+            el("span", { class: "muted" }, `: ${roundsOnDay(d.day)}`),
+            event.status === "in_progress" && tDays().days.length > 1
+              ? el("button", { type: "button", class: "small secondary", style: "margin-left:8px", onclick: () => { go(d.day)(); showTab(tabName); renderMatches(); renderPlayoffs(); } }, "See matches") : null)))));
       }
       if (event.status !== "completed" && event.casters_allowed)
         row("Casting", "Casters allowed · teams can request a caster for their matches", null);
@@ -1080,6 +1181,7 @@
       document.getElementById("casters-check").checked = !!event.casters_allowed;
       renderHostCheckin();
       renderPlayoffWeeksCard();
+      renderDaysCard();
       renderDiscord();
       // While check-in is coming up or open, keep the page fresh (other teams checking in, the countdown).
       clearTimeout(window.checkinTimer);
@@ -1128,6 +1230,126 @@
         await api(`/events/${encodeURIComponent(eventId)}/playoff-weeks`, { method: "POST", body: { weeks } });
         await render();
         alertBox("Playoff weeks saved.");
+      } catch (ex) { err.textContent = ex.message; }
+    });
+
+    /**
+     * Host tools > Tournament days. daysDraft holds the host's changes until they press Save:
+     * per_day (rounds per day), rounds (rounds placed by hand) and starts (Day 2+ start times picked by hand).
+     */
+    let daysDraft = null, daysTab = "rounds";
+    function draftFromData() {
+      const td = data.tournament_days;
+      const rounds = {};
+      // Rounds whose day isn't the one rounds per day gives were placed by hand.
+      if (td.on) for (const r of td.rounds) if (r.day !== r.default_day) rounds[r.key] = r.day;
+      return { on: td.on, per_day: td.per_day || (td.on ? null : 2), rounds, starts: { ...td.picked_starts } };
+    }
+    /** The day of each round and the start of each day, worked out from the draft the same way the server does. */
+    function draftPlan() {
+      const td = data.tournament_days, per = daysDraft.per_day;
+      const day = {}, def = {};
+      const rounds = td.rounds.map((r) => {
+        const minDay = Math.max(1, ...r.feeds.map((f) => day[f] || 1));
+        const minDef = Math.max(1, ...r.feeds.map((f) => def[f] || 1));
+        def[r.key] = Math.min(14, Math.max(per ? Math.ceil(r.depth / per) : 1, minDef));
+        day[r.key] = Math.min(14, Math.max(daysDraft.rounds[r.key] || def[r.key], minDay));
+        return { ...r, default_day: def[r.key], day: day[r.key] };
+      });
+      const count = Math.max(1, ...rounds.map((r) => r.day));
+      const ev = data.event;
+      let prev = ev.starts_at || ev.started_at || null;
+      const starts = [];
+      for (let d = 1; d <= count; d++) {
+        if (d > 1) prev = daysDraft.starts[d] ? Number(daysDraft.starts[d]) : prev === null ? null : prev + 86400000;
+        starts.push(prev);
+      }
+      return { rounds, starts };
+    }
+    function renderDaysCard() {
+      const card = document.getElementById("days-card");
+      const td = data.tournament_days;
+      card.hidden = !data.viewer.can_manage || !td || data.event.status === "completed";
+      if (card.hidden) return;
+      daysDraft = draftFromData();
+      document.getElementById("days-on").checked = td.on;
+      drawDaysForm();
+    }
+    function drawDaysForm() {
+      const form = document.getElementById("days-form");
+      form.hidden = !document.getElementById("days-on").checked;
+      if (form.hidden) return;
+      const td = data.tournament_days;
+      const { rounds, starts } = draftPlan();
+      document.getElementById("days-per").value = daysDraft.per_day || "";
+      picker("days-tabs", [{ value: "rounds", label: "Rounds" }, { value: "dates", label: `Dates (${starts.length} day${starts.length === 1 ? "" : "s"})` }], daysTab,
+        (v) => { daysTab = v; drawDaysForm(); });
+      document.getElementById("days-tabs").hidden = false;
+      const when = (ms) => ms ? new Date(ms).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+      const panel = document.getElementById("days-panel");
+      if (daysTab === "rounds") {
+        const most = Math.min(14, Math.max(...rounds.map((r) => r.day)) + 1);
+        const done = (r) => data.matches.some((m) => roundKeyOf(m) === r.key && m.status === "completed" && !m.is_bye);
+        panel.replaceChildren(
+          el("p", { class: "muted small" }, data.event.status === "registration"
+            ? `Rounds for ${td.teams} ${isSolo() ? "players" : "teams"}${data.teams.length >= 2 ? " signed up so far" : " (the most allowed)"}. If more sign up, any extra rounds follow your rounds per day. A round can't be on an earlier day than a round its teams come from.`
+            : "A round can't be on an earlier day than a round its teams come from."),
+          el("div", { class: "playoff-weeks" }, ...rounds.map((r) => el("label", { class: "pw-row" },
+            el("span", {}, r.label, el("span", { class: "muted small" }, ` · ${r.matches} match${r.matches === 1 ? "" : "es"}${done(r) ? " · started" : ""}`)),
+            el("select", { name: r.key, style: "width:auto", "aria-label": `Day for ${r.label}`, onchange: (e) => { daysDraft.rounds[r.key] = Number(e.target.value); drawDaysForm(); } },
+              ...Array.from({ length: most }, (_, i) => el("option", { value: String(i + 1), ...(i + 1 === r.day ? { selected: true } : {}) },
+                `Day ${i + 1}${starts[i] ? ` · ${when(starts[i])}` : ""}`)))))));
+      } else {
+        panel.replaceChildren(
+          el("p", { class: "muted small" }, "Day 1 is the tournament's start time (change it under Start time and check-in). Each later day starts 24 hours after the day before unless you pick a time."),
+          el("div", { class: "playoff-weeks" }, ...starts.map((ms, i) => {
+            const d = i + 1;
+            const label = el("span", {}, el("strong", {}, `Day ${d}`), el("span", { class: "muted small" }, ` · ${rounds.filter((r) => r.day === d).map((r) => r.label).join(", ") || "no rounds"}`));
+            if (d === 1) return el("div", { class: "pw-row" }, label, el("span", {}, ms ? when(ms) : "When you start the tournament"));
+            return el("label", { class: "pw-row" }, label,
+              el("span", { class: "row", style: "gap:6px" },
+                el("input", { type: "datetime-local", style: "width:auto", value: ms ? toLocalInput(ms) : "", "aria-label": `Start of Day ${d}`,
+                  onchange: (e) => { daysDraft.starts[d] = e.target.value ? new Date(e.target.value).getTime() : undefined; drawDaysForm(); } }),
+                daysDraft.starts[d] ? el("button", { type: "button", class: "small secondary", onclick: () => { delete daysDraft.starts[d]; drawDaysForm(); } }, "24h after Day " + (d - 1)) : null));
+          })));
+      }
+    }
+    document.getElementById("days-on").addEventListener("change", async (e) => {
+      const err = document.querySelector("#days-form .error");
+      err.textContent = "";
+      if (!e.target.checked && data.tournament_days.on) {
+        if (!confirm("Play the whole bracket on one day again? Rounds on later days become ready as soon as their teams are known.")) { e.target.checked = true; return; }
+        try { await api(`/events/${encodeURIComponent(eventId)}/tournament-days`, { method: "POST", body: { on: false } }); await render(); alertBox("The tournament is one day again."); }
+        catch (ex) { alertBox(ex.message); e.target.checked = true; }
+        return;
+      }
+      if (e.target.checked && !daysDraft.per_day) daysDraft.per_day = 2;
+      drawDaysForm();
+    });
+    document.getElementById("days-per").addEventListener("input", (e) => {
+      const n = Number(e.target.value);
+      daysDraft.per_day = Number.isInteger(n) && n >= 1 ? n : null;
+    });
+    document.getElementById("days-fill").addEventListener("click", () => {
+      // Rounds per day decides every round again (rounds placed by hand go back to it).
+      daysDraft.rounds = {};
+      drawDaysForm();
+    });
+    document.getElementById("days-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const err = document.querySelector("#days-form .error");
+      err.textContent = "";
+      const { rounds } = draftPlan();
+      const body = {
+        per_day: daysDraft.per_day,
+        // Only rounds placed away from their rounds-per-day day are stored, so new rounds follow rounds per day.
+        rounds: Object.fromEntries(rounds.filter((r) => r.day !== r.default_day).map((r) => [r.key, r.day])),
+        starts: Object.fromEntries(Object.entries(daysDraft.starts).filter(([, v]) => v)),
+      };
+      try {
+        await api(`/events/${encodeURIComponent(eventId)}/tournament-days`, { method: "POST", body });
+        await render();
+        alertBox("Tournament days saved.");
       } catch (ex) { err.textContent = ex.message; }
     });
 

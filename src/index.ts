@@ -12,7 +12,7 @@ import { discord, flushDiscord } from "./discord";
 import { achievements } from "./achievements";
 import { eights, eightsTick } from "./eights";
 import { ranked, rankedTick } from "./ranked";
-import { events } from "./events";
+import { events, tournamentDaysTick } from "./events";
 import { friends } from "./friends";
 import { images } from "./images";
 import { notifications } from "./notifications";
@@ -174,6 +174,8 @@ export default {
     ctx.waitUntil(
       (async () => {
         await expireNoShows(env).catch((e) => console.error("cron", e?.stack ?? e));
+        // Tournaments over several days: matches whose day has started become ready (src/tournamentdays.ts).
+        await tournamentDaysTick(env).catch((e) => console.error("tournament days", e?.stack ?? e));
         // Tournament check-in alerts (open, 5 minutes left, closed), then send waiting Discord alerts.
         await checkinTick(env).catch((e) => console.error("checkin", e?.stack ?? e));
         // 8s: failed ready checks, unanswered score reports, stale matches and queue pops.
