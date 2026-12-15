@@ -18,6 +18,7 @@ import { images } from "./images";
 import { notifications } from "./notifications";
 import { profiles } from "./profiles";
 import { scrims } from "./scrims";
+import { recruiting } from "./recruiting";
 import { expireNoShows, schedule } from "./schedule";
 import { adminRules, rules } from "./rules";
 import { matches } from "./matches";
@@ -83,6 +84,8 @@ api.on("POST", "/teams", rateLimit("create-team", 10, HOUR));
 api.on("POST", "/teams/:id/invites", rateLimit("invites", 60, HOUR));
 api.on("POST", "/friends/requests", rateLimit("friend-requests", 30, HOUR));
 api.on("POST", "/scrims", rateLimit("scrims", 20, HOUR));
+api.on("POST", "/recruiting", rateLimit("recruiting", 10, HOUR));
+api.on("POST", "/recruiting/:id/interest", rateLimit("recruit-interest", 30, HOUR));
 api.on("POST", ["/casts", "/casts/:id/claim", "/casts/:id/casters"], rateLimit("casts", 30, HOUR));
 api.on("POST", "/8s/matches/:id/chat", rateLimit("messages", 20, MINUTE));
 api.on("POST", "/events", rateLimit("create-event", 20, HOUR));
@@ -108,6 +111,8 @@ api.route("/", images);
 api.route("/", profiles);
 api.route("/", achievements);
 api.route("/", scrims);
+// Team recruiting posts (Free Agents page, Teams recruiting tab).
+api.route("/", recruiting);
 api.route("/", rules);
 // The site's own league tab in the top menu (public).
 api.route("/", siteMenu);

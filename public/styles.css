@@ -340,6 +340,17 @@ a.player-link { color: inherit; }
 .scrim-when { font-weight: 700; font-size: 1.05rem; color: var(--accent); }
 .scrim .agent-tags .pill { margin-left: 0; }
 
+/* Teams recruiting (Free Agents page) */
+.recruit .agent-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.recruit .agent-tags .pill { margin-left: 0; }
+.recruit.focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.recruit-sub { margin: 0; font-size: 0.85rem; }
+.recruit-interest { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--border); padding-top: 8px; }
+.recruit-person { display: flex; align-items: center; gap: 8px; }
+.recruit-person-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.recruit .agent-action { flex-wrap: wrap; gap: 6px; align-items: center; }
+#role-options { display: flex; gap: 18px; flex-wrap: wrap; }
+
 /* Inbox and chats */
 .inbox { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 14px; align-items: start; }
 .inbox > .card { margin: 0; }

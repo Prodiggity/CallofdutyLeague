@@ -109,6 +109,7 @@ export const ALERT_TYPES = {
   site: [
     { key: "scrims", label: "Scrim Finder", hint: "New scrims, marked taken or cancelled later", subs: [] },
     { key: "freeagents", label: "Free agents", hint: "Players who switch on Looking for team (once a day at most)", subs: [] },
+    { key: "recruiting", label: "Teams recruiting", hint: "Teams looking for an SMG, AR or Flex, marked filled or closed later", subs: [] },
     { key: "sponsors", label: "Sponsors", hint: "New sponsors with their logo, and the pinned sponsor list", subs: [] },
   ],
   // New applications on the Apply page (its Edit tab, site owner only; src/applydiscord.ts).
@@ -136,9 +137,10 @@ export const ALERT_TYPES = {
       { key: "playoffs", label: "Event start and playoffs" },
       { key: "casts", label: "Casts" },
     ] },
-    { key: "teams", label: "Teams & scrims", hint: "Team news and accepted scrims", subs: [
+    { key: "teams", label: "Teams & scrims", hint: "Team news, accepted scrims and teams recruiting your role", subs: [
       { key: "news", label: "Team news" },
       { key: "scrims", label: "Scrims" },
+      { key: "recruiting", label: "Teams recruiting" },
     ] },
     { key: "other", label: "Everything else", hint: "Friends, achievements, staff and account", subs: [
       { key: "friends", label: "Friends" },
@@ -198,6 +200,7 @@ export function playerAlertType(link: string, message: string): PlayerAlertType 
     return "events";
   }
   if (/^\/scrims(?:[?#/]|$)/.test(link)) return "teams_scrims";
+  if (/^\/free-agents(?:[?#/]|$)/.test(link)) return "teams_recruiting";
   if (/^\/team(?:[?#/]|$)/.test(link)) return "teams_news";
   if (/^\/friends(?:[?#/]|$)/.test(link) || /friend request/i.test(m)) return "other_friends";
   if (/#achievements/.test(link) || /achievement/i.test(m)) return "other_achievements";

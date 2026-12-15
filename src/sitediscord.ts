@@ -15,6 +15,7 @@ import { fail } from "./util";
 // - Scrim Finder: each new scrim, edited to "taken" or "cancelled" later.
 // - Free agents: a player who switches on "Looking for team". Switching it off edits the post; switching
 //   it back on within a day edits the same post again instead of posting a new one. Banned players are never posted.
+// - Teams recruiting: each new recruiting post, edited when the team changes it, fills it or closes it.
 // - Sponsors: each new sponsor with their logo, and one sponsor list message that the bot pins and keeps up to date.
 //
 // The main channel is in app_state 'site_discord', each type's own channel in 'site_discord_routes'
@@ -30,7 +31,7 @@ const LOGO_WAIT_MS = 3 * 60_000;
 /** The sponsor list shows each sponsor as its own card (with logo) up to this many, then one plain list. */
 const LIST_CARDS = 9;
 
-type Action = "new" | "taken" | "cancelled" | "on" | "off" | "list";
+type Action = "new" | "taken" | "cancelled" | "edit" | "on" | "off" | "list";
 
 /**
  * Queues a post (or an edit of an earlier one). New posts only when the site's Discord is set up and
@@ -158,6 +159,43 @@ export function agentEmbed(u: AgentInfo | null, origin: string, looking: boolean
     ],
     ...(thumb ? { thumbnail: { url: thumb } } : {}),
     footer: footer("Free Agents"),
+  };
+}
+
+type RecruitInfo = { id: number; team_id: number; roles: string; platform: string | null; note: string; status: string; created_at: number;
+  team_name: string; team_tag: string; logo_at: number | null; posted_by: string; members: number };
+async function loadRecruit(db: D1Database, id: number) {
+  return db
+    .prepare(
+      `SELECT p.id, p.team_id, p.roles, p.platform, p.note, p.status, p.created_at, t.name AS team_name, t.tag AS team_tag, t.logo_at,
+              u.username AS posted_by, (SELECT COUNT(*) FROM team_members m WHERE m.team_id = t.id) AS members
+         FROM recruit_posts p JOIN teams t ON t.id = p.team_id JOIN users u ON u.id = p.created_by WHERE p.id = ?`,
+    )
+    .bind(id)
+    .first<RecruitInfo>();
+}
+
+export function recruitEmbed(p: RecruitInfo, origin: string): Embed {
+  const open = p.status === "open";
+  const thumb = img(origin, "team", p.team_id, p.logo_at);
+  const roles = p.roles.split(",").filter((r) => r in PLAY_ROLES).map((r) => PLAY_ROLES[r as keyof typeof PLAY_ROLES]);
+  const note = p.note.replace(/\s+/g, " ").trim();
+  const status = p.status === "filled" ? "✅ **Filled**: the team found who they needed."
+    : p.status === "closed" ? "❌ **Closed** by the team."
+    : `Interested? Press **I'm interested** on [Free Agents](${origin}/free-agents?post=${p.id}#teams), or message ${p.posted_by}.`;
+  return {
+    color: open ? COLOR : GREY,
+    author: { name: "Team recruiting" },
+    title: `${open ? "" : "~~"}[${p.team_tag}] ${p.team_name} is looking for ${roles.join(" / ") || "players"}${open ? "" : "~~"}`,
+    url: `${origin}/team?id=${p.team_id}`,
+    description: [open && note ? (note.length > 300 ? `${note.slice(0, 299)}…` : note) : "", status].filter(Boolean).join("\n\n"),
+    fields: [
+      { name: "Roles", value: roles.join(", ") || "–", inline: true },
+      { name: "Platform", value: (p.platform && PLATFORMS[p.platform as keyof typeof PLATFORMS]) || "Any", inline: true },
+      { name: "Roster", value: `${p.members} player${p.members === 1 ? "" : "s"}`, inline: true },
+    ],
+    ...(thumb ? { thumbnail: { url: thumb } } : {}),
+    footer: footer(`Posted by ${p.posted_by}`),
   };
 }
 
@@ -289,6 +327,12 @@ export async function sendSitePost(env: Env, row: { target_id: number; message: 
       if (last && Date.now() - last.posted_at < FREE_AGENT_COOLDOWN_MS) return editPost(env, "freeagents", id, agentEmbed(u, origin, true));
       return postNew(env, "freeagents", id, agentEmbed(u, origin, true));
     }
+    case "recruiting": {
+      const p = await loadRecruit(db, id);
+      if (!p) return { ok: true };
+      if (action === "new") return p.status === "open" ? postNew(env, "recruiting", id, recruitEmbed(p, origin)) : { ok: true };
+      return editPost(env, "recruiting", id, recruitEmbed(p, origin));
+    }
     case "sponsors": {
       if (action === "list") return updateSponsorList(env, origin, false).then((r) => (r.ok ? { ok: true } : { ok: false, retry: r.retry, gone: false, status: 0 }));
       const s = await db.prepare("SELECT id, name, url, blurb, logo_at, created_at FROM sponsors WHERE id = ?").bind(id).first<SponsorInfo>();
@@ -341,6 +385,7 @@ export const adminSiteDiscord = new Hono<AppEnv>();
 const DEFAULT_NAMES: Record<string, string[]> = {
   scrims: ["scrim-finder", "scrims", "scrim"],
   freeagents: ["free-agents", "free-agent", "lft", "looking-for-team"],
+  recruiting: ["recruiting", "team-recruiting", "teams-recruiting", "lfp", "looking-for-players"],
   sponsors: ["sponsors", "sponsor"],
 };
 
@@ -358,11 +403,11 @@ async function summary(env: Env) {
 adminSiteDiscord.get("/site-discord", async (c) => c.json(await summary(c.env)));
 
 // The main channel, picked from the list (the bot posts a welcome message there). Types with no
-// channel yet get the server's #scrim-finder, #free-agents and #sponsors if it has them.
+// channel yet get the server's #scrim-finder, #free-agents, #recruiting and #sponsors if it has them.
 adminSiteDiscord.put("/site-discord", async (c) => {
   const body = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
   const value = await pickChannel(c, body,
-    `${BRAND} site posts are on for this channel: new scrims, free agents and sponsors post here unless they have their own channel.`, "/");
+    `${BRAND} site posts are on for this channel: new scrims, free agents, teams recruiting and sponsors post here unless they have their own channel.`, "/");
   if (value instanceof Response) return value;
   const db = c.env.DB;
   const { main: old, routes } = await siteSettings(db);

@@ -16,25 +16,101 @@
     <nav></nav>
   </header>
   <main class="wide">
-    <h1>Free Agents</h1>
-    <p class="muted">Players looking for a team. Switch on "Looking for team" in your <a href="/settings">Settings</a> to be listed here, and switch it off to come off the list.</p>
+    <div class="page-head">
+      <h1>Free Agents</h1>
+      <button type="button" id="post-recruit" hidden>Post a recruiting listing</button>
+    </div>
+    <div class="tabs" id="tabs" role="tablist">
+      <button type="button" role="tab" class="small secondary" data-tab="players">Players</button>
+      <button type="button" role="tab" class="small secondary" data-tab="teams">Teams recruiting <span class="count" id="teams-count"></span></button>
+    </div>
     <p class="error" id="page-error" role="alert"></p>
     <p class="notice" id="page-notice"></p>
 
-    <div class="card filters">
-      <label>Search<input id="q" type="search" placeholder="Username or in-game name"></label>
-      <label>Platform<select id="f-platform"><option value="">Any platform</option></select></label>
-      <label>Role<select id="f-role"><option value="">Any role</option></select></label>
-    </div>
+    <section id="panel-players">
+      <p class="muted">Players looking for a team. Switch on "Looking for team" in your <a href="/settings">Settings</a> to be listed here, and switch it off to come off the list.</p>
+      <div class="card filters">
+        <label>Search<input id="q" type="search" placeholder="Username or in-game name"></label>
+        <label>Platform<select id="f-platform"><option value="">Any platform</option></select></label>
+        <label>Role<select id="f-role"><option value="">Any role</option></select></label>
+      </div>
+      <p class="muted" id="count"></p>
+      <div class="agents" id="agents"></div>
+    </section>
 
-    <p class="muted" id="count"></p>
-    <div class="agents" id="agents"></div>
+    <section id="panel-teams" hidden>
+      <p class="muted" id="recruit-intro">Teams looking for players. Team owners can post which roles they need. Free agents whose role and platform match get a notification (and a Discord alert if they've set that up), so keep "Looking for team", your role and your platform up to date in <a href="/settings">Settings</a>.</p>
+      <div class="card filters">
+        <label>Search<input id="rq" type="search" placeholder="Team name or tag"></label>
+        <label>Platform<select id="r-platform"><option value="">Any platform</option></select></label>
+        <label>Role<select id="r-role"><option value="">Any role</option></select></label>
+      </div>
+      <p class="muted" id="recruit-count"></p>
+      <div class="agents" id="recruits"></div>
+    </section>
+
+    <dialog id="recruit-dialog" class="modal" aria-labelledby="recruit-title">
+      <form id="recruit-form" novalidate>
+        <div class="modal-head">
+          <h2 id="recruit-title">Post a recruiting listing</h2>
+          <button type="button" class="small secondary" id="close-recruit" aria-label="Close">✕</button>
+        </div>
+        <div class="field" id="rteam-field">
+          <label for="recruit-team">Team</label>
+          <select id="recruit-team" name="team" required></select>
+        </div>
+        <fieldset>
+          <legend>Looking for</legend>
+          <div id="role-options"></div>
+        </fieldset>
+        <div class="field">
+          <label for="recruit-platform">Platform</label>
+          <select id="recruit-platform" name="platform"><option value="">Any platform</option></select>
+        </div>
+        <div class="field">
+          <label for="recruit-note">Note <span class="muted">(optional)</span></label>
+          <textarea id="recruit-note" name="note" maxlength="300" placeholder="e.g. Need a main AR for our league team. We play weeknights, 8 to 11 pm Eastern. Mic required."></textarea>
+        </div>
+        <p class="muted" id="recruit-help"></p>
+        <button type="submit" id="recruit-submit">Post</button>
+        <p class="error" role="alert" id="recruit-error"></p>
+      </form>
+    </dialog>
   </main>
   <script src="/app.js"></script>
   <script>
     const $ = (id) => document.getElementById(id);
+    let me = null;
     let data = null;
+    let rec = null;
+    let tab = location.hash === "#teams" ? "teams" : "players";
+    let editing = null;
+    const params = new URLSearchParams(location.search);
+    const focusPost = Number(params.get("post") || params.get("mine")) || null;
+    const clearMessages = () => { $("page-error").textContent = $("page-notice").textContent = ""; };
+    const oops = (err) => { $("page-notice").textContent = ""; $("page-error").textContent = err.message; };
+    const say = (text) => { $("page-error").textContent = ""; $("page-notice").textContent = text; };
 
+    function ago(ms) {
+      const m = Math.round((Date.now() - ms) / 60000);
+      if (m < 1) return "just now";
+      if (m < 60) return `${m} min ago`;
+      const h = Math.round(m / 60);
+      if (h < 24) return `${h} hour${h === 1 ? "" : "s"} ago`;
+      const d = Math.round(h / 24);
+      return `${d} day${d === 1 ? "" : "s"} ago`;
+    }
+
+    function setTab(t) {
+      tab = t;
+      history.replaceState(null, "", `${location.pathname}${location.search}#${t}`);
+      for (const b of $("tabs").querySelectorAll("button")) b.classList.toggle("active", b.dataset.tab === t);
+      $("panel-players").hidden = t !== "players";
+      $("panel-teams").hidden = t !== "teams";
+      $("post-recruit").hidden = t !== "teams" || !rec || !rec.logged_in;
+    }
+
+    // ---- Players ----
     function card(p) {
       const parts = [];
       if (p.platform) parts.push(el("span", { class: "pill" }, data.platforms[p.platform]));
@@ -47,12 +123,12 @@
         const select = el("select", { "aria-label": `Team to invite ${p.username} to` },
           ...p.invite_teams.map((t) => el("option", { value: t.id }, `[${t.tag}] ${t.name}`)));
         action = el("div", { class: "row" }, select, el("button", { class: "small", type: "button", onclick: async () => {
-          $("page-error").textContent = $("page-notice").textContent = "";
+          clearMessages();
           try {
             await api(`/teams/${select.value}/invites`, { method: "POST", body: { username: p.username } });
-            $("page-notice").textContent = `Invite sent to ${p.username}.`;
+            say(`Invite sent to ${p.username}.`);
             await load();
-          } catch (err) { $("page-error").textContent = err.message; }
+          } catch (err) { oops(err); }
         } }, "Invite"));
       }
 
@@ -85,14 +161,172 @@
       draw();
     }
 
-    (async () => {
-      renderNav(await getMe());
+    // ---- Teams recruiting ----
+    function interestedList(p) {
+      if (!p.interested.length) return el("p", { class: "muted recruit-sub" }, "Nobody has said they're interested yet.");
+      return el("div", { class: "recruit-interest" },
+        el("div", { class: "recruit-sub" }, el("strong", {}, `Interested (${p.interested.length})`)),
+        ...p.interested.map((u) => el("div", { class: "recruit-person" },
+          picture("user", u.id, u.avatar_at, u.username, 28),
+          el("div", { class: "recruit-person-name" }, playerLink(u.username, el("strong", {}, u.username)),
+            u.play_role ? el("span", { class: "pill" }, data.play_roles[u.play_role]) : null,
+            u.platform ? el("span", { class: "pill" }, data.platforms[u.platform]) : null),
+          u.on_team ? el("span", { class: "pill open" }, "On the team")
+            : u.invited ? el("span", { class: "pill pending" }, "Invited")
+            : el("button", { class: "small", type: "button", onclick: async () => {
+              clearMessages();
+              try {
+                await api(`/teams/${p.team_id}/invites`, { method: "POST", body: { username: u.username } });
+                say(`Invite sent to ${u.username}.`);
+                await loadRecruits();
+              } catch (err) { oops(err); }
+            } }, "Invite"))));
+    }
+
+    function recruitCard(p) {
+      const tags = [
+        ...p.roles.map((r) => el("span", { class: "pill live" }, data.play_roles[r])),
+        el("span", { class: "pill" }, p.platform ? data.platforms[p.platform] : "Any platform"),
+        el("span", { class: "pill" }, `${p.members} on roster`),
+      ];
+      const actions = [];
+      if (p.can_manage) {
+        actions.push(
+          el("button", { class: "small secondary", type: "button", onclick: () => openDialog(p) }, "Edit"),
+          el("button", { class: "small", type: "button", onclick: () => closePost(p, true) }, "Mark filled"),
+          el("button", { class: "small secondary", type: "button", onclick: () => closePost(p, false) }, "Close"));
+      } else if (!rec.logged_in) {
+        actions.push(el("a", { class: "button small secondary", href: `/login?next=${encodeURIComponent("/free-agents#teams")}` }, "Log in to answer"));
+      } else {
+        if (p.me_interested) {
+          actions.push(el("span", { class: "pill open" }, "✓ You're interested"),
+            el("button", { class: "small secondary", type: "button", onclick: () => interest(p, false) }, "Undo"));
+        } else if (p.can_interest) {
+          actions.push(el("button", { class: "small", type: "button", onclick: () => interest(p, true) }, "I'm interested"));
+        }
+        if (me && me.user && me.user.username !== p.posted_by)
+          actions.push(el("a", { class: "button small secondary", href: `/inbox?to=${encodeURIComponent(p.posted_by)}` }, `Message ${p.posted_by}`));
+      }
+      return el("div", { class: `card agent recruit${p.id === focusPost ? " focus" : ""}`, id: `post-${p.id}` },
+        el("div", { class: "who" }, picture("team", p.team_id, p.logo_at, p.team_tag, 48),
+          el("div", {},
+            el("a", { href: `/team?id=${p.team_id}` }, el("strong", {}, p.team_name)), " ", el("span", { class: "tag" }, p.team_tag),
+            el("div", { class: "muted" }, "Posted by ", playerLink(p.posted_by), ` · ${ago(p.created_at)}`))),
+        el("div", { class: "agent-tags" }, ...tags),
+        p.note ? el("p", { class: "agent-bio" }, p.note) : null,
+        p.can_manage ? el("p", { class: "muted recruit-sub" }, `Comes down by itself on ${formatDate(p.expires_at)}.`) : null,
+        p.can_manage ? interestedList(p) : (p.interested_count ? el("p", { class: "muted recruit-sub" }, `${p.interested_count} player${p.interested_count === 1 ? "" : "s"} interested`) : null),
+        actions.length ? el("div", { class: "agent-action row" }, ...actions) : null);
+    }
+
+    function drawRecruits() {
+      const q = $("rq").value.trim().toLowerCase();
+      const platform = $("r-platform").value;
+      const role = $("r-role").value;
+      // A post for "any platform" shows under every platform.
+      const list = rec.posts.filter((p) =>
+        (!q || p.team_name.toLowerCase().includes(q) || p.team_tag.toLowerCase().includes(q)) &&
+        (!platform || !p.platform || p.platform === platform) &&
+        (!role || p.roles.includes(role)));
+      // Your own team's posts first.
+      list.sort((a, b) => (b.can_manage - a.can_manage) || (b.created_at - a.created_at));
+      $("recruit-count").textContent = rec.posts.length === 0
+        ? "No teams are recruiting right now."
+        : `${list.length} of ${rec.posts.length} team${rec.posts.length === 1 ? "" : "s"} recruiting`;
+      $("teams-count").textContent = rec.posts.length ? String(rec.posts.length) : "";
+      $("recruits").replaceChildren(...list.map(recruitCard));
+    }
+
+    async function loadRecruits() {
+      rec = await api("/recruiting");
+      drawRecruits();
+      setTab(tab);
+    }
+
+    async function interest(p, on) {
+      clearMessages();
       try {
-        await load();
+        await api(`/recruiting/${p.id}/interest`, { method: on ? "POST" : "DELETE", body: {} });
+        if (on) say(`[${p.team_tag}] ${p.team_name}'s owner has been told you're interested. Keep an eye on your dashboard for an invite.`);
+        await loadRecruits();
+      } catch (err) { oops(err); }
+    }
+
+    async function closePost(p, filled) {
+      clearMessages();
+      if (!confirm(filled ? "Mark this post filled and take it down?" : "Take this recruiting post down?")) return;
+      try {
+        await api(`/recruiting/${p.id}/close`, { method: "POST", body: { filled } });
+        say(filled ? "Nice! Post marked filled and taken down." : "Recruiting post taken down.");
+        await loadRecruits();
+      } catch (err) { oops(err); }
+    }
+
+    // ---- Post / edit pop-up ----
+    const dialog = $("recruit-dialog");
+    function openDialog(post) {
+      clearMessages();
+      editing = post || null;
+      if (!post) {
+        if (rec.banned) { $("page-error").textContent = "Banned players can't post recruiting listings."; return; }
+        const free = rec.my_teams.filter((t) => !t.has_post && !t.full);
+        if (!rec.my_teams.length) { $("page-error").textContent = "You need to own a team to post a recruiting listing. Create one from your dashboard."; return; }
+        if (!free.length) { $("page-error").textContent = "Each of your teams already has a recruiting post up (or a full roster). Edit or close it below."; return; }
+        $("recruit-team").replaceChildren(...free.map((t) => el("option", { value: t.id }, `[${t.tag}] ${t.name}`)));
+        $("rteam-field").hidden = free.length === 1;
+      } else $("rteam-field").hidden = true;
+      $("recruit-title").textContent = post ? `Edit [${post.team_tag}] recruiting post` : "Post a recruiting listing";
+      $("recruit-submit").textContent = post ? "Save" : "Post";
+      $("recruit-help").textContent = post
+        ? "Changes show straight away. Editing doesn't notify free agents again."
+        : `Free agents with a matching role and platform get one notification. The post stays up for ${rec.days} days, or until you mark it filled.`;
+      for (const box of $("role-options").querySelectorAll("input")) box.checked = post ? post.roles.includes(box.value) : false;
+      $("recruit-platform").value = post ? post.platform || "" : "";
+      $("recruit-note").value = post ? post.note : "";
+      $("recruit-error").textContent = "";
+      dialog.showModal();
+    }
+    $("post-recruit").addEventListener("click", () => openDialog(null));
+    $("close-recruit").addEventListener("click", () => dialog.close());
+    $("recruit-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("recruit-error").textContent = "";
+      const roles = [...$("role-options").querySelectorAll("input:checked")].map((b) => b.value);
+      if (!roles.length) { $("recruit-error").textContent = "Pick at least one role you're looking for."; return; }
+      const body = { roles, platform: $("recruit-platform").value, note: $("recruit-note").value };
+      try {
+        if (editing) {
+          await api(`/recruiting/${editing.id}`, { method: "PUT", body });
+          say("Recruiting post saved.");
+        } else {
+          const r = await api("/recruiting", { method: "POST", body: { ...body, teamId: Number($("recruit-team").value) } });
+          say(r.quiet
+            ? "Recruiting post is up. Free agents weren't notified again because your team posted in the last day."
+            : `Recruiting post is up. ${r.notified} matching free agent${r.notified === 1 ? " was" : "s were"} notified.`);
+        }
+        dialog.close();
+        await loadRecruits();
+      } catch (err) { $("recruit-error").textContent = err.message; }
+    });
+
+    (async () => {
+      me = await getMe();
+      renderNav(me);
+      for (const b of $("tabs").querySelectorAll("button")) b.addEventListener("click", () => { clearMessages(); setTab(b.dataset.tab); });
+      setTab(tab);
+      try {
+        await Promise.all([load(), loadRecruits()]);
       } catch (err) { $("page-error").textContent = err.message; return; }
-      for (const [id, options] of [["f-platform", data.platforms], ["f-role", data.play_roles]])
-        $(id).append(...Object.entries(options).map(([v, label]) => el("option", { value: v }, label)));
+      for (const [ids, options] of [[["f-platform", "r-platform", "recruit-platform"], data.platforms], [["f-role", "r-role"], data.play_roles]])
+        for (const id of ids) $(id).append(...Object.entries(options).map(([v, label]) => el("option", { value: v }, label)));
+      $("role-options").append(...Object.entries(data.play_roles).map(([v, label]) =>
+        el("label", { class: "check" }, el("input", { type: "checkbox", class: "tick", value: v }), label)));
       for (const id of ["q", "f-platform", "f-role"]) $(id).addEventListener("input", draw);
+      for (const id of ["rq", "r-platform", "r-role"]) $(id).addEventListener("input", drawRecruits);
+      if (focusPost && tab === "teams") {
+        const card = $(`post-${focusPost}`);
+        if (card) card.scrollIntoView({ block: "center" });
+      }
     })();
   </script>
 </body>
