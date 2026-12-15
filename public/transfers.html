@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Transfers · Crowned Arena</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/img/favicon-192.png">
+  <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+</head>
+<body>
+<body>
+  <header class="site">
+    <a class="brand" href="/"><img src="/img/crowned-arena-logo.png" alt="Crowned Arena" width="616" height="96"></a>
+    <nav></nav>
+  </header>
+  <main>
+    <div class="page-head">
+      <h1>Transfers</h1>
+      <select id="period" aria-label="Time period" style="width:auto"></select>
+    </div>
+    <p class="muted">Who joined and left which team. Moves show up here on their own when players join, leave or are removed, and when teams are made or disbanded. Want a team? Get listed on <a href="/free-agents">Free Agents</a>.</p>
+    <p class="error" id="page-error" role="alert"></p>
+
+    <div class="stats" id="stats" hidden>
+      <div class="stat"><span class="stat-value" id="n-joins">0</span><span class="stat-label">Joins</span></div>
+      <div class="stat"><span class="stat-value" id="n-leaves">0</span><span class="stat-label">Leaves</span></div>
+      <div class="stat"><span class="stat-value" id="n-new">0</span><span class="stat-label">New teams</span></div>
+      <div class="stat"><span class="stat-value" id="n-gone">0</span><span class="stat-label">Teams disbanded</span></div>
+    </div>
+
+    <div class="card transfer-team" id="team-box" hidden></div>
+
+    <div class="tabs" id="tabs" role="tablist">
+      <button class="small secondary" data-tab="all" role="tab" type="button">All moves</button>
+      <button class="small secondary" data-tab="joins" role="tab" type="button">Joins <span class="count"></span></button>
+      <button class="small secondary" data-tab="leaves" role="tab" type="button">Leaves <span class="count"></span></button>
+    </div>
+
+    <div class="card">
+      <div class="filters transfer-filters" id="filters">
+        <label>Search<input id="q" type="search" placeholder="Player or team name" autocomplete="off"></label>
+      </div>
+      <div id="list" aria-live="polite"></div>
+      <p class="muted" id="empty" hidden></p>
+      <div class="pager-row" id="pager" hidden>
+        <button type="button" class="secondary small" id="newer">← Newer</button>
+        <button type="button" class="secondary small" id="older">Older →</button>
+      </div>
+    </div>
+    <p class="muted small">Leaves are tracked from December 2, 2026 on.</p>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const params = new URLSearchParams(location.search);
+    let tab = ["joins", "leaves"].includes(params.get("tab")) ? params.get("tab") : "all";
+    let period = params.get("period") || "30d";
+    let team = Number(params.get("team")) || null;
+    let page = 1;
+    let data = null;
+    $("q").value = params.get("q") || "";
+
+    function setUrl() {
+      const url = new URL(location.href);
+      for (const [k, v, d] of [["tab", tab, "all"], ["period", period, "30d"], ["team", team ? String(team) : "", ""], ["q", $("q").value.trim(), ""]]) {
+        if (v && v !== d) url.searchParams.set(k, v); else url.searchParams.delete(k);
+      }
+      history.replaceState(null, "", url);
+    }
+
+    function dayLabel(ms) {
+      const d = new Date(ms), now = new Date();
+      const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
+      if (days === 0) return "Today";
+      if (days === 1) return "Yesterday";
+      return d.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" });
+    }
+
+    function draw() {
+      document.querySelectorAll("#tabs button").forEach((b) => {
+        const on = b.dataset.tab === tab;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-selected", String(on));
+        const count = b.querySelector(".count");
+        if (count && data) count.textContent = data.counts[b.dataset.tab] ? String(data.counts[b.dataset.tab]) : "";
+      });
+      if (!data) return;
+      $("stats").hidden = false;
+      $("n-joins").textContent = data.counts.joins.toLocaleString();
+      $("n-leaves").textContent = data.counts.leaves.toLocaleString();
+      $("n-new").textContent = data.counts.new_teams.toLocaleString();
+      $("n-gone").textContent = data.counts.disbanded.toLocaleString();
+
+      // One team's moves (from a team page's link).
+      $("team-box").hidden = !team;
+      if (team) {
+        const t = data.team;
+        $("team-box").replaceChildren(
+          t ? el("a", { href: `/team?id=${t.id}`, class: "who" }, picture("team", t.id, t.logo_at, t.tag, 32), el("span", { class: "tag" }, t.tag), el("strong", {}, t.name))
+            : el("strong", {}, "A disbanded team"),
+          el("span", { class: "muted" }, "Showing this team's moves only."),
+          el("button", { type: "button", class: "secondary small", onclick: () => { team = null; page = 1; load(); } }, "Show every team"));
+      }
+
+      // Grouped by day, newest first.
+      const groups = [];
+      for (const m of data.moves) {
+        const label = dayLabel(m.at);
+        if (!groups.length || groups[groups.length - 1].label !== label) groups.push({ label, rows: [] });
+        groups[groups.length - 1].rows.push(m);
+      }
+      $("list").replaceChildren(...groups.flatMap((g) => [
+        el("h3", { class: "move-day" }, g.label),
+        el("ul", { class: "moves" }, ...g.rows.map((m) => moveItem(m, { showDate: false }))),
+      ]));
+      const what = tab === "joins" ? "joins" : tab === "leaves" ? "leaves" : "moves";
+      const when = data.periods.find((p) => p.value === data.period).label.toLowerCase();
+      $("empty").hidden = data.moves.length > 0;
+      $("empty").textContent = data.q ? `No ${what} match "${data.q}" (${when}).` : `No ${what} ${data.period === "all" ? "yet" : `in the ${when.replace(/^last /, "last ")}`}.`;
+      $("pager").hidden = page === 1 && !data.more;
+      $("newer").disabled = page === 1;
+      $("older").disabled = !data.more;
+    }
+
+    let seq = 0;
+    async function load() {
+      setUrl();
+      const qs = new URLSearchParams({ type: tab, period, page: String(page) });
+      if (team) qs.set("team", String(team));
+      const q = $("q").value.trim();
+      if (q.length >= 2) qs.set("q", q);
+      const mine = ++seq;
+      const d = await api(`/transfers?${qs}`);
+      if (mine !== seq) return; // a newer search is on its way
+      data = d;
+      period = d.period;
+      const sel = $("period");
+      if (!sel.options.length) sel.replaceChildren(...d.periods.map((p) => el("option", { value: p.value }, p.label)));
+      sel.value = d.period;
+      draw();
+    }
+
+    const showError = (err) => ($("page-error").textContent = err.message);
+    $("tabs").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-tab]");
+      if (!b) return;
+      tab = b.dataset.tab;
+      page = 1;
+      draw();
+      load().catch(showError);
+    });
+    $("period").addEventListener("change", (e) => { period = e.target.value; page = 1; load().catch(showError); });
+    let typing = null;
+    $("q").addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(() => { page = 1; load().catch(showError); }, 250); });
+    $("newer").addEventListener("click", () => { page = Math.max(1, page - 1); load().catch(showError); });
+    $("older").addEventListener("click", () => { page += 1; load().catch(showError); });
+
+    draw();
+    getMe().then(renderNav).catch(() => renderNav(null));
+    load().catch(showError);
+  </script>
+</body>
+</html>
