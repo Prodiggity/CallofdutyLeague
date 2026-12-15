@@ -996,6 +996,12 @@ ul.list li.cal-item { flex-wrap: nowrap; justify-content: flex-start; align-item
 .playoff-weeks { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
 .playoff-weeks .pw-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; border-bottom: 1px solid var(--border); padding: 4px 0; font-weight: normal; }
 
+/* Tournament days (event page): the Days row on the Overview, one line per day. */
+ul.glance li.days-row { align-items: flex-start; }
+ul.days-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; text-align: right; }
+ul.days-list li { display: block; }
+@media (max-width: 600px) { ul.days-list { text-align: left; } }
+
 /* Dashboard notifications: × clears one, "Clear all" in the card head clears the rest. */
 ul.list li.notif-item { flex-wrap: nowrap; align-items: flex-start; }
 .notif-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }

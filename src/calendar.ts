@@ -1,7 +1,8 @@
 import { Hono } from "hono";
 import { requireUser } from "./auth";
 import { randomToken } from "./crypto";
-import { matchWhere } from "./events";
+import { daysTeamCount, matchWhere } from "./events";
+import { dayOfMatch, dayStarts, tournamentRounds } from "./tournamentdays";
 import type { MatchRow } from "./events";
 import { playWindow } from "./schedule";
 import { SCRIM_MODES } from "./scrims";
@@ -71,12 +72,13 @@ export async function scheduleFor(db: D1Database, userId: number, from: number, 
   type EventInfo = {
     id: number; name: string; kind: "league" | "tournament"; status: string; starts_at: number | null; started_at: number | null;
     created_at: number; playoffs_at: number | null; checkin_minutes: number; team_id: number | null; hosting: number;
+    playoff_format: string; playoff_reset: number; tournament_days: string | null; max_teams: number;
   };
   const [entriesR, hostedR, scrimsR, castsR] = await Promise.all([
     // Events their teams are in. For tournaments with picked players, only if they were picked (same rule as profiles).
     db
       .prepare(
-        `SELECT e.id, e.name, e.kind, e.status, e.starts_at, e.started_at, e.created_at, e.playoffs_at, e.checkin_minutes, et.team_id, 0 AS hosting
+        `SELECT e.id, e.name, e.kind, e.status, e.starts_at, e.started_at, e.created_at, e.playoffs_at, e.checkin_minutes, e.playoff_format, e.playoff_reset, e.tournament_days, e.max_teams, et.team_id, 0 AS hosting
            FROM event_teams et JOIN events e ON e.id = et.event_id
           WHERE (et.team_id IN (SELECT value FROM json_each(?1))
                  AND NOT EXISTS (SELECT 1 FROM event_players x WHERE x.event_id = e.id AND x.team_id = et.team_id))
@@ -87,7 +89,7 @@ export async function scheduleFor(db: D1Database, userId: number, from: number, 
     // Events they run.
     db
       .prepare(
-        `SELECT e.id, e.name, e.kind, e.status, e.starts_at, e.started_at, e.created_at, e.playoffs_at, e.checkin_minutes, NULL AS team_id, 1 AS hosting
+        `SELECT e.id, e.name, e.kind, e.status, e.starts_at, e.started_at, e.created_at, e.playoffs_at, e.checkin_minutes, e.playoff_format, e.playoff_reset, e.tournament_days, e.max_teams, NULL AS team_id, 1 AS hosting
            FROM events e
           WHERE e.starts_at IS NOT NULL
             AND (e.organizer_id = ?1 OR EXISTS (SELECT 1 FROM event_admins a WHERE a.event_id = e.id AND a.user_id = ?1))`,
@@ -127,6 +129,17 @@ export async function scheduleFor(db: D1Database, userId: number, from: number, 
   const entries = entriesR.results;
   const startedIn = new Set<number>();
 
+  // Tournaments over several days: each bracket round's day, and when each day starts.
+  const multiDay = [...new Map([...entries, ...hostedR.results].filter((e) => e.kind === "tournament" && e.tournament_days).map((e) => [e.id, e])).values()];
+  const counts = multiDay.length
+    ? new Map((await db.prepare("SELECT event_id, COUNT(*) AS n FROM event_teams WHERE event_id IN (SELECT value FROM json_each(?)) GROUP BY event_id")
+        .bind(JSON.stringify(multiDay.map((e) => e.id))).all<{ event_id: number; n: number }>()).results.map((r) => [r.event_id, r.n]))
+    : new Map<number, number>();
+  const plans = new Map(multiDay.map((e) => {
+    const rounds = tournamentRounds(e, daysTeamCount(e, counts.get(e.id) ?? 0));
+    return [e.id, { rounds, starts: dayStarts(e, Math.max(1, ...rounds.map((r) => r.day))) }];
+  }));
+
   // Event starts and tournament check-in.
   for (const e of [...entries, ...hostedR.results]) {
     if (e.starts_at === null) continue;
@@ -144,6 +157,23 @@ export async function scheduleFor(db: D1Database, userId: number, from: number, 
       detail: e.status === "registration" ? `${e.name} · sign-ups open` : e.name,
       team,
     });
+    // Day 2 onwards of a tournament over several days.
+    const plan = plans.get(e.id);
+    if (plan)
+      plan.starts.forEach((start, i) => {
+        if (i === 0 || start === null) return;
+        const rounds = plan.rounds.filter((r) => r.day === i + 1).map((r) => r.label).join(", ");
+        items.push({
+          id: `event-${e.id}-day${i + 1}`,
+          kind: e.hosting ? "hosting" : "event_start",
+          title: `Tournament Day ${i + 1}${e.hosting ? " (you're running it)" : ""}: ${e.name}`,
+          start,
+          end: start + 4 * HOUR,
+          link: `/event?id=${e.id}`,
+          detail: `${e.name} · Day ${i + 1}${rounds ? `: ${rounds}` : ""}`,
+          team,
+        });
+      });
     if (e.kind === "tournament" && e.checkin_minutes > 0 && !e.hosting) {
       items.push({
         id: `checkin-${e.id}`,
@@ -165,7 +195,7 @@ export async function scheduleFor(db: D1Database, userId: number, from: number, 
     const matches = (
       await db
         .prepare(
-          `SELECT m.id, m.event_id, m.round, m.week, m.stage, m.label, m.ready_at, m.sched_at, m.status, m.score1, m.score2, m.winner_id,
+          `SELECT m.id, m.event_id, m.round, m.week, m.stage, m.label, m.pkey, m.ready_at, m.sched_at, m.status, m.score1, m.score2, m.winner_id,
                   m.team1_id, m.team2_id, m.forfeit_team_id, json_extract(j.value, '$[1]') AS my_team,
                   COALESCE(s1.username, t1.name) AS team1, COALESCE(s2.username, t2.name) AS team2
              FROM json_each(?1) j
@@ -175,7 +205,7 @@ export async function scheduleFor(db: D1Database, userId: number, from: number, 
             WHERE m.is_bye = 0`,
         )
         .bind(JSON.stringify(pairs))
-        .all<{ id: number; event_id: number; round: number; week: number | null; stage: MatchRow["stage"]; label: string | null; ready_at: number | null;
+        .all<{ id: number; event_id: number; round: number; week: number | null; stage: MatchRow["stage"]; label: string | null; pkey: string | null; ready_at: number | null;
           sched_at: number | null; status: string; score1: number | null; score2: number | null; winner_id: number | null; team1_id: number | null; team2_id: number | null;
           forfeit_team_id: number | null; my_team: number; team1: string | null; team2: string | null }>()
     ).results;
@@ -197,6 +227,12 @@ export async function scheduleFor(db: D1Database, userId: number, from: number, 
       if (e.kind === "league") {
         const w = playWindow(e, { stage: m.stage, week: m.week, round: m.round, ready_at: m.ready_at });
         if (w) items.push({ ...base, id: `match-${m.id}`, kind: "needs_time", title: `vs ${opp} (agree a time)`, start: w.start, end: w.end });
+      } else if (m.ready_at === null && plans.has(e.id)) {
+        // Tournaments over several days: a match waiting for its day.
+        const plan = plans.get(e.id)!;
+        const day = dayOfMatch(plan.rounds, m);
+        const start = day ? plan.starts[day - 1] : null;
+        if (day && start) items.push({ ...base, id: `match-${m.id}`, kind: "match", title: `vs ${opp} (Day ${day})`, start, end: start + HOUR });
       } else if (m.ready_at !== null) {
         items.push({ ...base, id: `match-${m.id}`, kind: "match_ready", title: `vs ${opp} (ready to play)`, start: m.ready_at, end: m.ready_at + HOUR });
       }

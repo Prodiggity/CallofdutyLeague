@@ -55,20 +55,29 @@ function parseWeeks(json: string | null | undefined): Record<string, number> {
   }
 }
 
+/** A round of a bracket plan: its matches that are really played, the rounds feeding it, and its depth. */
+export interface PlanRound {
+  key: string;
+  label: string;
+  bracket: "W" | "L" | "GF";
+  matches: number;
+  /** The real rounds (not bye-only) whose results decide who plays in this round. */
+  feeds: string[];
+  /** One round after the rounds that feed it (the grand final reset shares the grand final's). */
+  depth: number;
+}
+
 /**
- * The playoff rounds in order, with the week each is played in. Rounds made only of byes are left
- * out (nobody plays them). Stored weeks that break the order (a round before a round feeding it)
- * are moved up to the earliest week allowed.
+ * The rounds of a bracket plan in order. Rounds made only of byes are left out (nobody plays them),
+ * and feeds skip over them to the real rounds behind them. Used for league playoff weeks and for
+ * tournament days (tournamentdays.ts).
  */
-export function playoffRounds(e: PlayoffSettings & { playoff_weeks?: string | null }, override?: Record<string, number>): PlayoffRound[] {
-  const plan = shape(e);
-  if (!plan) return [];
+export function planRounds(plan: PlanMatch[]): PlanRound[] {
   const sim: PMatch[] = plan.map((p, i) => ({
     id: i, pkey: p.pkey, team1_id: "team" in p.a ? p.a.team : null, team2_id: "team" in p.b ? p.b.team : null,
     team1_src: srcToText(p.a), team2_src: srcToText(p.b), winner_id: null, is_bye: 0, status: "pending", round: i,
   }));
   resolvePlayoffs(sim); // byes that are known from the start
-  const stored = override ?? parseWeeks(e.playoff_weeks);
   const order: string[] = [];
   const info = new Map<string, { label: string; bracket: PlanMatch["bracket"]; played: number; feeds: Set<string> }>();
   plan.forEach((p, i) => {
@@ -84,32 +93,44 @@ export function playoffRounds(e: PlayoffSettings & { playoff_weeks?: string | nu
       if (from) r.feeds.add(roundKey(from));
     }
   });
-  const def = new Map<string, number>(); // default week; 0 for rounds made only of byes
-  const week = new Map<string, number>();
-  const out: PlayoffRound[] = [];
+  const def = new Map<string, number>(); // depth; for rounds made only of byes, the depth of what feeds them
+  const out: PlanRound[] = [];
   for (const key of order) {
     const r = info.get(key)!;
     const feeds = [...r.feeds];
     const minDef = Math.max(0, ...feeds.map((f) => def.get(f) ?? 0));
-    const minWeek = Math.max(0, ...feeds.map((f) => week.get(f) ?? 0));
     if (!r.played) {
       def.set(key, minDef);
-      week.set(key, minWeek);
       continue;
     }
-    // The grand final reset is played the same week as the grand final.
+    // The grand final reset is played with the grand final.
     const d = key === "GF2" ? Math.max(1, minDef) : minDef + 1;
-    const want = Number(stored[key]);
-    const w = Number.isInteger(want) && want >= 1 && want <= MAX_PLAYOFF_WEEKS ? Math.max(want, minWeek, 1) : Math.max(d, minWeek, 1);
     def.set(key, d);
-    week.set(key, w);
-    // Feeds shown to the host skip over bye-only rounds to the real rounds behind them.
     const realFeeds = new Set<string>();
     const walk = (f: string) => (info.get(f)!.played ? realFeeds.add(f) : info.get(f)!.feeds.forEach(walk));
     feeds.forEach(walk);
-    out.push({ key, label: r.label, bracket: r.bracket, matches: r.played, feeds: [...realFeeds], default_week: d, week: w });
+    out.push({ key, label: r.label, bracket: r.bracket, matches: r.played, feeds: [...realFeeds], depth: d });
   }
   return out;
+}
+
+/**
+ * The playoff rounds in order, with the week each is played in. Rounds made only of byes are left
+ * out (nobody plays them). Stored weeks that break the order (a round before a round feeding it)
+ * are moved up to the earliest week allowed.
+ */
+export function playoffRounds(e: PlayoffSettings & { playoff_weeks?: string | null }, override?: Record<string, number>): PlayoffRound[] {
+  const plan = shape(e);
+  if (!plan) return [];
+  const stored = override ?? parseWeeks(e.playoff_weeks);
+  const week = new Map<string, number>();
+  return planRounds(plan).map((r) => {
+    const minWeek = Math.max(0, ...r.feeds.map((f) => week.get(f) ?? 0));
+    const want = Number(stored[r.key]);
+    const w = Number.isInteger(want) && want >= 1 && want <= MAX_PLAYOFF_WEEKS ? Math.max(want, minWeek, 1) : Math.max(r.depth, minWeek, 1);
+    week.set(r.key, w);
+    return { key: r.key, label: r.label, bracket: r.bracket, matches: r.matches, feeds: r.feeds, default_week: r.depth, week: w };
+  });
 }
 
 /** Checks weeks a host picked. Returns an error message, or null if they're fine. */

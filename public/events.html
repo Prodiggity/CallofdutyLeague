@@ -179,6 +179,15 @@
             </select>
             <p class="muted small" id="checkin-help"></p>
           </div>
+          <div class="field" id="days-field" hidden>
+            <label>Days</label>
+            <label class="check"><input type="checkbox" name="multi_day" value="1" id="multi_day"> Play over several days</label>
+            <div class="row" id="per-day-row" hidden style="margin-top:6px;align-items:center">
+              <label for="per_day" style="margin:0">Rounds per day</label>
+              <input id="per_day" name="per_day" type="number" min="1" max="20" value="2" style="width:90px;flex:0 0 90px">
+            </div>
+            <p class="muted small" id="days-help"></p>
+          </div>
           <div class="field">
             <label>Age</label>
             <label class="check"><input type="checkbox" name="adults_only" value="1"> 18+ only</label>
@@ -598,6 +607,13 @@
         : !$("starts_at").value
         ? "Check-in needs a start time above. It closes at the start time."
         : `Entries check in on the tournament page between ${$("checkin_minutes").value} minutes before the start and the start. When you start the tournament, entries that didn't check in are dropped before the seeds are drawn.`;
+      // Tournaments: optionally over several days, a number of rounds each day.
+      $("days-field").hidden = league;
+      $("per-day-row").hidden = !$("multi_day").checked;
+      const per = Math.max(1, Number($("per_day").value) || 1);
+      $("days-help").textContent = !$("multi_day").checked
+        ? "Off: the whole bracket is played on the start day."
+        : `Rounds 1${per > 1 ? `–${per}` : ""} on Day 1, the next ${per === 1 ? "round" : `${per} rounds`} on Day 2, and so on. Day 1 is the start date above; each day after starts 24 hours later. After creating, you can move single rounds and change each day's date and time in Host tools > Tournament days.`;
       // Best of 1: one mode. Best of 3: one mode or all 3. Best of 5 and 7: always all 3.
       const long = Number($("best_of").value) >= 5;
       const all = $("game_mode").querySelector("[data-multi]");
@@ -720,6 +736,7 @@
       else if (f.series_id) body.series_id = Number(f.series_id);
       if (!league) body.team_size = Number(f.team_size);
       if (!league) body.checkin_minutes = Number(f.checkin_minutes);
+      if (!league && f.multi_day === "1") body.tournament_days = { per_day: Number(f.per_day) };
       if (!league) {
         if (!f.game_mode) throw new Error("Choose the game mode.");
         body.game_mode = f.game_mode;

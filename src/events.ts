@@ -13,6 +13,7 @@ import { dependents, doubleElimination, finalMatch, resolvePlayoffs, singleElimi
 import type { PMatch, PlanMatch, SeedInfo } from "./playoffs";
 import { checkPlayoffWeeks, playoffRounds, playoffStart, weekOfMatch } from "./playoffweeks";
 import type { PlayoffRound } from "./playoffweeks";
+import { checkDays, dayOfMatch, dayStarts, daysSummary, parseDays, tournamentRounds } from "./tournamentdays";
 import { GAME_MODES } from "./rules";
 import { vetoSummary } from "./veto";
 import { listAnnouncements } from "./announcements";
@@ -97,6 +98,8 @@ export interface EventRow {
   /** League playoffs: the playoff week of each bracket round (JSON, see playoffweeks.ts), and when playoff week 1 starts (set when the bracket is drawn). */
   playoff_weeks: string | null;
   playoffs_at: number | null;
+  /** Tournaments played over several days: the day of each bracket round (JSON, see tournamentdays.ts). Null = one day. */
+  tournament_days: string | null;
 }
 
 export interface MatchRow {
@@ -577,6 +580,16 @@ events.post("/events", requireUser, async (c) => {
   const checkinMinutes = kind === "tournament" ? Number(body.checkin_minutes ?? 0) : 0;
   if (!CHECKIN_WINDOWS.includes(checkinMinutes)) return fail(c, 400, "Pick a check-in window.");
   if (checkinMinutes && !startsAt) return fail(c, 400, "Check-in needs a start time: it opens before the tournament starts. Add a start time or turn check-in off.");
+  // Tournaments: optionally played over several days, a number of rounds per day (host tools can place rounds by hand).
+  let tourneyDays: string | null = null;
+  if (kind === "tournament" && body.tournament_days && typeof body.tournament_days === "object") {
+    const cfg = checkDays(
+      { kind, playoff_format: tourneyFormat, playoff_reset: tourneyReset, starts_at: startsAt, started_at: null },
+      Math.min(maxTeams, 64), { per_day: (body.tournament_days as Record<string, unknown>).per_day },
+    );
+    if (typeof cfg === "string") return fail(c, 400, cfg);
+    tourneyDays = JSON.stringify(cfg);
+  }
   // Leagues: points table (default for new leagues) or wins only, and whether seeding minors give bonus points.
   let scoring: "wins" | "points" = "wins";
   let minorBonus = 0;
@@ -608,8 +621,8 @@ events.post("/events", requireUser, async (c) => {
   const row = await c.env.DB.prepare(
     `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
                          groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode, checkin_minutes, series_id, series_season, parent_event_id, league_teams_only,
-                         scoring, minor_bonus, minor_seeding, round_robins, signup_approval, casters_allowed, adults_only)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+                         scoring, minor_bonus, minor_seeding, round_robins, signup_approval, casters_allowed, adults_only, tournament_days)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
     .bind(
       kind, name, game, description, maxTeams, bestOf, startsAt, user.id, Date.now(),
@@ -617,7 +630,7 @@ events.post("/events", requireUser, async (c) => {
       league?.reset ?? tourneyReset, finalBestOf, teamSize, gameMode, checkinMinutes,
       inSeries?.id ?? null, inSeries?.season ?? null,
       parent?.id ?? null, parent && (minorSeeding || (body.league_teams_only !== false && body.league_teams_only !== 0)) ? 1 : 0,
-      scoring, minorBonus, minorSeeding ? 1 : 0, league?.robins ?? 1, signupApproval, castersAllowed, adultsOnly,
+      scoring, minorBonus, minorSeeding ? 1 : 0, league?.robins ?? 1, signupApproval, castersAllowed, adultsOnly, tourneyDays,
     )
     .first<{ id: number }>();
   if (minorSeeding && parent) {
@@ -654,6 +667,8 @@ events.get("/events/:id", async (c) => {
   const event = await getEvent(c, idParam(c, "id"));
   if (!event) return fail(c, 404, "Event not found.");
   const db = c.env.DB;
+  // Tournaments over several days: matches whose day has started become ready (the cron does this every minute too).
+  if (event.kind === "tournament" && event.tournament_days && event.status === "in_progress") await markReady(db, event);
 
   // The viewer's teams, plus their hidden 1v1 entry if they have one.
   const memberOf = user
@@ -762,6 +777,8 @@ events.get("/events/:id", async (c) => {
       event.kind === "league" && event.playoff_format !== "none"
         ? { start: playoffStart(event, lastLeagueWeek(matches)), rounds: playoffRounds(event) }
         : null,
+    // Tournaments: the day each bracket round is played on, and when each day starts.
+    tournament_days: event.kind === "tournament" ? daysSummary(event, daysTeamCount(event, teams.length)) : null,
     server_now: Date.now(),
     event_admins: admins.results,
     // The host's announcements, newest first (the Announcements tab).
@@ -1202,6 +1219,46 @@ events.post("/events/:id/playoff-weeks", requireUser, async (c) => {
   return c.json({ ok: true });
 });
 
+/**
+ * How many entries a tournament's day plan is worked out for: the entries in the bracket once it
+ * has started; before that the sign-ups so far, or the most allowed (up to 64) while fewer than 2.
+ */
+export function daysTeamCount(event: { status: string; max_teams: number }, signedUp: number) {
+  if (event.status !== "registration" || signedUp >= 2) return Math.max(2, signedUp);
+  return Math.max(2, Math.min(event.max_teams || 2, 64));
+}
+
+async function countEntries(db: D1Database, eventId: number) {
+  return (await db.prepare("SELECT COUNT(*) AS n FROM event_teams WHERE event_id = ?").bind(eventId).first<{ n: number }>())?.n ?? 0;
+}
+
+// Tournaments over several days (Host tools > Tournament days). body: { on: false } turns days off
+// (the whole bracket is one day again); otherwise { per_day, rounds: { key: day }, starts: { day: ms } }.
+// A round can't be on an earlier day than a round that feeds it. Works before and during the
+// tournament; matches already ready stay ready.
+events.post("/events/:id/tournament-days", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!(await canManage(c, user, event))) return fail(c, 403, "Only the host or an event admin can change this.");
+  if (event.kind !== "tournament") return fail(c, 400, "Only tournaments are played over days.");
+  if (event.status === "completed") return fail(c, 409, "This event is finished.");
+  const body = await readJson(c);
+  const db = c.env.DB;
+  if (body.on === false || body.on === 0 || body.on === "0") {
+    await db.prepare("UPDATE events SET tournament_days = NULL WHERE id = ?").bind(event.id).run();
+    if (event.status === "in_progress") await markReady(db, { ...event, tournament_days: null });
+    return c.json({ ok: true });
+  }
+  const cfg = checkDays(event, daysTeamCount(event, await countEntries(db, event.id)), body);
+  if (typeof cfg === "string") return fail(c, 400, cfg);
+  const json = JSON.stringify(cfg);
+  await db.prepare("UPDATE events SET tournament_days = ? WHERE id = ?").bind(json, event.id).run();
+  // A round moved to a day that has already started becomes ready now.
+  if (event.status === "in_progress") await markReady(db, { ...event, tournament_days: json });
+  return c.json({ ok: true });
+});
+
 type MatchInsert = Partial<Omit<MatchRow, "id" | "event_id">> & Pick<MatchRow, "round" | "slot">;
 
 /** One INSERT for any number of matches (the rows travel as a single JSON value). */
@@ -1317,7 +1374,7 @@ events.post("/events/:id/start", requireUser, async (c) => {
   ]);
   if (event.kind === "tournament" && event.playoff_format === "double")
     await insertPlayoffPlan(db, event.id, doubleElimination(seeded, [], !!event.playoff_reset)).run();
-  await markReady(db, { ...event, status: "in_progress" });
+  await markReady(db, { ...event, status: "in_progress", started_at: now });
   await eventAlert(
     db, "news_start", event.id,
     `**${event.name}** has started with ${seeded.length} ${event.kind === "tournament" && event.team_size === 1 ? "players" : "teams"}${checked?.drop.length ? ` (${checked.drop.length} dropped for not checking in)` : ""}. ${event.kind === "league" ? "The schedule is up." : "The bracket is up."}`,
@@ -2076,14 +2133,36 @@ async function resultAlerts(db: D1Database, event: EventRow, matchId: number) {
 export async function markReady(db: D1Database, event: EventRow) {
   if (event.status !== "in_progress") return;
   const now = Date.now();
+  // Tournaments over several days: a match on a later day waits until its day starts (Day 1 never waits).
+  const waiting: number[] = [];
+  let dayOf: ((m: Pick<MatchRow, "stage" | "pkey" | "round">) => number | null) | null = null;
+  const cfg = event.kind === "tournament" ? parseDays(event.tournament_days) : null;
+  if (cfg) {
+    const rounds = tournamentRounds(event, await countEntries(db, event.id), cfg);
+    const starts = dayStarts(event, Math.max(1, ...rounds.map((x) => x.day)), cfg);
+    dayOf = (m) => dayOfMatch(rounds, m);
+    const due = await db
+      .prepare(
+        `SELECT id, stage, pkey, round FROM matches WHERE event_id = ? AND status = 'pending' AND is_bye = 0
+            AND team1_id IS NOT NULL AND team2_id IS NOT NULL AND ready_at IS NULL`,
+      )
+      .bind(event.id)
+      .all<Pick<MatchRow, "id" | "stage" | "pkey" | "round">>();
+    for (const m of due.results) {
+      const d = dayOf(m);
+      const start = d && d > 1 ? starts[d - 1] : null;
+      if (start !== null && start > now) waiting.push(m.id);
+    }
+  }
   const r = await db
     .prepare(
       `UPDATE matches SET ready_at = ?1 WHERE event_id = ?2 AND status = 'pending' AND is_bye = 0
           AND team1_id IS NOT NULL AND team2_id IS NOT NULL AND ready_at IS NULL
-       RETURNING id, team1_id, team2_id, round, stage, label, week`,
+          AND id NOT IN (SELECT value FROM json_each(?3))
+       RETURNING id, team1_id, team2_id, round, stage, label, week, pkey`,
     )
-    .bind(now, event.id)
-    .all<Pick<MatchRow, "id" | "team1_id" | "team2_id" | "round" | "stage" | "label" | "week">>();
+    .bind(now, event.id, JSON.stringify(waiting))
+    .all<Pick<MatchRow, "id" | "team1_id" | "team2_id" | "round" | "stage" | "label" | "week" | "pkey">>();
   if (event.kind !== "tournament" || !r.results.length) return;
   const names = await db
     .prepare(
@@ -2094,7 +2173,7 @@ export async function markReady(db: D1Database, event: EventRow) {
     .all<{ id: number; name: string }>();
   const nameOf = (id: number | null) => names.results.find((t) => t.id === id)?.name ?? "your opponent";
   const readyText = (m: (typeof r.results)[number], teamId: number) =>
-    `Your next match in ${event.name} is ready: ${nameOf(teamId)} vs ${nameOf(teamId === m.team1_id ? m.team2_id : m.team1_id)} (${matchWhere(event.kind, m)}). Join now. After 10 minutes the other side can report a no-show.`;
+    `Your next match in ${event.name} is ready: ${nameOf(teamId)} vs ${nameOf(teamId === m.team1_id ? m.team2_id : m.team1_id)} (${matchWhere(event.kind, m)}${dayOf && dayOf(m) ? `, Day ${dayOf(m)}` : ""}). Join now. After 10 minutes the other side can report a no-show.`;
   await db.batch(
     r.results.flatMap((m) =>
       [m.team1_id!, m.team2_id!].flatMap((teamId) => [
@@ -2111,4 +2190,20 @@ export async function markReady(db: D1Database, event: EventRow) {
       ]),
     ),
   );
+}
+
+/**
+ * Every minute (cron): tournaments played over several days, where a match is waiting for its day
+ * to start. Once the day starts its matches become ready and the players get the ready notification.
+ */
+export async function tournamentDaysTick(env: AppEnv["Bindings"]) {
+  const db = env.DB;
+  const rows = await db
+    .prepare(
+      `SELECT * FROM events e WHERE e.kind = 'tournament' AND e.status = 'in_progress' AND e.tournament_days IS NOT NULL
+          AND EXISTS (SELECT 1 FROM matches m WHERE m.event_id = e.id AND m.status = 'pending' AND m.is_bye = 0
+                        AND m.team1_id IS NOT NULL AND m.team2_id IS NOT NULL AND m.ready_at IS NULL)`,
+    )
+    .all<EventRow>();
+  for (const e of rows.results) await markReady(db, e).catch((err) => console.error("tournament days", e.id, err?.stack ?? err));
 }

@@ -338,7 +338,12 @@
           parts.push(opens > nowMs()
             ? el("p", { class: "muted small" }, "Get in the lobby now. If the other side hasn't shown, a no-show can be reported at ", el("strong", {}, when(opens)), " (", countdown(opens), ").")
             : el("p", { class: "muted small" }, "Tournaments are played on the day. Get in the lobby now: the 10-minute wait is over, so either side can report a no-show."));
-        } else parts.push(el("p", { class: "muted" }, "Both teams aren't known yet."));
+        } else if (t.day && m.team1_id && m.team2_id) {
+          // Tournaments over several days: the match waits for its day.
+          parts.push(el("p", {}, `This match is on Day ${t.day.day}`, t.day.start ? [", which starts ", el("strong", {}, when(t.day.start)), " (", countdown(t.day.start), ")"] : "", "."),
+            el("p", { class: "muted small" }, "It becomes ready when the day starts, and everyone playing gets a notification then."));
+        } else parts.push(el("p", { class: "muted" }, "Both teams aren't known yet." + (t.day ? ` This match is on Day ${t.day.day}${t.day.start ? `, ${when(t.day.start)}` : ""}.` : "")));
+        if (t.day && m.ready_at && m.status !== "completed") parts.splice(1, 0, el("p", { class: "muted small" }, `Day ${t.day.day} of the tournament.`));
         parts.push(el("p", { class: "muted small" }, `Times are shown in your time zone${tz ? ` (${tz})` : ""}.`));
         box.replaceChildren(...parts);
         renderNoShow();
