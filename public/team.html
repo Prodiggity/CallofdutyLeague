@@ -75,6 +75,7 @@
         <h2>Past members</h2>
         <ul class="list" id="past"></ul>
         <p class="muted" id="no-past" hidden>No one has left the team yet.</p>
+        <p class="small"><a id="team-moves" href="/transfers">Every join and leave on the Transfers page &rarr;</a></p>
       </div>
       <div class="card" id="leave-card" hidden>
         <button class="danger" id="leave" type="button">Leave team</button>
@@ -209,6 +210,7 @@
   <script src="/app.js"></script>
   <script>
     const teamId = new URLSearchParams(location.search).get("id");
+    document.getElementById("team-moves").href = `/transfers?team=${encodeURIComponent(teamId || "")}&period=all`;
     const $ = (id) => document.getElementById(id);
     const pageError = $("page-error");
     const pageNotice = $("page-notice");
