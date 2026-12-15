@@ -1,3 +1,4 @@
+import { listedSql } from "./visibility";
 import { Hono } from "hono";
 import { placements } from "./profiles";
 import { listMoves } from "./transfers";
@@ -216,19 +217,19 @@ rankings.get("/home", async (c) => {
       .prepare(
         `SELECT (SELECT COUNT(*) FROM users) AS players,
                 (SELECT COUNT(*) FROM teams WHERE solo_user_id IS NULL) AS teams,
-                (SELECT COUNT(*) FROM events WHERE status != 'completed') AS active_events,
+                (SELECT COUNT(*) FROM events WHERE status != 'completed' AND visibility = 'public') AS active_events,
                 (SELECT COUNT(*) FROM matches WHERE status = 'completed' AND is_bye = 0) AS matches_played`,
       )
       .first<{ players: number; teams: number; active_events: number; matches_played: number }>(),
     db
       .prepare(
-        `SELECT ${eventCols} FROM events e WHERE e.status = 'registration'
+        `SELECT ${eventCols} FROM events e WHERE e.status = 'registration' AND ${listedSql("e")}
           ORDER BY partner DESC, e.starts_at IS NULL, e.starts_at, e.created_at DESC LIMIT 8`,
       )
       .all(),
     db
       .prepare(
-        `SELECT ${eventCols}, e.phase FROM events e WHERE e.status = 'in_progress'
+        `SELECT ${eventCols}, e.phase FROM events e WHERE e.status = 'in_progress' AND ${listedSql("e")}
           ORDER BY partner DESC, COALESCE(e.started_at, e.created_at) DESC LIMIT 8`,
       )
       .all(),
@@ -241,7 +242,7 @@ rankings.get("/home", async (c) => {
            FROM matches m JOIN events e ON e.id = m.event_id
            JOIN teams t1 ON t1.id = m.team1_id LEFT JOIN users u1 ON u1.id = t1.solo_user_id
            JOIN teams t2 ON t2.id = m.team2_id LEFT JOIN users u2 ON u2.id = t2.solo_user_id
-          WHERE m.status = 'completed' AND m.is_bye = 0
+          WHERE m.status = 'completed' AND m.is_bye = 0 AND ${listedSql("e")}
           ORDER BY m.updated_at DESC LIMIT 10`,
       )
       .all(),
@@ -252,7 +253,7 @@ rankings.get("/home", async (c) => {
                 (SELECT MAX(updated_at) FROM matches WHERE event_id = e.id) AS finished_at
            FROM events e
            JOIN teams ct ON ct.id = e.champion_id LEFT JOIN users cu ON cu.id = ct.solo_user_id
-          WHERE e.status = 'completed'
+          WHERE e.status = 'completed' AND ${listedSql("e")}
           ORDER BY finished_at DESC LIMIT 6`,
       )
       .all(),
@@ -305,7 +306,7 @@ rankings.get("/search", async (c) => {
                 e.logo_at, e.series_id, (SELECT logo_at FROM series WHERE id = e.series_id) AS series_logo_at,
                 (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count
            FROM events e
-          WHERE e.name LIKE ?1 ESCAPE '\\'
+          WHERE e.name LIKE ?1 ESCAPE '\\' AND ${listedSql("e")}
           ORDER BY CASE e.status WHEN 'registration' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END, e.created_at DESC LIMIT ${PER_KIND}`,
       )
       .bind(like)

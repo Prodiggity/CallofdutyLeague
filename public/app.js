@@ -447,6 +447,12 @@ function adultsBadge() {
   return el("span", { class: "badge adults", title: "18+ only: every player must be 18 or over" }, "18+");
 }
 
+/** "Private" badge: the event is left out of public lists (only people with the link find it). */
+function privateBadge(e) {
+  const when = e && e.public_at ? ` until ${formatDateTime(e.public_at)}` : "";
+  return el("span", { class: "badge private", title: `Private${when}: not shown in the Leagues and Tournaments lists, open to anyone with the link` }, "🔒 Private");
+}
+
 const EVENT_STATUS = { registration: "Sign-ups open", in_progress: "In progress", completed: "Finished" };
 const EVENT_KIND = { league: "League", tournament: "Tournament" };
 

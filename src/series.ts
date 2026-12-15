@@ -119,13 +119,13 @@ series.get("/series", async (c) => {
   const kind = c.req.query("kind");
   const rows = await c.env.DB.prepare(
     `SELECT s.id, s.kind, s.name, s.host_id, s.logo_at, u.username AS host, u.is_partner AS partner, s.created_at,
-            (SELECT COUNT(*) FROM events e WHERE e.series_id = s.id) AS season_count,
+            (SELECT COUNT(*) FROM events e WHERE e.series_id = s.id AND e.visibility = 'public') AS season_count,
             le.id AS latest_event_id, le.series_season AS latest_season, le.status AS latest_status,
             le.starts_at AS latest_starts_at, le.logo_at AS latest_logo_at,
             (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = le.id) AS latest_team_count, le.max_teams AS latest_max_teams
        FROM series s
        JOIN users u ON u.id = s.host_id
-       LEFT JOIN events le ON le.id = (SELECT id FROM events WHERE series_id = s.id ORDER BY series_season DESC LIMIT 1)
+       LEFT JOIN events le ON le.id = (SELECT id FROM events WHERE series_id = s.id AND visibility = 'public' ORDER BY series_season DESC LIMIT 1)
       WHERE ?1 IS NULL OR s.kind = ?1
       ORDER BY u.is_partner DESC, -- partnered hosts' series first
                CASE le.status WHEN 'registration' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END, s.name COLLATE NOCASE
@@ -148,17 +148,17 @@ series.get("/series/:id", async (c) => {
     db
       .prepare(
         `SELECT e.id, e.name, e.series_season AS season, e.status, e.logo_at, e.starts_at, e.started_at, e.created_at, e.max_teams,
-                e.best_of, e.groups, e.weeks, e.scoring, e.minor_bonus, e.round_robins, e.signup_approval, e.casters_allowed, e.adults_only, e.playoff_format, e.team_size, e.game_mode, e.checkin_minutes,
+                e.best_of, e.groups, e.weeks, e.scoring, e.minor_bonus, e.round_robins, e.signup_approval, e.casters_allowed, e.adults_only, e.playoff_format, e.team_size, e.game_mode, e.checkin_minutes, e.visibility, e.public_at,
                 (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
                 e.champion_id, COALESCE(cu.username, ct.name) AS champion_name, ct.tag AS champion_tag, ct.logo_at AS champion_logo_at,
                 ct.solo_user_id AS champion_solo_id
            FROM events e
            LEFT JOIN teams ct ON ct.id = e.champion_id
            LEFT JOIN users cu ON cu.id = ct.solo_user_id
-          WHERE e.series_id = ?
+          WHERE e.series_id = ?1 AND (?2 = 1 OR e.visibility = 'public')
           ORDER BY e.series_season DESC`,
       )
-      .bind(s.id)
+      .bind(s.id, canManageSeries(user, s) ? 1 : 0)
       .all<{ id: number; season: number; status: string; team_count: number }>(),
     db
       .prepare("SELECT et.event_id, et.team_id FROM event_teams et JOIN events e ON e.id = et.event_id WHERE e.series_id = ?")
@@ -289,11 +289,11 @@ series.post("/series/:id/seasons", requireUser, async (c) => {
     .prepare(
       `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
                            groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of,
-                           team_size, game_mode, checkin_minutes, discord_webhook, discord_routes, series_id, series_season, scoring, minor_bonus, round_robins, signup_approval, casters_allowed, adults_only, playoff_weeks, tournament_days)
+                           team_size, game_mode, checkin_minutes, discord_webhook, discord_routes, series_id, series_season, scoring, minor_bonus, round_robins, signup_approval, casters_allowed, adults_only, playoff_weeks, tournament_days, visibility)
        SELECT kind, ?, game, description, ?, best_of, ?, ?, ?,
               groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of,
               team_size, game_mode, checkin_minutes, discord_webhook, discord_routes, series_id, ?, scoring, minor_bonus, round_robins, signup_approval, casters_allowed, adults_only, playoff_weeks,
-              json_remove(tournament_days, '$.starts')
+              json_remove(tournament_days, '$.starts'), visibility
          FROM events WHERE id = ?
        RETURNING id`,
     )
@@ -317,13 +317,14 @@ series.post("/series/:id/seasons", requireUser, async (c) => {
 });
 
 /** For an event page: its series and the other seasons, for the season switcher. */
-export async function seriesInfo(db: D1Database, event: { series_id: number | null; series_season: number | null }) {
+export async function seriesInfo(db: D1Database, event: { id: number; series_id: number | null; series_season: number | null }) {
   if (!event.series_id) return null;
   const s = await db.prepare("SELECT id, name, host_id, logo_at FROM series WHERE id = ?").bind(event.series_id).first<{ id: number; name: string; logo_at: number | null }>();
   if (!s) return null;
   const seasons = await db
-    .prepare("SELECT id AS event_id, series_season AS season, status FROM events WHERE series_id = ? ORDER BY series_season DESC")
-    .bind(s.id)
+    // Private seasons stay out of the season switcher (except the one being viewed).
+    .prepare("SELECT id AS event_id, series_season AS season, status FROM events WHERE series_id = ? AND (visibility = 'public' OR id = ?) ORDER BY series_season DESC")
+    .bind(s.id, event.id)
     .all<{ event_id: number; season: number; status: string }>();
   return { id: s.id, name: s.name, logo_at: s.logo_at, season: event.series_season, seasons: seasons.results };
 }

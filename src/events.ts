@@ -1,4 +1,5 @@
 import { can } from "./perms";
+import { checkVisibility, seenBySql, seesAllEvents } from "./visibility";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { isAdult } from "./age";
@@ -70,6 +71,9 @@ export interface EventRow {
   casters_allowed: number;
   /** "18+ only": every player who plays (league active roster, tournament picks) must be 18 or over. */
   adults_only: number;
+  /** 'public' or 'private' (left out of public lists), and when a private event goes public by itself. */
+  visibility: string;
+  public_at: number | null;
   description: string;
   max_teams: number;
   best_of: number;
@@ -470,7 +474,7 @@ events.get("/events", async (c) => {
   const rows = await c.env.DB.prepare(
     `SELECT e.id, e.kind, e.name, e.game, e.max_teams, e.best_of, e.starts_at, e.status, e.created_at,
             e.groups, e.weeks, e.round_robins, e.signup_approval, e.casters_allowed, e.adults_only, e.playoff_format, e.team_size, e.game_mode, u.username AS organizer,
-            u.is_partner AS partner, e.series_id, e.series_season, sr.name AS series_name,
+            e.visibility, e.public_at, u.is_partner AS partner, e.series_id, e.series_season, sr.name AS series_name,
             e.parent_event_id, pe.name AS parent_name, e.logo_at, sr.logo_at AS series_logo_at,
             (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
             COALESCE(cu.username, ct.name) AS champion_name, ct.tag AS champion_tag
@@ -480,13 +484,15 @@ events.get("/events", async (c) => {
        LEFT JOIN users cu ON cu.id = ct.solo_user_id
        LEFT JOIN series sr ON sr.id = e.series_id
        LEFT JOIN events pe ON pe.id = e.parent_event_id
-      WHERE ?1 IS NULL OR e.organizer_id = ?1
+      WHERE (?1 IS NULL OR e.organizer_id = ?1)
+        -- Private events only show to their host, event admins, players in them and event-managing staff.
+        AND (?2 = 1 OR ${seenBySql("e", "?3")})
       ORDER BY CASE e.status WHEN 'registration' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END,
                u.is_partner DESC, -- partnered hosts' events first in each tab
                COALESCE(e.starts_at, e.created_at) DESC
       LIMIT 200`,
   )
-    .bind(hostName ? (host?.id ?? -1) : null)
+    .bind(hostName ? (host?.id ?? -1) : null, seesAllEvents(user) ? 1 : 0, user?.id ?? -1)
     .all<{ partner: number }>();
   return c.json({ events: rows.results.map((e) => ({ ...e, partner: !!e.partner })),
     host: hostName ? (host ? { username: host.username, partner: !!host.is_partner } : null) : undefined, can_create: { league: canCreate(user, "league"), tournament: canCreate(user, "tournament") }, limits: LIMITS, best_of_options: BEST_OF, default_best_of: DEFAULT_BEST_OF, final_best_of_options: FINAL_BEST_OF,
@@ -599,6 +605,9 @@ events.post("/events", requireUser, async (c) => {
   const castersAllowed = body.casters_allowed === true || body.casters_allowed === 1 || body.casters_allowed === "1" ? 1 : 0;
   // "18+ only" (leagues and tournaments). A minor of an 18+ league is always 18+ too.
   const adultsOnly = parent?.adults_only || body.adults_only === true || body.adults_only === 1 || body.adults_only === "1" ? 1 : 0;
+  // Public (default) or private, with an optional time it goes public by itself (see src/visibility.ts).
+  const vis = checkVisibility(body);
+  if (typeof vis === "string") return fail(c, 400, vis);
   if (kind === "league") {
     scoring = String(body.scoring ?? "points") === "wins" ? "wins" : "points";
     minorBonus = scoring === "points" && body.minor_bonus !== false && body.minor_bonus !== 0 && body.minor_bonus !== "0" ? 1 : 0;
@@ -621,8 +630,8 @@ events.post("/events", requireUser, async (c) => {
   const row = await c.env.DB.prepare(
     `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
                          groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode, checkin_minutes, series_id, series_season, parent_event_id, league_teams_only,
-                         scoring, minor_bonus, minor_seeding, round_robins, signup_approval, casters_allowed, adults_only, tournament_days)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+                         scoring, minor_bonus, minor_seeding, round_robins, signup_approval, casters_allowed, adults_only, tournament_days, visibility, public_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
     .bind(
       kind, name, game, description, maxTeams, bestOf, startsAt, user.id, Date.now(),
@@ -630,7 +639,7 @@ events.post("/events", requireUser, async (c) => {
       league?.reset ?? tourneyReset, finalBestOf, teamSize, gameMode, checkinMinutes,
       inSeries?.id ?? null, inSeries?.season ?? null,
       parent?.id ?? null, parent && (minorSeeding || (body.league_teams_only !== false && body.league_teams_only !== 0)) ? 1 : 0,
-      scoring, minorBonus, minorSeeding ? 1 : 0, league?.robins ?? 1, signupApproval, castersAllowed, adultsOnly, tourneyDays,
+      scoring, minorBonus, minorSeeding ? 1 : 0, league?.robins ?? 1, signupApproval, castersAllowed, adultsOnly, tourneyDays, vis.visibility, vis.public_at,
     )
     .first<{ id: number }>();
   if (minorSeeding && parent) {
@@ -1174,6 +1183,19 @@ events.post("/events/:id/adults-only", requireUser, async (c) => {
   }
   await db.prepare("UPDATE events SET adults_only = ? WHERE id = ?").bind(on, event.id).run();
   return c.json({ ok: true, adults_only: !!on });
+});
+
+// The host makes the event public or private (any time), optionally with a time it goes public by itself.
+// Private events are left out of the public lists but still open from their link (src/visibility.ts).
+events.post("/events/:id/visibility", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!(await canManage(c, user, event))) return fail(c, 403, "Only the host or an event admin can change this.");
+  const vis = checkVisibility(await readJson(c));
+  if (typeof vis === "string") return fail(c, 400, vis);
+  await c.env.DB.prepare("UPDATE events SET visibility = ?, public_at = ? WHERE id = ?").bind(vis.visibility, vis.public_at, event.id).run();
+  return c.json({ ok: true, ...vis });
 });
 
 // The host turns "Casters allowed" on or off (any time before the event is finished). Turning it off
