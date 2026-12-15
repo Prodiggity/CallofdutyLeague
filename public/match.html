@@ -19,7 +19,10 @@
     <p><a href="/leagues" id="back">&larr; Back to the event</a></p>
     <div class="page-head">
       <h1 id="title">Match</h1>
-      <button type="button" class="secondary small" onclick="showRules()">CDL Rules</button>
+      <div class="row">
+        <span id="share-slot"></span>
+        <button type="button" class="secondary small" onclick="showRules()">CDL Rules</button>
+      </div>
     </div>
     <p class="muted" id="sub"></p>
     <p class="error" id="page-error" role="alert"></p>
@@ -105,6 +108,7 @@
   <script src="/app.js"></script>
   <script src="/casts.js"></script>
   <script src="/match-stats.js"></script>
+  <script src="/share-card.js"></script>
   <script>
     const matchId = new URLSearchParams(location.search).get("id");
     const $ = (id) => document.getElementById(id);
@@ -885,6 +889,9 @@
           event.kind === "tournament" ? `${event.team_size}v${event.team_size}` : null, `hosted by ${event.organizer}`,
           m.sched_at ? `playing ${when(m.sched_at)}` : null].filter(Boolean).join(" · "));
       renderScoreboard();
+      // Finished matches: a result card to download or post in Discord.
+      $("share-slot").replaceChildren(m.status === "completed" && !m.is_bye && m.team1_id && m.team2_id
+        ? shareCardButton({ kind: "match", path: `/cards/match/${m.id}`, ref: String(m.id), file: `crowned-arena-match-${m.id}` }, "Share result", "small") : "");
       renderBanner();
       renderTime();
       renderAB();
