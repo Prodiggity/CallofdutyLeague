@@ -187,6 +187,7 @@ function renderNav(me) {
   if (focusKey) [...nav.querySelectorAll("a, button")].find((x) =>
     (x.closest(".nav-drop")?.dataset.menu || "") + "|" + (x.getAttribute("href") || x.textContent) === focusKey)?.focus();
   sponsorBar();
+  matchBar();
   siteFooter();
 }
 
@@ -291,10 +292,56 @@ function siteFooter() {
 }
 
 /**
+ * A bar under the top menu whose row of items slides from right to left: each item appears once, the row
+ * slides left until the last item leaves the bar, then comes back in from the right-hand edge. Distances
+ * are measured so the speed is the same on any screen. Pauses on hover or keyboard focus; people who turn
+ * off animations get a still row they can swipe or scroll instead. Used by the sponsor and match bars.
+ */
+function scrollingBar({ className, label, title, titleHref, items, speed = 60 }) {
+  const track = el("div", { class: "scroll-track" }, ...items);
+  const viewport = el("div", { class: "scroll-viewport" }, track);
+  let lastSize = "";
+  const fit = () => {
+    const view = viewport.clientWidth;
+    const width = track.scrollWidth;
+    if (!view || !width || `${view}x${width}` === lastSize) return;
+    lastSize = `${view}x${width}`;
+    const seconds = (view + width) / speed;
+    track.style.setProperty("--scroll-from", `${view}px`);
+    track.style.setProperty("--scroll-to", `${-width}px`);
+    track.style.setProperty("--scroll-speed", `${seconds}s`);
+    // Start with the items already showing from the left, not an empty bar.
+    track.style.animationDelay = `${-view / speed}s`;
+    track.style.animationName = "none";
+    void track.offsetWidth; // restart the animation with the new distances
+    track.style.animationName = "";
+  };
+  if (typeof ResizeObserver === "function") new ResizeObserver(fit).observe(track);
+  window.addEventListener("resize", fit);
+  // Pictures load after the bar is drawn and change its width; measure again as each one arrives.
+  track.querySelectorAll("img").forEach((img) => img.addEventListener("load", fit));
+  const bar = el("aside", { class: `scroll-bar ${className}`, "aria-label": label },
+    titleHref ? el("a", { class: "scroll-bar-title", href: titleHref }, title) : el("span", { class: "scroll-bar-title" }, title),
+    viewport);
+  return { bar, fit };
+}
+
+/** Puts a bar under the top menu, below the bars already there (sponsors first, then matches). */
+function placeUnderMenu(bar, order) {
+  bar.dataset.order = String(order);
+  const header = document.querySelector("header.site");
+  const bars = [...document.querySelectorAll("aside.scroll-bar[data-order]")];
+  const before = bars.find((b) => Number(b.dataset.order) > order);
+  if (before) before.before(bar);
+  else if (bars.length) bars[bars.length - 1].after(bar);
+  else if (header) header.after(bar);
+  else document.body.prepend(bar);
+}
+
+/**
  * The scrolling sponsor bar under the top menu on every page (except those in NO_SPONSOR_BAR; the Sponsors page lists
  * them all). It draws from the same list admins edit on the Sponsors page, so a new sponsor shows up
- * here on its own. Hidden when there are no sponsors. Pauses on hover or keyboard focus; people who
- * turn off animations get a still row they can swipe or scroll instead.
+ * here on its own. Hidden when there are no sponsors.
  */
 let sponsorBarStarted = false;
 /** Pages without the bar: the Sponsors page (it lists them all), the Admin page and players' own pages and profiles. */
@@ -307,37 +354,67 @@ async function sponsorBar() {
   if (!list.length) return;
   const item = (s) => el("a", { class: "sponsor-chip", href: s.url, target: "_blank", rel: "noopener sponsored", title: s.name },
     s.logo_at ? el("img", { src: `/api/images/sponsor/${s.id}?v=${s.logo_at}`, alt: s.name, loading: "lazy" }) : el("span", {}, s.name));
-  // Each logo appears once: the row slides left until the last logo leaves the bar, then comes back
-  // in from the right-hand edge. Distances are measured so the speed is the same on any screen.
-  const track = el("div", { class: "sponsor-track" }, ...list.map(item));
-  const viewport = el("div", { class: "sponsor-viewport" }, track);
-  const PX_PER_SECOND = 60;
-  let lastSize = "";
-  const fit = () => {
-    const view = viewport.clientWidth;
-    const width = track.scrollWidth;
-    if (!view || !width || `${view}x${width}` === lastSize) return;
-    lastSize = `${view}x${width}`;
-    const seconds = (view + width) / PX_PER_SECOND;
-    track.style.setProperty("--sponsor-from", `${view}px`);
-    track.style.setProperty("--sponsor-to", `${-width}px`);
-    track.style.setProperty("--sponsor-speed", `${seconds}s`);
-    // Start with the logos already showing from the left, not an empty bar.
-    track.style.animationDelay = `${-view / PX_PER_SECOND}s`;
-    track.style.animationName = "none";
-    void track.offsetWidth; // restart the animation with the new distances
-    track.style.animationName = "";
+  const { bar, fit } = scrollingBar({ className: "sponsor-bar", label: "Our sponsors", title: "Sponsors", titleHref: "/sponsors", items: list.map(item) });
+  placeUnderMenu(bar, 1);
+  fit();
+}
+
+/**
+ * This week's matches: a scrolling bar under the sponsor bar with every league and tournament match of the
+ * week (Monday to Sunday, in the viewer's own time zone), grouped by league / tournament with its logo and
+ * name before its matches. Finished matches show the score, upcoming ones their time; each links to its
+ * match page. Only the current week is ever shown, so last week's matches drop off when a new week starts.
+ * Hidden when there are none. Private events never show (src/ticker.ts).
+ */
+let matchBarStarted = false;
+/** Pages without the match bar: the Admin page and players' own pages and profiles (same as the sponsor bar). */
+const NO_MATCH_BAR = ["/admin", "/player", "/dashboard", "/settings"];
+/** Monday 00:00 of this week and of next week, in the viewer's time zone. */
+function thisWeek(now = new Date()) {
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  const end = new Date(start);
+  end.setDate(end.getDate() + 7);
+  return { from: start.getTime(), to: end.getTime() };
+}
+async function matchBar() {
+  if (matchBarStarted || NO_MATCH_BAR.includes(location.pathname)) return;
+  matchBarStarted = true;
+  const { from, to } = thisWeek();
+  let events = [];
+  try { events = (await api(`/match-ticker?from=${from}&to=${to}`)).events || []; } catch { return; }
+  if (!events.length) return;
+  const now = Date.now();
+  const team = (t, win) => el("span", { class: `match-chip-team${win ? " win" : ""}`, title: t.name }, t.tag || t.name);
+  const when = (m) => {
+    if (m.status === "completed") return m.forfeit ? "Final · forfeit" : "Final";
+    if (!m.scheduled) return "Up now";
+    if (m.at <= now) return "Score to come";
+    const d = new Date(m.at);
+    const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(new Date(now).setHours(0, 0, 0, 0))) / 86400000);
+    const day = days === 0 ? "Today" : days === 1 ? "Tomorrow" : d.toLocaleDateString(undefined, { weekday: "short" });
+    return `${day} ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
   };
-  if (typeof ResizeObserver === "function") new ResizeObserver(fit).observe(track);
-  window.addEventListener("resize", fit);
-  // Logos load after the bar is drawn and change its width; measure again as each one arrives.
-  track.querySelectorAll("img").forEach((img) => img.addEventListener("load", fit));
-  const bar = el("aside", { class: "sponsor-bar", "aria-label": "Our sponsors" },
-    el("a", { class: "sponsor-bar-title", href: "/sponsors" }, "Sponsors"),
-    viewport);
-  // Right under the top menu.
-  const header = document.querySelector("header.site");
-  if (header) header.after(bar); else document.body.prepend(bar);
+  const chip = (m) => {
+    const done = m.status === "completed" && m.score1 !== null && m.score2 !== null;
+    return el("a", {
+      class: `match-chip${done ? " done" : ""}`, href: `/match?id=${m.id}`,
+      title: `${m.team1.name} vs ${m.team2.name} · ${m.where}`,
+    },
+    el("span", { class: "match-chip-meta" }, el("span", {}, m.where), el("span", { class: "match-chip-when" }, when(m))),
+    el("span", { class: "match-chip-line" },
+      team(m.team1, m.winner === 1),
+      done ? el("span", { class: "match-chip-score" }, `${m.score1}-${m.score2}`) : el("span", { class: "match-chip-vs" }, "vs"),
+      team(m.team2, m.winner === 2)));
+  };
+  // Each league / tournament: its logo and name, then its matches.
+  const items = events.flatMap((e) => [
+    el("a", { class: "match-bar-event", href: `/event?id=${e.id}`, title: `${e.name} (${EVENT_KIND[e.kind] || "Event"})` },
+      eventLogo(e, 32), el("span", {}, e.name)),
+    ...e.matches.map(chip),
+  ]);
+  const { bar, fit } = scrollingBar({ className: "match-bar", label: "This week's matches", title: "This week", items, speed: 50 });
+  placeUnderMenu(bar, 2);
   fit();
 }
 

@@ -631,34 +631,58 @@ a.result-link:hover strong { color: var(--accent); }
 .bot-invite p { margin: 0 0 8px; }
 
 /* ---- Sponsors: scrolling bar under the top menu, and the Sponsors page ---- */
-.sponsor-bar { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--border); background: var(--panel);
+/* Scrolling bars under the top menu (sponsors, this week's matches): scrollingBar() in app.js. */
+.scroll-bar { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--border); background: var(--panel);
   padding: 10px 0 10px 16px; }
-.sponsor-bar-title { flex: 0 0 auto; color: var(--muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em;
+.scroll-bar-title { flex: 0 0 auto; color: var(--muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em;
   text-decoration: none; font-weight: 600; }
-.sponsor-bar-title:hover { color: var(--text); }
-.sponsor-viewport { flex: 1 1 auto; overflow: hidden; min-width: 0;
+a.scroll-bar-title:hover { color: var(--text); }
+.scroll-viewport { flex: 1 1 auto; overflow: hidden; min-width: 0;
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 40px, #000 calc(100% - 40px), transparent);
   mask-image: linear-gradient(90deg, transparent, #000 40px, #000 calc(100% - 40px), transparent); }
-.sponsor-track { display: flex; gap: 14px; width: max-content; animation: sponsor-scroll var(--sponsor-speed, 40s) linear infinite; }
+.scroll-track { display: flex; align-items: center; gap: 14px; width: max-content; animation: bar-scroll var(--scroll-speed, 40s) linear infinite; }
 /* Until the bar is measured, keep it still. */
-.sponsor-track:not([style*="--sponsor-from"]) { animation: none; }
-.sponsor-bar:hover .sponsor-track, .sponsor-bar:focus-within .sponsor-track { animation-play-state: paused; }
-@keyframes sponsor-scroll { from { transform: translateX(var(--sponsor-from, 100%)); } to { transform: translateX(var(--sponsor-to, -100%)); } }
+.scroll-track:not([style*="--scroll-from"]) { animation: none; }
+.scroll-bar:hover .scroll-track, .scroll-bar:focus-within .scroll-track { animation-play-state: paused; }
+@keyframes bar-scroll { from { transform: translateX(var(--scroll-from, 100%)); } to { transform: translateX(var(--scroll-to, -100%)); } }
 .sponsor-chip { display: inline-flex; align-items: center; justify-content: center; height: 56px; min-width: 96px; padding: 6px 14px;
   border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border); color: var(--text); text-decoration: none;
   font-weight: 600; white-space: nowrap; }
 .sponsor-chip:hover, .sponsor-chip:focus-visible { border-color: var(--accent); }
 .sponsor-chip img { max-height: 44px; max-width: 160px; object-fit: contain; display: block; }
+
+/* This week's matches. */
+.match-bar { padding-top: 8px; padding-bottom: 8px; }
+.match-bar .scroll-track { gap: 10px; }
+.match-bar-event { display: inline-flex; align-items: center; gap: 8px; padding: 0 6px 0 18px; margin-left: 6px; border-left: 2px solid var(--accent);
+  color: var(--accent); font-weight: 700; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; text-decoration: none;
+  white-space: nowrap; height: 48px; }
+.scroll-track > .match-bar-event:first-child { margin-left: 0; padding-left: 0; border-left: 0; }
+.match-bar-event:hover, .match-bar-event:focus-visible { color: var(--text); }
+.match-chip { display: inline-flex; flex-direction: column; justify-content: center; gap: 3px; height: 48px; min-width: 150px; padding: 4px 12px;
+  border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border); color: var(--text); text-decoration: none; white-space: nowrap; }
+.match-chip:hover, .match-chip:focus-visible { border-color: var(--accent); }
+.match-chip-meta { display: flex; justify-content: space-between; gap: 12px; font-size: 0.7rem; color: var(--muted); }
+.match-chip-when { color: var(--accent); font-weight: 600; }
+.match-chip.done .match-chip-when { color: var(--muted); }
+.match-chip-line { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.match-chip.done .match-chip-team { color: var(--muted); }
+.match-chip.done .match-chip-team.win { color: var(--text); }
+.match-chip-score { font-variant-numeric: tabular-nums; color: var(--accent); }
+.match-chip-vs { color: var(--muted); font-size: 0.8rem; font-weight: 400; }
+
 @media (max-width: 560px) {
-  .sponsor-bar { flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 0; }
-  .sponsor-bar-title { padding-left: 16px; }
+  .scroll-bar { flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 0; }
+  .scroll-bar-title { padding-left: 16px; }
   .sponsor-chip { height: 48px; min-width: 80px; }
   .sponsor-chip img { max-height: 36px; max-width: 120px; }
+  .match-chip { height: 44px; min-width: 130px; }
+  .match-bar-event { height: 44px; font-size: 0.75rem; }
 }
 /* Animations turned off: a still row to swipe or scroll. */
 @media (prefers-reduced-motion: reduce) {
-  .sponsor-track { animation: none; }
-  .sponsor-viewport { overflow-x: auto; -webkit-mask-image: none; mask-image: none; }
+  .scroll-track { animation: none; }
+  .scroll-viewport { overflow-x: auto; -webkit-mask-image: none; mask-image: none; }
 }
 
 .sponsor-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
