@@ -1377,7 +1377,7 @@
     });
 
     document.getElementById("upload-event-logo").addEventListener("click", () =>
-      act(() => pickAndUpload(`/events/${encodeURIComponent(eventId)}/logo`)));
+      act(() => pickAndUpload(`/events/${encodeURIComponent(eventId)}/logo`, EVENT_LOGO)));
     document.getElementById("remove-event-logo").addEventListener("click", () => {
       if (confirm("Remove this event's logo?")) act(() => api(`/events/${encodeURIComponent(eventId)}/logo`, { method: "DELETE" }));
     });

@@ -1068,10 +1068,12 @@ button.notif-clear:hover, button.notif-clear:focus-visible { color: var(--danger
 .dir-card:hover { border-color: var(--muted); transform: translateY(-2px); }
 .dir-card.partner { border-color: rgba(242, 169, 0, .45); }
 .dir-card.partner:hover { border-color: var(--accent); }
-.dir-banner { position: relative; display: flex; align-items: center; justify-content: center; height: 170px; padding-top: 22px; overflow: hidden; text-decoration: none;
+/* 16:9 picture area: a wide 3:1 banner logo fills the full width, a square logo sits big in the middle. */
+.dir-banner { position: relative; display: flex; align-items: center; justify-content: center; aspect-ratio: 16 / 9; padding: 14px; overflow: hidden; text-decoration: none;
   background: radial-gradient(circle at 50% 120%, rgba(242, 169, 0, .22), transparent 60%), linear-gradient(135deg, #1d232c, #0d0f12); border-bottom: 1px solid var(--border); }
 .dir-banner-bg { position: absolute; inset: -20%; width: 140%; height: 140%; object-fit: cover; filter: blur(28px) saturate(1.3); opacity: .45; }
-.dir-banner-logo { position: relative; width: 124px; height: 124px; object-fit: cover; border-radius: 16px; box-shadow: 0 10px 30px rgba(0, 0, 0, .55); }
+.dir-banner-logo { position: relative; display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; border-radius: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, .55); }
+.dir-banner-logo.wide { position: relative; width: calc(100% + 28px); max-width: none; margin: 0 -14px; border-radius: 0; }
 .dir-banner-initials { position: relative; font-size: 3.4rem; font-weight: 900; letter-spacing: 0.04em; color: var(--accent); text-shadow: 0 4px 20px rgba(0, 0, 0, .6); }
 .dir-status { position: absolute; top: 12px; left: 12px; font-size: 0.78rem; font-weight: 800; padding: 4px 10px; border-radius: 6px; }
 .dir-status.open { background: var(--accent); color: var(--accent-ink); }
@@ -1115,8 +1117,6 @@ button.notif-clear:hover, button.notif-clear:focus-visible { color: var(--danger
 @media (max-width: 560px) {
   .dir-title-row h1 { font-size: 1.6rem; }
   .dir-grid { grid-template-columns: 1fr; gap: 16px; }
-  .dir-banner { height: 150px; }
-  .dir-banner-logo { width: 104px; height: 104px; }
 }
 @media (prefers-reduced-motion: reduce) { .dir-card, .dir-card:hover { transition: none; transform: none; } }
 

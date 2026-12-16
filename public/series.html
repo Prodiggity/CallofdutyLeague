@@ -326,7 +326,7 @@
     document.getElementById("upload-series-logo").addEventListener("click", async () => {
       pageError.textContent = "";
       try {
-        if (await pickAndUpload(`/series/${data.series.id}/logo`)) { notice.textContent = "Series logo updated."; await render(); }
+        if (await pickAndUpload(`/series/${data.series.id}/logo`, EVENT_LOGO)) { notice.textContent = "Series logo updated."; await render(); }
       } catch (err) { pageError.textContent = err.message; }
     });
     document.getElementById("remove-series-logo").addEventListener("click", async () => {

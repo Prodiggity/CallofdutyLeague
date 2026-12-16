@@ -559,12 +559,11 @@ function seriesLogo(s, size = 40) {
   return picture("series", s.id, null, initials || s.name, size);
 }
 
-/** Lets the user pick a picture, shrinks it to a 256x256 square in the browser, and uploads it. */
 const IMAGE_TYPES = "image/png,image/jpeg,image/webp,image/gif";
 
 /**
  * Crops a picture file to a square and shrinks it to 256x256 (WebP, or JPEG where WebP isn't supported).
- * With { fit: true } (sponsor logos, home banners) the whole picture is kept at its own shape, at most
+ * With { fit: true } (sponsor logos, home banners, event logos) the whole picture is kept at its own shape, at most
  * maxWidth x maxHeight (480x240 unless given). Big pictures are saved at lower quality to stay under the upload limit.
  */
 async function shrinkImage(file, { fit = false, maxWidth = 480, maxHeight = 240 } = {}) {
@@ -599,14 +598,21 @@ async function uploadImage(path, blob) {
   if (!res.ok) throw new Error(data.error || "Upload failed.");
 }
 
-function pickAndUpload(path) {
+/**
+ * League, tournament and series logos keep their own shape (a wide 3:1 banner stays wide) so the
+ * Leagues / Tournaments cards can show them big. Small round spots elsewhere crop them to the middle.
+ */
+const EVENT_LOGO = { fit: true, maxWidth: 1200, maxHeight: 600 };
+
+/** Pick a picture, shrink it (a 256x256 square, or as `options` say for shrinkImage) and upload it. */
+function pickAndUpload(path, options) {
   return new Promise((resolve, reject) => {
     const input = el("input", { type: "file", accept: IMAGE_TYPES });
     input.addEventListener("change", async () => {
       const file = input.files && input.files[0];
       if (!file) return resolve(false);
       try {
-        await uploadImage(path, await shrinkImage(file));
+        await uploadImage(path, await shrinkImage(file, options));
         resolve(true);
       } catch (err) {
         reject(err);
