@@ -6,7 +6,8 @@ import type { AppEnv } from "./types";
 import { fail } from "./util";
 import { sponsorListRefresh } from "./sitediscord";
 
-// Profile pictures, team logos, league/tournament/series logos, sponsor logos and home page banners. The browser shrinks pictures to 256x256 before uploading,
+// Profile pictures, team logos, league/tournament/series logos, sponsor logos and home page banners. The browser shrinks pictures (to 256x256, or at
+// their own shape up to a set size for event/series logos, sponsors and banners) before uploading,
 // so they're small enough to keep in the database (no extra storage service to set up).
 export const images = new Hono<AppEnv>();
 

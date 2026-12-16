@@ -110,7 +110,7 @@
               <button type="button" class="small secondary" id="pick-event-logo">Choose logo</button>
               <button type="button" class="small secondary" id="clear-event-logo" hidden>Remove</button>
             </div>
-            <p class="muted small" id="event-logo-help">Shown on the event page and wherever it's listed. You can change it later in Host tools.</p>
+            <p class="muted small" id="event-logo-help">Shown big on the event's card and on the event page. Wide banners (like 1500x500) and square logos both work. You can change it later in Host tools.</p>
           </div>
           <div class="field">
             <label for="starts_at">Start date and time (optional)</label>
@@ -337,14 +337,21 @@
     }
     const STATUS_CLASS = { registration: "open", in_progress: "live", completed: "done" };
 
-    /** The big picture at the top of a card: the logo on a blurred copy of itself, or the initials. */
+    /** The big picture at the top of a card: the logo, as big as it fits, on a blurred copy of itself, or the initials. */
     function banner(href, src, name, status, statusText, badges) {
       const initials = String(name || "").split(/\s+/).map((w) => w.replace(/[^A-Za-z0-9]/g, "")[0] || "").join("").slice(0, 2).toUpperCase() || "?";
       return el("a", { class: "dir-banner", href, tabindex: "-1", "aria-hidden": "true" },
         src ? el("img", { class: "dir-banner-bg", src, alt: "", loading: "lazy" }) : null,
-        src ? el("img", { class: "dir-banner-logo", src, alt: "", loading: "lazy" }) : el("span", { class: "dir-banner-initials" }, initials),
+        src ? bannerLogo(src) : el("span", { class: "dir-banner-initials" }, initials),
         statusText ? el("span", { class: `dir-status ${STATUS_CLASS[status] || "none"}` }, statusText) : null,
         badges.length ? el("span", { class: "dir-badges" }, ...badges) : null);
+    }
+    /** The logo at its own shape. Wide ones (banners) run edge to edge; squarer ones sit in the middle. */
+    function bannerLogo(src) {
+      const img = el("img", { class: "dir-banner-logo", src, alt: "", loading: "lazy" });
+      const shape = () => { if (img.naturalWidth >= img.naturalHeight * 1.7) img.classList.add("wide"); };
+      if (img.complete && img.naturalWidth) shape(); else img.addEventListener("load", shape, { once: true });
+      return img;
     }
     function eventLogoSrc(e) {
       if (e.logo_at) return `/api/images/event/${e.id}?v=${e.logo_at}`;
@@ -718,7 +725,7 @@
         const file = input.files && input.files[0];
         if (!file) return;
         const box = document.querySelector("#create-event .error");
-        try { eventLogoBlob = await shrinkImage(file); if (box) box.textContent = ""; } catch (err) { if (box) box.textContent = err.message; }
+        try { eventLogoBlob = await shrinkImage(file, EVENT_LOGO); if (box) box.textContent = ""; } catch (err) { if (box) box.textContent = err.message; }
         drawEventLogo();
       });
       input.click();
