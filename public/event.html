@@ -78,6 +78,16 @@
         <label class="check" id="approval-toggle" hidden><input type="checkbox" id="approval-check"> Sign-ups need host approval</label>
         <p class="pending-note" id="pending-alert" hidden></p>
         <label class="check" id="adults-toggle" hidden><input type="checkbox" id="adults-check"> 18+ only <span class="muted small">(every player must be 18 or over; can't be turned on while a signed-up team doesn't meet it)</span></label>
+        <div id="visibility-tools">
+          <label class="check"><input type="checkbox" id="private-check"> Private <span class="muted small">(not shown in the Leagues and Tournaments lists, home page or search; anyone with the link can still open it and sign up)</span></label>
+          <div class="row" id="public-at-tools" hidden style="align-items:center;margin:4px 0 8px">
+            <label for="public-at-input" class="small" style="margin:0">Make public on</label>
+            <input id="public-at-input" type="datetime-local" style="width:auto">
+            <button type="button" class="small secondary" id="public-at-save">Save</button>
+            <button type="button" class="small secondary" id="copy-link">Copy link</button>
+          </div>
+          <p class="muted small" id="public-at-note" hidden></p>
+        </div>
         <label class="check" id="casters-toggle" hidden><input type="checkbox" id="casters-check"> Casters allowed <span class="muted small">(teams can request a caster for their matches, and casters accept)</span></label>
         <div class="row">
           <button id="start" type="button" hidden>Close sign-ups and start</button>
@@ -1104,7 +1114,7 @@
       }
       const statusClass = { registration: "pill open", in_progress: "pill live", completed: "pill" }[event.status];
       document.getElementById("event-logo").replaceChildren(eventLogo({ ...event, series_id: sr ? sr.id : event.series_id }, 64));
-      document.getElementById("title").replaceChildren(event.name, event.partner ? partnerBadge() : "", event.adults_only ? adultsBadge() : "", el("span", { class: statusClass }, EVENT_STATUS[event.status]));
+      document.getElementById("title").replaceChildren(event.name, event.partner ? partnerBadge() : "", event.visibility === "private" ? privateBadge(event) : "", event.adults_only ? adultsBadge() : "", el("span", { class: statusClass }, EVENT_STATUS[event.status]));
       const leagueBits = event.kind === "league" ? [
         event.groups > 1 ? `${event.groups} groups` : null,
         event.round_robins > 1 ? `teams play each other ${event.round_robins === 2 ? "twice" : `${event.round_robins} times`}` : null,
@@ -1178,6 +1188,7 @@
       document.getElementById("adults-toggle").hidden = event.status !== "registration";
       document.getElementById("adults-check").checked = !!event.adults_only;
       document.getElementById("casters-toggle").hidden = event.status === "completed";
+      renderVisibility();
       document.getElementById("casters-check").checked = !!event.casters_allowed;
       renderHostCheckin();
       renderPlayoffWeeksCard();
@@ -1387,6 +1398,41 @@
       btn.disabled = false;
     });
 
+    // Public / private (Host tools).
+    function renderVisibility() {
+      const ev = data.event;
+      const priv = ev.visibility === "private";
+      document.getElementById("private-check").checked = priv;
+      document.getElementById("public-at-tools").hidden = !priv;
+      document.getElementById("public-at-input").value = ev.public_at ? toLocalInput(ev.public_at) : "";
+      const note = document.getElementById("public-at-note");
+      note.hidden = !priv;
+      note.textContent = ev.public_at
+        ? `Goes public automatically on ${formatDateTime(ev.public_at)}. Clear the date and Save to keep it private.`
+        : "Stays private until you switch it off. Share the link with the teams you want.";
+    }
+    async function saveVisibility(priv, publicAt) {
+      const r = await api(`/events/${encodeURIComponent(eventId)}/visibility`, { method: "POST", body: { visibility: priv ? "private" : "public", public_at: publicAt } });
+      data.event.visibility = r.visibility;
+      data.event.public_at = r.public_at;
+      return r;
+    }
+    document.getElementById("private-check").addEventListener("change", (e) =>
+      act(async () => {
+        try { await saveVisibility(e.target.checked, null); } catch (ex) { e.target.checked = !e.target.checked; throw ex; }
+        alertBox(e.target.checked ? "This event is now private: it's hidden from the lists, and anyone with the link can still open it." : "This event is public again and shows in the lists.");
+      }));
+    document.getElementById("public-at-save").addEventListener("click", () =>
+      act(async () => {
+        const v = document.getElementById("public-at-input").value;
+        const r = await saveVisibility(true, v ? new Date(v).getTime() : null);
+        alertBox(r.public_at ? `Saved. This event goes public on ${formatDateTime(r.public_at)}.` : "Saved. This event stays private until you switch it off.");
+      }));
+    document.getElementById("copy-link").addEventListener("click", async () => {
+      const url = `${location.origin}/event?id=${encodeURIComponent(eventId)}`;
+      try { await navigator.clipboard.writeText(url); alertBox("Link copied. Anyone with it can open this event."); }
+      catch { alertBox(`Share this link: ${url}`); }
+    });
     document.getElementById("casters-check").addEventListener("change", (e) =>
       act(async () => {
         await api(`/events/${encodeURIComponent(eventId)}/casters-allowed`, { method: "POST", body: { on: e.target.checked } });

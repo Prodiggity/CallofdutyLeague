@@ -1,3 +1,4 @@
+import { publishDue } from "./visibility";
 import { Hono } from "hono";
 import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
@@ -195,6 +196,8 @@ export default {
         await expireNoShows(env).catch((e) => console.error("cron", e?.stack ?? e));
         // Tournaments over several days: matches whose day has started become ready (src/tournamentdays.ts).
         await tournamentDaysTick(env).catch((e) => console.error("tournament days", e?.stack ?? e));
+        // Private leagues/tournaments whose go-public time has come become public (src/visibility.ts).
+        await publishDue(env.DB).catch((e) => console.error("visibility", e?.stack ?? e));
         // Tournament check-in alerts (open, 5 minutes left, closed), then send waiting Discord alerts.
         await checkinTick(env).catch((e) => console.error("checkin", e?.stack ?? e));
         // 8s: failed ready checks, unanswered score reports, stale matches and queue pops.

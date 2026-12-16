@@ -194,6 +194,15 @@
             <p class="muted small" id="adults-help">Every player must be 18 or over, using the date of birth on their account. In a league that's everyone on a team's active roster (starters and subs), and teams in the league can't add anyone under 18 to it later. Players with no date of birth on file can't play. You can change this later in Host tools, until sign-ups close.</p>
           </div>
           <div class="field">
+            <label>Visibility</label>
+            <label class="check"><input type="checkbox" name="private" value="1" id="private"> Private</label>
+            <div id="public-at-row" hidden style="margin-top:6px">
+              <label for="public_at" class="small" style="margin:0">Make public on <span class="muted">(optional)</span></label>
+              <input id="public_at" name="public_at" type="datetime-local">
+            </div>
+            <p class="muted small" id="private-help">Private events don't show in the Leagues and Tournaments lists, on the home page or in search. Anyone you send the link to can still open it and sign up. Pick a date to make it public automatically, or switch it to public later in Host tools.</p>
+          </div>
+          <div class="field">
             <label>Casting</label>
             <label class="check"><input type="checkbox" name="casters_allowed" value="1"> Casters allowed</label>
             <p class="muted small">Each team's owner, captain or coach can "Request a caster" for their match once it has a date and time. It shows on the Watch page and the first caster with the 🎙 Caster badge to accept casts it. When off, only you and your event admins can request a caster. You can change this later in Host tools.</p>
@@ -378,7 +387,7 @@
       ];
       const cta = e.status === "registration" ? "View event & sign up" : e.status === "completed" ? "View results" : "View event";
       return el("li", { class: `dir-card${e.partner ? " partner" : ""}` },
-        banner(href, eventLogoSrc(e), e.name, e.status, EVENT_STATUS[e.status], [e.partner ? partnerBadge() : null, e.adults_only ? adultsBadge() : null].filter(Boolean)),
+        banner(href, eventLogoSrc(e), e.name, e.status, EVENT_STATUS[e.status], [e.partner ? partnerBadge() : null, e.visibility === "private" ? privateBadge(e) : null, e.adults_only ? adultsBadge() : null].filter(Boolean)),
         el("div", { class: "dir-body" },
           el("p", { class: "dir-label" }, label),
           el("h3", { class: "dir-name" }, el("a", { href }, e.name)),
@@ -575,6 +584,7 @@
 
     function syncForm() {
       const league = kind.value === "league";
+      $("public-at-row").hidden = !$("private").checked;
       if (kind.value !== lastKind) {
         // Leagues play best of 5 (default) or best of 7; tournaments can also play best of 1 or 3.
         const bestOf = $("best_of");
@@ -726,6 +736,8 @@
         starts_at: f.starts_at ? new Date(f.starts_at).getTime() : null,
         casters_allowed: f.casters_allowed === "1",
         adults_only: f.adults_only === "1",
+        visibility: f.private === "1" ? "private" : "public",
+        public_at: f.private === "1" && f.public_at ? new Date(f.public_at).getTime() : null,
       };
       if (minorParent) {
         body.minor_of = minorParent.id;
