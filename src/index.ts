@@ -36,6 +36,7 @@ import { messages } from "./messages";
 import { teams } from "./teams";
 import { preview } from "./preview";
 import { transfers } from "./transfers";
+import { ticker } from "./ticker";
 import { TWITCH_CHECK_MINUTES, syncTwitch, twitch, twitchEnabled } from "./twitch";
 import { HOUR, MINUTE, rateLimit } from "./ratelimit";
 import type { AppEnv, Env } from "./types";
@@ -149,6 +150,8 @@ api.route("/", casts);
 api.route("/", calendar);
 // Transfers feed: team joins and leaves (public).
 api.route("/", transfers);
+// This week's matches bar under the top menu (src/ticker.ts).
+api.route("/", ticker);
 // Home page summary, rankings, seasons and site-wide search are public too.
 api.route("/", rankings);
 
