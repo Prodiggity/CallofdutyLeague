@@ -1572,10 +1572,12 @@
         alertBox(r.public_at ? `Saved. This event goes public on ${formatDateTime(r.public_at)}.` : "Saved. This event stays private until you switch it off.");
       }));
     // Share link (/e/<id>): the Share button in the header (everyone) and the box in Host tools.
-    const shareUrl = () => data && data.event.slug ? `${location.origin}/${data.event.slug}` : `${location.origin}/e/${encodeURIComponent(eventId)}`;
+    // Links always use the site's own domain, even when the page was opened on the workers.dev address.
+    const SITE_ORIGIN = /\.workers\.dev$/.test(location.hostname) ? "https://www.crownedarena.com" : location.origin;
+    const shareUrl = () => data && data.event.slug ? `${SITE_ORIGIN}/${data.event.slug}` : `${SITE_ORIGIN}/e/${encodeURIComponent(eventId)}`;
     function renderShareLink() {
       document.getElementById("share-link-input").value = shareUrl();
-      const host = location.host.replace(/^www\./, "");
+      const host = new URL(SITE_ORIGIN).host.replace(/^www\./, "");
       document.getElementById("slug-prefix").textContent = `${host}/`;
       document.getElementById("slug-example").textContent = `${host}/CarolinaReignLeague`;
       const input = document.getElementById("slug-input");
