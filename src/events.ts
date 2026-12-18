@@ -67,6 +67,8 @@ export interface EventRow {
   minor_seeding: number;
   /** Leagues: how many times teams in a group play each other (1 to 4). */
   round_robins: number;
+  /** Leagues: 'random' groups drawn at the start, or 'manual' groups the host picks on the Teams tab (event_teams.group_no). */
+  group_mode: "random" | "manual";
   /** Leagues: sign-ups wait as "Pending" until the host or an event admin approves them (event_signup_requests). */
   signup_approval: number;
   /** "Casters allowed": the teams can ask for a caster for their matches (see casts.ts). */
@@ -606,6 +608,7 @@ events.post("/events", requireUser, async (c) => {
   let scoring: "wins" | "points" = "wins";
   let minorBonus = 0;
   // Leagues: "Sign-ups need host approval" (off unless the host turns it on).
+  const groupMode = kind === "league" && body.group_mode === "manual" ? "manual" : "random";
   const signupApproval = kind === "league" && (body.signup_approval === true || body.signup_approval === 1 || body.signup_approval === "1") ? 1 : 0;
   // "Casters allowed" (leagues and tournaments): teams can ask for a caster. Off unless switched on.
   const castersAllowed = body.casters_allowed === true || body.casters_allowed === 1 || body.casters_allowed === "1" ? 1 : 0;
@@ -639,8 +642,8 @@ events.post("/events", requireUser, async (c) => {
   const row = await c.env.DB.prepare(
     `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
                          groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode, checkin_minutes, series_id, series_season, parent_event_id, league_teams_only,
-                         scoring, minor_bonus, minor_seeding, round_robins, signup_approval, casters_allowed, adults_only, tournament_days, visibility, public_at, discord_invite)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+                         scoring, minor_bonus, minor_seeding, round_robins, signup_approval, casters_allowed, adults_only, tournament_days, visibility, public_at, discord_invite, group_mode)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
     .bind(
       kind, name, game, description, maxTeams, bestOf, startsAt, user.id, Date.now(),
@@ -648,7 +651,7 @@ events.post("/events", requireUser, async (c) => {
       league?.reset ?? tourneyReset, finalBestOf, teamSize, gameMode, checkinMinutes,
       inSeries?.id ?? null, inSeries?.season ?? null,
       parent?.id ?? null, parent && (minorSeeding || (body.league_teams_only !== false && body.league_teams_only !== 0)) ? 1 : 0,
-      scoring, minorBonus, minorSeeding ? 1 : 0, league?.robins ?? 1, signupApproval, castersAllowed, adultsOnly, tourneyDays, vis.visibility, vis.public_at, discordInvite,
+      scoring, minorBonus, minorSeeding ? 1 : 0, league?.robins ?? 1, signupApproval, castersAllowed, adultsOnly, tourneyDays, vis.visibility, vis.public_at, discordInvite, groupMode,
     )
     .first<{ id: number }>();
   if (minorSeeding && parent) {
@@ -1153,6 +1156,47 @@ events.post("/events/:id/signup-approval", requireUser, async (c) => {
   return c.json({ ok: true, signup_approval: !!on });
 });
 
+// Leagues: the host picks how teams are put into groups, Random (drawn at the start) or Manual
+// (picked on the Teams tab), any time before the start. Switching to Random clears the picks.
+events.post("/events/:id/group-mode", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!(await canManage(c, user, event))) return fail(c, 403, "Only the host or an event admin can change this.");
+  if (event.kind !== "league") return fail(c, 400, "Only leagues have groups.");
+  if (event.status !== "registration") return fail(c, 409, "The groups are already set. This can only be changed before the league starts.");
+  const body = await readJson(c);
+  const mode = body.mode === "manual" ? "manual" : body.mode === "random" ? "random" : null;
+  if (!mode) return fail(c, 400, "Choose Random or Manual.");
+  const db = c.env.DB;
+  await db.batch([
+    db.prepare("UPDATE events SET group_mode = ? WHERE id = ?").bind(mode, event.id),
+    ...(mode === "random" ? [db.prepare("UPDATE event_teams SET group_no = NULL WHERE event_id = ?").bind(event.id)] : []),
+  ]);
+  return c.json({ ok: true, group_mode: mode });
+});
+
+// Manual groups: the host (or an event admin) puts a signed-up team in a group, or takes it out of
+// one (group null). Only before the start; pending sign-ups can't be placed until approved.
+events.post("/events/:id/teams/:teamId/group", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!(await canManage(c, user, event))) return fail(c, 403, "Only the host or an event admin can pick groups.");
+  if (event.kind !== "league") return fail(c, 400, "Only leagues have groups.");
+  if (event.status !== "registration") return fail(c, 409, "The groups are already set. Groups can only be picked before the league starts.");
+  if (event.group_mode !== "manual") return fail(c, 409, "This league's groups are drawn at random. Set How teams are put in groups to Manual in Host tools first.");
+  const teamId = idParam(c, "teamId");
+  const body = await readJson(c);
+  const raw = body.group;
+  const g = Math.max(1, event.groups || 1);
+  const group = raw === null || raw === "" || raw === undefined || raw === 0 || raw === "0" ? null : Number(raw);
+  if (group !== null && (!Number.isInteger(group) || group < 1 || group > g)) return fail(c, 400, `Pick a group from 1 to ${g}.`);
+  const r = await c.env.DB.prepare("UPDATE event_teams SET group_no = ? WHERE event_id = ? AND team_id = ?").bind(group, event.id, teamId).run();
+  if (!r.meta.changes) return fail(c, 404, "That team isn't signed up for this league.");
+  return c.json({ ok: true, group_no: group });
+});
+
 // The host turns "18+ only" on or off while sign-ups are open. Turning it on is refused while any
 // signed-up or pending team (or 1v1 player) doesn't meet it, so nobody is let in who shouldn't be.
 events.post("/events/:id/adults-only", requireUser, async (c) => {
@@ -1340,13 +1384,24 @@ function insertMatches(db: D1Database, eventId: number, now: number, rows: Match
  * Deals the (already shuffled) teams into the league's groups and builds each group's schedule.
  * Group round r is stored as the match's round; week spreads the rounds over the planned weeks.
  */
-export function splitIntoGroups(event: Pick<EventRow, "groups" | "weeks" | "playoff_format" | "playoff_wb_per_group" | "playoff_lb_per_group" | "round_robins">, seeded: number[]) {
+export function splitIntoGroups(
+  event: Pick<EventRow, "groups" | "weeks" | "playoff_format" | "playoff_wb_per_group" | "playoff_lb_per_group" | "round_robins">,
+  seeded: number[],
+  picked?: Map<number, number>,
+) {
   const g = Math.max(1, event.groups || 1);
   const playoffTeams = event.playoff_format === "none" ? 0 : event.playoff_wb_per_group + event.playoff_lb_per_group;
   const need = Math.max(2, playoffTeams);
   if (seeded.length < g * need)
     return `${g === 1 ? "The league" : `Each of the ${g} groups`} needs at least ${need} teams${playoffTeams ? " to fill the playoff spots" : ""}, so at least ${g * need} teams must sign up. ${seeded.length} have.`;
-  const groupOf = seeded.map((_, i) => (i % g) + 1);
+  const groupOf = picked ? manualGroups(seeded, g, picked) : seeded.map((_, i) => (i % g) + 1);
+  if (picked) {
+    const short = Array.from({ length: g }, (_, i) => i + 1)
+      .map((grp) => ({ grp, n: groupOf.filter((x) => x === grp).length }))
+      .filter((x) => x.n < need);
+    if (short.length)
+      return `Every group needs at least ${need} teams${playoffTeams ? " to fill the playoff spots" : ""}. ${short.map((x) => `Group ${x.grp} has ${x.n}`).join(", ")}. Move teams on the Teams tab.`;
+  }
   const plan: (NewMatch & { group_no: number; week: number })[] = [];
   const slotInRound = new Map<number, number>();
   for (let grp = 1; grp <= g; grp++) {
@@ -1371,6 +1426,27 @@ export function splitIntoGroups(event: Pick<EventRow, "groups" | "weeks" | "play
   return { plan, groupOf };
 }
 
+/**
+ * Groups picked by the host (leagues with group_mode 'manual'). `seeded` is already shuffled; teams the
+ * host didn't place (or placed in a group that no longer exists) go, in that random order, into
+ * whichever group has the fewest teams at that moment.
+ */
+export function manualGroups(seeded: number[], g: number, picked: Map<number, number>) {
+  const size = new Array(g + 1).fill(0);
+  const groupOf = seeded.map((team) => {
+    const grp = picked.get(team);
+    if (grp && grp >= 1 && grp <= g) { size[grp]++; return grp; }
+    return 0;
+  });
+  return groupOf.map((grp) => {
+    if (grp) return grp;
+    let best = 1;
+    for (let i = 2; i <= g; i++) if (size[i] < size[best]) best = i;
+    size[best]++;
+    return best;
+  });
+}
+
 // ---- Organizer closes sign-ups and generates the schedule or bracket ----
 events.post("/events/:id/start", requireUser, async (c) => {
   const user = c.get("user")!;
@@ -1379,7 +1455,7 @@ events.post("/events/:id/start", requireUser, async (c) => {
   if (!(await canManage(c, user, event))) return fail(c, 403, "Only the host or an event admin can start the event.");
   if (event.status !== "registration") return fail(c, 409, "This event has already started.");
   const db = c.env.DB;
-  const rows = await db.prepare("SELECT team_id FROM event_teams WHERE event_id = ?").bind(event.id).all<{ team_id: number }>();
+  const rows = await db.prepare("SELECT team_id, group_no FROM event_teams WHERE event_id = ?").bind(event.id).all<{ team_id: number; group_no: number | null }>();
   if (rows.results.length < 2) return fail(c, 409, "At least 2 teams need to sign up before you can start.");
   // Tournaments with check-in: only checked-in teams play; the rest are dropped once the start goes through.
   const checked = await checkinForStart(db, event);
@@ -1391,7 +1467,11 @@ events.post("/events/:id/start", requireUser, async (c) => {
   let plan: (NewMatch & { group_no?: number; week?: number })[];
   let groupOf: number[] = [];
   if (event.kind === "league") {
-    const split = splitIntoGroups(event, seeded);
+    // Manual groups: the host's picks (Teams tab); random: dealt round the groups.
+    const picked = event.group_mode === "manual"
+      ? new Map(rows.results.filter((r) => r.group_no).map((r) => [r.team_id, r.group_no!] as [number, number]))
+      : undefined;
+    const split = splitIntoGroups(event, seeded, picked);
     if (typeof split === "string") return fail(c, 409, split);
     ({ plan, groupOf } = split);
   } else if (event.playoff_format === "double") {
@@ -1496,8 +1576,10 @@ events.post("/events/:id/size", requireUser, async (c) => {
   const sizeUpdate = db
     .prepare(`UPDATE events SET max_teams = ?, groups = ?${groupsChanged ? ", playoff_weeks = NULL" : ""} WHERE id = ?`)
     .bind(maxTeams, groups, event.id);
+  // Manual groups: picks for groups that no longer exist are cleared (those teams are unplaced again).
+  const dropPicks = db.prepare("UPDATE event_teams SET group_no = NULL WHERE event_id = ? AND group_no > ?").bind(event.id, groups);
   if (event.status === "registration") {
-    await sizeUpdate.run();
+    await db.batch([sizeUpdate, dropPicks]);
     return c.json({ ok: true, reopened: false });
   }
 
@@ -1527,7 +1609,9 @@ events.post("/events/:id/size", requireUser, async (c) => {
     ...clearStats(db, inEvent, event.id),
     db.prepare(`DELETE FROM match_stat_shots WHERE ${inEvent}`).bind(event.id),
     db.prepare("DELETE FROM matches WHERE event_id = ?").bind(event.id),
-    db.prepare("UPDATE event_teams SET seed = NULL, group_no = NULL, playoff_seed = NULL WHERE event_id = ?").bind(event.id),
+    // Manual groups keep the host's picks (for groups that still exist); random groups are drawn again.
+    db.prepare("UPDATE event_teams SET seed = NULL, playoff_seed = NULL, group_no = CASE WHEN ?3 = 'manual' AND group_no <= ?2 THEN group_no END WHERE event_id = ?1")
+      .bind(event.id, groups, event.group_mode),
     // Tell everyone in: team owners, captains, coaches, 1v1 players and picked tournament players.
     db
       .prepare(
