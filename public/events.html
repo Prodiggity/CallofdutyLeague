@@ -237,7 +237,15 @@
             <div class="field">
               <label for="groups">Number of groups</label>
               <input id="groups" name="groups" type="number" value="1" min="1" max="64">
-              <p class="muted small">Teams are split evenly into groups when you start. Each team plays every team in its group (once, or as often as you pick).</p>
+              <p class="muted small">Each team plays every team in its group (once, or as often as you pick).</p>
+            </div>
+            <div class="field">
+              <label for="group_mode">How teams are put in groups</label>
+              <select id="group_mode" name="group_mode">
+                <option value="random" selected>Random (drawn when you start)</option>
+                <option value="manual">Manual (you pick each team's group)</option>
+              </select>
+              <p class="muted small">Manual: pick each team's group on the Teams tab before you start. Any team you don't place is put in a group at random. You can change this in Host tools until the league starts.</p>
             </div>
             <div class="field">
               <label for="round_robins">Teams in a group play each other</label>
@@ -772,7 +780,7 @@
       }
       if (league) Object.assign(body, {
         scoring: f.scoring, minor_bonus: f.scoring === "points" && f.minor_bonus === "1", signup_approval: f.signup_approval === "1",
-        groups: Number(f.groups), weeks: f.weeks ? Number(f.weeks) : null, round_robins: Number(f.round_robins),
+        groups: Number(f.groups), group_mode: f.group_mode === "manual" ? "manual" : "random", weeks: f.weeks ? Number(f.weeks) : null, round_robins: Number(f.round_robins),
         playoff_format: f.playoff_format,
         playoff_wb_per_group: Number(f.playoff_wb_per_group), playoff_lb_per_group: Number(f.playoff_lb_per_group),
         playoff_reset: f.playoff_reset === "1",

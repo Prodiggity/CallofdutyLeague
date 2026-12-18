@@ -136,6 +136,14 @@
           <p class="muted small" id="size-note"></p>
           <p class="error" role="alert"></p>
         </form>
+        <div class="field" id="group-mode-tools" hidden style="margin-top:12px">
+          <label for="group-mode-select"><strong>How teams are put in groups</strong></label>
+          <select id="group-mode-select" style="width:auto">
+            <option value="random">Random (drawn when you start)</option>
+            <option value="manual">Manual (you pick each team's group)</option>
+          </select>
+          <p class="muted small" id="group-mode-note"></p>
+        </div>
       </div>
 
       <div class="card" id="playoff-weeks-card" hidden>
@@ -278,6 +286,7 @@
         <div class="tabs sub" id="teams-state-picker" hidden></div>
         <p class="muted small" id="pending-help" hidden></p>
         <div class="tabs sub" id="teams-picker" hidden></div>
+        <p class="muted small" id="group-pick-help" hidden></p>
         <ul class="list team-grid" id="teams"></ul>
         <p class="muted" id="no-teams" hidden>No teams have signed up yet.</p>
       </div>
@@ -975,12 +984,24 @@
       document.getElementById("no-teams").hidden = teams.length > 0;
       const captainOf = new Set(myReportTeams().map((t) => t.id));
       const lineup = (id) => ((data.rosters || {})[id] || []);
-      const grouped = event.kind === "league" && event.groups > 1 && teams.some((t) => t.group_no);
+      // Manual groups before the start: the host picks each team's group here (a group menu on each team).
+      const picking = event.kind === "league" && event.group_mode === "manual" && event.status === "registration" && event.groups > 1;
+      const placing = picking && viewer.can_manage;
+      const unplaced = picking ? teams.filter((t) => !t.group_no || t.group_no > event.groups) : [];
+      const grouped = event.kind === "league" && event.groups > 1 && (picking || teams.some((t) => t.group_no));
       if (!grouped) teamsPick = "all";
       else if (teamsPick === null) teamsPick = myGroup() ?? "all";
+      if (teamsPick === "none" && !picking) teamsPick = "all";
+      const inGroup = (g) => teams.filter((t) => t.group_no === g).length;
       picker("teams-picker", grouped ? [{ value: "all", label: "All groups" },
-        ...Array.from({ length: event.groups }, (_, i) => ({ value: i + 1, label: `Group ${i + 1}` }))] : [],
+        ...Array.from({ length: event.groups }, (_, i) => ({ value: i + 1, label: `Group ${i + 1}`, count: picking ? String(inGroup(i + 1)) : null })),
+        ...(picking && unplaced.length ? [{ value: "none", label: "Not placed", count: String(unplaced.length) }] : [])] : [],
         teamsPick, (g) => { teamsPick = g; renderTeams(); });
+      const groupHelp = document.getElementById("group-pick-help");
+      groupHelp.hidden = !picking || teamsState === "pending";
+      groupHelp.textContent = placing
+        ? `You're picking the groups. Use the menu on each team to put it in a group. ${unplaced.length ? `${unplaced.length} team${unplaced.length === 1 ? " isn't" : "s aren't"} placed yet; any still not placed when you start go into the smallest groups at random.` : "Every team is placed."}`
+        : "The host is picking the groups. Groups can still change until the league starts.";
       // Leagues with "Sign-ups need host approval": Signed up and Pending tabs while sign-ups are open.
       const pending = data.pending_teams || [];
       const showStates = event.status === "registration" && (event.signup_approval || pending.length > 0);
@@ -1016,13 +1037,22 @@
               } }, "Cancel request") : null))));
         return;
       }
-      const shownTeams = teamsPick === "all" ? teams : teams.filter((t) => String(t.group_no) === String(teamsPick));
+      const shownTeams = teamsPick === "all" ? teams : teamsPick === "none" ? unplaced : teams.filter((t) => String(t.group_no) === String(teamsPick));
+      const groupMenu = (t) => {
+        const sel = el("select", { class: "group-select", "aria-label": `Group for ${t.name}`, onchange: (e) =>
+          act(() => api(`/events/${event.id}/teams/${t.id}/group`, { method: "POST", body: { group: e.target.value ? Number(e.target.value) : null } })) },
+          el("option", { value: "" }, "No group"),
+          ...Array.from({ length: event.groups }, (_, i) => el("option", { value: String(i + 1) }, `Group ${i + 1}`)));
+        sel.value = t.group_no && t.group_no <= event.groups ? String(t.group_no) : "";
+        return sel;
+      };
       document.getElementById("teams").replaceChildren(...shownTeams.map((t) =>
         el("li", {},
           t.solo_user_id ? el("div", { class: "who" }, picture("user", t.solo_user_id, t.solo_avatar_at, t.name, 32), playerLink(t.name),
             t.seed && event.kind === "tournament" ? el("span", { class: "pill" }, `Seed ${t.seed}`) : null) :
           el("div", { class: "who" }, picture("team", t.id, t.logo_at, t.tag, 32), el("span", { class: "tag" }, t.tag), el("a", { href: `/team?id=${t.id}` }, t.name),
-            event.kind === "league" && event.groups > 1 && t.group_no ? el("span", { class: "pill" }, `Group ${t.group_no}`)
+            placing ? groupMenu(t)
+              : event.kind === "league" && event.groups > 1 && t.group_no && t.group_no <= event.groups ? el("span", { class: "pill" }, `Group ${t.group_no}`)
               : t.seed && event.kind === "tournament" ? el("span", { class: "pill" }, `Seed ${t.seed}`) : null,
             event.kind === "tournament" && lineup(t.id).length
               ? el("span", { class: "muted", style: "margin-left:8px" }, `Playing: ${lineup(t.id).map((p) => p.ign || p.username).join(", ")}`)
@@ -1164,7 +1194,7 @@
       document.getElementById("share-event").hidden = false;
       document.getElementById("title").replaceChildren(event.name, event.partner ? partnerBadge() : "", event.visibility === "private" ? privateBadge(event) : "", event.adults_only ? adultsBadge() : "", el("span", { class: statusClass }, EVENT_STATUS[event.status]));
       const leagueBits = event.kind === "league" ? [
-        event.groups > 1 ? `${event.groups} groups` : null,
+        event.groups > 1 ? `${event.groups} groups${event.group_mode === "manual" ? " picked by the host" : ""}` : null,
         event.round_robins > 1 ? `teams play each other ${event.round_robins === 2 ? "twice" : `${event.round_robins} times`}` : null,
         event.weeks ? `${event.weeks} week${event.weeks === 1 ? "" : "s"} of league play` : null,
         event.signup_approval && event.status === "registration" ? "host approves sign-ups" : null,
@@ -1251,7 +1281,7 @@
       document.getElementById("manage-help").textContent = {
         registration: "When everyone's in, start the event. " +
           (event.kind === "league"
-            ? (event.groups > 1 ? `Teams are split into ${event.groups} groups at random and each group's` : "The full") + " schedule is created."
+            ? (event.groups > 1 ? (event.group_mode === "manual" ? `Teams go into the ${event.groups} groups you picked on the Teams tab (any not placed are put in at random) and each group's` : `Teams are split into ${event.groups} groups at random and each group's`) : "The full") + " schedule is created."
             : data.checkin ? "Entries that haven't checked in are dropped, then seeds are drawn at random and the bracket is created."
             : "Seeds are drawn at random and the bracket is created.") + " Teams can't join or leave after that.",
         in_progress: "On each match page the two teams (owner, captain or coach) do the map veto, then report the score map by map and confirm each other's report. " +
@@ -1297,7 +1327,33 @@
           ? `This can only be changed before any match is played. ${played} match${played === 1 ? " already has" : "es already have"} a result or score report, so the ${what} can't be drawn again.`
           : `Need room for more ${word}? Change the number${league ? " (and the groups)" : ""} and save. Sign-ups open again: the ${what} ${league ? "are" : "is"} taken down, all ${data.teams.length} ${word} already in stay in, and new ones can join. When you're ready, press "Close sign-ups and start" again and the ${what} ${league ? "are" : "is"} drawn again at random. This is only possible until the first match has a result.` + (data.checkin ? " Check-in has closed, so set a new start time under Start time and check-in once sign-ups reopen, or check teams in by hand." : "");
       updateSizeNote();
+      renderGroupMode();
     }
+    /** Host tools > How teams are put in groups (leagues, before the start). */
+    function renderGroupMode() {
+      const ev = data.event;
+      const box = document.getElementById("group-mode-tools");
+      box.hidden = ev.kind !== "league" || ev.status !== "registration";
+      if (box.hidden) return;
+      document.getElementById("group-mode-select").value = ev.group_mode === "manual" ? "manual" : "random";
+      const unplaced = data.teams.filter((t) => !t.group_no || t.group_no > (ev.groups || 1)).length;
+      document.getElementById("group-mode-note").replaceChildren(...(ev.group_mode === "manual"
+        ? ["Pick each team's group on the ", el("a", { href: "#teams", onclick: (e) => { e.preventDefault(); showTab("teams"); } }, "Teams tab"),
+           `. ${data.teams.length ? (unplaced ? `${unplaced} team${unplaced === 1 ? " isn't" : "s aren't"} placed yet; ${unplaced === 1 ? "it goes" : "they go"} into the smallest groups at random when you start.` : "Every team is placed.") : ""}`]
+        : ["Teams are split evenly into groups at random when you start."]));
+    }
+    document.getElementById("group-mode-select").addEventListener("change", (e) => {
+      const mode = e.target.value;
+      const placed = data.teams.some((t) => t.group_no);
+      if (mode === "random" && placed && !confirm("Switch to Random? The groups you've picked are cleared and teams are drawn at random when you start.")) {
+        e.target.value = "manual";
+        return;
+      }
+      act(async () => {
+        await api(`/events/${encodeURIComponent(eventId)}/group-mode`, { method: "POST", body: { mode } });
+        if (mode === "manual") { teamsPick = "all"; }
+      });
+    });
     function updateSizeNote() {
       const ev = data.event;
       const f = document.getElementById("size-form");
