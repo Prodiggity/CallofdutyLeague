@@ -99,7 +99,7 @@ function safeNext(fallback = "/dashboard") {
 }
 
 /** Fill in the top navigation depending on whether someone is logged in.
- *  Top level: the site's league tab, Compete ▾, Community ▾, Sponsors, Create ▾ (hosts only), search and the
+ *  Top level: the site's league tab, Compete ▾, Community ▾, Sponsors, Create ▾ (any logged-in player), search and the
  *  username menu ▾. On narrow screens it all folds into a ☰ menu (see navToggle). */
 function renderNav(me) {
   const nav = document.querySelector("header.site nav");
@@ -147,13 +147,16 @@ function renderNav(me) {
     link("/sponsors", "Sponsors"),
   );
   const u = me && me.user;
-  if (u && (u.can_host_leagues || u.can_host_tournaments)) {
-    // Same as the Create League / Create Tournament tabs on the Leagues and Tournaments pages.
+  if (u) {
+    // Create ▾ is there for every logged-in player so "Create a Team" is always one click away (it opens the
+    // Create a team pop-up on the dashboard). Hosts also get Create League / Create Tournament, same as the
+    // Create tabs on the Leagues and Tournaments pages.
     const createHere = new URLSearchParams(location.search).get("tab") === "create";
     nav.append(navMenu("create", "Create", [
+      el("a", { href: "/dashboard?create=team", class: "nav-create-team" }, "Create a Team"),
       u.can_host_leagues ? el("a", { href: "/leagues?tab=create", ...(createHere && here === "/leagues" ? { "aria-current": "page" } : {}) }, "Create League") : null,
       u.can_host_tournaments ? el("a", { href: "/tournaments?tab=create", ...(createHere && here === "/tournaments" ? { "aria-current": "page" } : {}) }, "Create Tournament") : null,
-    ].filter(Boolean)));
+    ].filter(Boolean), { className: "nav-create" }));
   }
   nav.append(el("a", { href: "/search", class: "nav-search", title: "Search players, teams and events", "aria-label": "Search", ...current(["/search"]) },
     searchIcon(), el("span", { class: "nav-search-text" }, "Search")));
