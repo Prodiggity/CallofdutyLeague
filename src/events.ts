@@ -1,6 +1,7 @@
 import { can } from "./perms";
 import { checkVisibility, seenBySql, seesAllEvents } from "./visibility";
 import { parseDiscordInvite } from "./discordinvite";
+import { parseSlug } from "./eventlink";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { isAdult } from "./age";
@@ -77,6 +78,8 @@ export interface EventRow {
   public_at: number | null;
   /** The host's own Discord server invite (https://discord.gg/<code>), shown as "Join Discord". */
   discord_invite: string | null;
+  /** Custom share link name (crownedarena.com/<slug>), or null. */
+  slug: string | null;
   description: string;
   max_teams: number;
   best_of: number;
@@ -1214,6 +1217,26 @@ events.post("/events/:id/discord-invite", requireUser, async (c) => {
   if (invite && typeof invite === "object") return fail(c, 400, invite.error);
   await c.env.DB.prepare("UPDATE events SET discord_invite = ? WHERE id = ?").bind(invite, event.id).run();
   return c.json({ ok: true, discord_invite: invite });
+});
+
+// The host sets or removes the event's custom share link (crownedarena.com/<name>, see src/eventlink.ts). Empty removes it.
+events.post("/events/:id/slug", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!(await canManage(c, user, event))) return fail(c, 403, "Only the host or an event admin can change this.");
+  const slug = parseSlug((await readJson(c)).slug);
+  if (slug && typeof slug === "object") return fail(c, 400, slug.error);
+  const taken = `crownedarena.com/${slug} is already used by another league or tournament. Pick another name.`;
+  if (slug && (await c.env.DB.prepare("SELECT 1 FROM events WHERE slug = ? COLLATE NOCASE AND id != ?").bind(slug, event.id).first()))
+    return fail(c, 409, taken);
+  try {
+    await c.env.DB.prepare("UPDATE events SET slug = ? WHERE id = ?").bind(slug, event.id).run();
+  } catch (e) {
+    if (String(e).includes("UNIQUE")) return fail(c, 409, taken);
+    throw e;
+  }
+  return c.json({ ok: true, slug });
 });
 
 // The host turns "Casters allowed" on or off (any time before the event is finished). Turning it off

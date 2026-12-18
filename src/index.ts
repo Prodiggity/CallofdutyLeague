@@ -1,3 +1,4 @@
+import { eventLinkPage, eventSlugPage } from "./eventlink";
 import { publishDue } from "./visibility";
 import { Hono } from "hono";
 import { csrf } from "hono/csrf";
@@ -183,8 +184,21 @@ app.get("/events", (c) => c.redirect(c.req.query("kind") === "tournament" ? "/to
 // Share links for cards: a small page with the card as its link preview picture.
 app.get("/c/:token", sharePage);
 
+// Short share links for leagues and tournaments (/e/<id>): the event page with link preview tags.
+app.get("/e/:id", eventLinkPage);
+
+// Custom league/tournament links (crownedarena.com/CarolinaReignLeague). Static pages are matched
+// first by Cloudflare, so this only sees paths that aren't a page; unknown names fall through to 404.
+app.get("/:slug{[A-Za-z0-9][A-Za-z0-9-]{1,38}[A-Za-z0-9]}", eventSlugPage);
+
 // Everything else is a static page from /public.
-app.all("*", (c) => c.env.ASSETS.fetch(c.req.raw));
+// Paths that match no file get the site's 404 page (wrangler.toml has not_found_handling = "none").
+app.all("*", async (c) => {
+  const res = await c.env.ASSETS.fetch(c.req.raw);
+  if (res.status !== 404 || (c.req.method !== "GET" && c.req.method !== "HEAD")) return res;
+  const page = await c.env.ASSETS.fetch(new URL("/404", c.req.url));
+  return new Response(c.req.method === "HEAD" ? null : page.body, { status: 404, headers: page.headers });
+});
 
 export default {
   fetch: app.fetch,

@@ -7,8 +7,10 @@ compatibility_date = "2025-11-01"
 directory = "./public"
 binding = "ASSETS"
 html_handling = "drop-trailing-slash"
-not_found_handling = "404-page"
-run_worker_first = ["/api/*", "/leagues", "/tournaments", "/events", "/c/*"]
+# "none" so paths that aren't a file reach the Worker (custom event links like /CarolinaReignLeague);
+# the Worker then serves 404.html itself (see the end of src/index.ts).
+not_found_handling = "none"
+run_worker_first = ["/api/*", "/leagues", "/tournaments", "/events", "/c/*", "/e/*"]
 
 # Cloudflare D1 database that stores users, sessions, teams and invites.
 # Database created in the Cloudflare dashboard on 2026-12-01.
