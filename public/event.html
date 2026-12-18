@@ -878,7 +878,7 @@
       if (mine.length) parts.push(el("p", { class: "notice" }, `Signed up: ${mine.map((t) => t.name).join(", ")}`));
       if (waiting.length) parts.push(el("p", { class: "pending-note" }, `Waiting for the host's approval: ${waiting.map((t) => t.name).join(", ")}`));
       if (!viewer.captain_teams.length) {
-        parts.push(el("p", { class: "muted" }, "Only a team's owner or captain can sign it up. ", el("a", { href: "/dashboard" }, "Create a team"), " first, or ask your captain."));
+        parts.push(el("p", { class: "muted" }, "Only a team's owner or captain can sign it up. ", el("a", { href: "/dashboard?create=team" }, "Create a team"), " first, or ask your captain."));
       } else if (full) {
         parts.push(el("p", { class: "muted" }, "This event is full."));
       } else if (available.length) {

@@ -33,6 +33,21 @@
     </div>
     <p class="muted">Your teams, friends and invites. <a id="my-profile" href="#">View your public profile</a></p>
 
+    <!-- Shown to players who aren't on a team yet, so Create a team is the first thing they see. -->
+    <section class="team-cta" id="team-cta" hidden aria-labelledby="team-cta-title">
+      <div class="team-cta-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="40" height="40"><path fill="currentColor" d="M16 11a3 3 0 1 0-3-3 3 3 0 0 0 3 3zm-8 0a3 3 0 1 0-3-3 3 3 0 0 0 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5C15 14.17 10.33 13 8 13zm8 0c-.29 0-.62.02-.97.05A4.22 4.22 0 0 1 17 16.5V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
+      </div>
+      <div class="team-cta-text">
+        <h2 id="team-cta-title">Build your squad</h2>
+        <p>You're not on a team yet. Create one to sign up for leagues and tournaments, post scrims and invite your friends. It takes under a minute.</p>
+      </div>
+      <div class="team-cta-actions">
+        <button type="button" class="big open-create-team">+ Create a team</button>
+        <a class="button secondary" href="/free-agents">Find a team</a>
+      </div>
+    </section>
+
     <div class="card" id="invites-card" hidden>
       <h2>Team invites</h2>
       <ul class="list" id="invites"></ul>
@@ -86,10 +101,12 @@
     </div>
 
     <div class="card">
-      <h2>Teams</h2>
+      <div class="card-head">
+        <h2>Teams</h2>
+        <button type="button" class="small open-create-team" id="open-create-team">+ Create a team</button>
+      </div>
       <ul class="list" id="teams"></ul>
       <p class="muted" id="no-teams" hidden>You're not on a team yet. Create one, or ask a team owner to invite you.</p>
-      <button type="button" id="open-create-team">Create team</button>
     </div>
 
     <dialog id="create-team-dialog" class="modal" aria-labelledby="create-team-title">
@@ -182,6 +199,7 @@
           el("a", { class: urgent.includes(m.state) ? "button small" : "button small secondary", href: `/match?id=${m.id}${m.state.startsWith("noshow") || m.state === "time" ? "#time" : ""}` }, stateText[m.state]))));
 
       document.getElementById("no-teams").hidden = me.teams.length > 0;
+      document.getElementById("team-cta").hidden = me.teams.length > 0;
       document.getElementById("teams").replaceChildren(
         ...me.teams.map((t) =>
           el("li", {},
@@ -331,12 +349,18 @@
           invitees = invitees.filter((x) => x !== u); drawCreateExtras();
         } }, "✕"))));
     }
-    document.getElementById("open-create-team").addEventListener("click", () => {
+    function openCreateTeam() {
       createForm.reset(); logoBlob = null; invitees = [];
       createForm.querySelector(".error").textContent = "";
       drawCreateExtras();
-      dialog.showModal();
-    });
+      if (!dialog.open) dialog.showModal();
+    }
+    document.querySelectorAll(".open-create-team").forEach((b) => b.addEventListener("click", openCreateTeam));
+    // "Create a Team" in the top menu (and links elsewhere) come here with ?create=team: open the pop-up straight away.
+    if (new URLSearchParams(location.search).get("create") === "team") {
+      history.replaceState(null, "", location.pathname + location.hash);
+      openCreateTeam();
+    }
     document.getElementById("close-create-team").addEventListener("click", () => dialog.close());
     document.getElementById("pick-logo").addEventListener("click", () => {
       const input = el("input", { type: "file", accept: IMAGE_TYPES });

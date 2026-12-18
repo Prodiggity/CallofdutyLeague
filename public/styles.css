@@ -1297,3 +1297,30 @@ a.button.discord-join:hover { background: #4752c4; border-color: #4752c4; }
 @media (max-width: 600px) { .page-head { flex-wrap: wrap; } }
 /* Manual league groups: the host's group menu on each team (Teams tab, before the start). */
 .group-select { width: auto; padding: 3px 8px; font-size: 0.85rem; margin-left: 6px; }
+
+/* Create a team: stands out in the Create ▾ menu and on the dashboard (gold banner for players with no team yet). */
+header.site .nav-drop-menu a.nav-create-team { color: var(--accent); font-weight: 700; }
+header.site .nav-drop-menu a.nav-create-team::before { content: "+ "; }
+.team-cta {
+  display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+  margin: 14px 0 18px; padding: 20px 22px;
+  border: 1px solid var(--accent); border-radius: var(--radius);
+  background: linear-gradient(120deg, rgba(242, 169, 0, 0.18), rgba(242, 169, 0, 0.04) 60%), var(--panel);
+  box-shadow: 0 0 0 1px rgba(242, 169, 0, 0.15), 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.team-cta-icon {
+  flex: none; width: 64px; height: 64px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--accent); color: var(--accent-ink);
+}
+.team-cta-text { flex: 1 1 260px; min-width: 0; }
+.team-cta-text h2 { margin: 0 0 4px; font-size: 1.4rem; }
+.team-cta-text p { margin: 0; color: var(--text); opacity: 0.9; }
+.team-cta-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+button.big, .button.big { padding: 13px 22px; font-size: 1.05rem; }
+@media (max-width: 560px) {
+  .team-cta { padding: 16px; gap: 14px; }
+  .team-cta-icon { width: 48px; height: 48px; }
+  .team-cta-icon svg { width: 30px; height: 30px; }
+  .team-cta-actions { width: 100%; }
+  .team-cta-actions > * { flex: 1 1 auto; text-align: center; }
+}
