@@ -203,6 +203,11 @@
             <p class="muted small" id="private-help">Private events don't show in the Leagues and Tournaments lists, on the home page or in search. Anyone you send the link to can still open it and sign up. Pick a date to make it public automatically, or switch it to public later in Host tools.</p>
           </div>
           <div class="field">
+            <label for="discord_invite">Your Discord server <span class="muted">(optional)</span></label>
+            <input id="discord_invite" name="discord_invite" type="text" inputmode="url" maxlength="200" placeholder="https://discord.gg/yourinvite" autocomplete="off">
+            <p class="muted small">Paste an invite link to your own Discord server. Players get a "Join Discord" button at the top of the event page. In Discord: right-click your server &gt; Invite People, and set the link to never expire. You can change it later in Host tools.</p>
+          </div>
+          <div class="field">
             <label>Casting</label>
             <label class="check"><input type="checkbox" name="casters_allowed" value="1"> Casters allowed</label>
             <p class="muted small">Each team's owner, captain or coach can "Request a caster" for their match once it has a date and time. It shows on the Watch page and the first caster with the 🎙 Caster badge to accept casts it. When off, only you and your event admins can request a caster. You can change this later in Host tools.</p>
@@ -555,6 +560,8 @@
             el("span", { class: "muted small" }, " · shows on the league's Minors tab and its winners are listed with the league's champions"));
           document.getElementById("create-title").textContent = "Add a minor tournament";
           if (!document.getElementById("name").value) document.getElementById("name").value = `${minorParent.name} Minor`.slice(0, 60);
+          // A minor starts with its league's Discord link (the host can change or clear it).
+          if (minorParent.discord_invite && !document.getElementById("discord_invite").value) document.getElementById("discord_invite").value = minorParent.discord_invite;
           // Seeding minors: only in points leagues with minor bonuses on, during league play.
           const p = minorParent;
           const canSeed = p.scoring === "points" && p.minor_bonus && p.status === "in_progress" && p.phase !== "playoffs";
@@ -743,6 +750,7 @@
         starts_at: f.starts_at ? new Date(f.starts_at).getTime() : null,
         casters_allowed: f.casters_allowed === "1",
         adults_only: f.adults_only === "1",
+        discord_invite: (f.discord_invite || "").trim() || null,
         visibility: f.private === "1" ? "private" : "public",
         public_at: f.private === "1" && f.public_at ? new Date(f.public_at).getTime() : null,
       };
