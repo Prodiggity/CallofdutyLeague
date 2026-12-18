@@ -95,6 +95,22 @@
         </div>
       </div>
 
+      <div class="card" id="size-card" hidden>
+        <h2 id="size-title">Teams and groups</h2>
+        <p class="muted small" id="size-help"></p>
+        <form id="size-form" novalidate>
+          <div class="row" style="align-items:flex-end">
+            <label style="flex:0 0 auto;margin:0"><span id="size-teams-label">Number of teams</span>
+              <input name="max_teams" type="number" min="2" step="1" style="width:120px"></label>
+            <label id="size-groups-wrap" style="flex:0 0 auto;margin:0">Groups
+              <input name="groups" type="number" min="1" max="64" step="1" style="width:100px"></label>
+            <button type="submit" id="size-save">Save</button>
+          </div>
+          <p class="muted small" id="size-note"></p>
+          <p class="error" role="alert"></p>
+        </form>
+      </div>
+
       <div class="card" id="playoff-weeks-card" hidden>
         <h2>Playoff weeks</h2>
         <p class="muted small">Playoffs have their own weeks after league play: Playoff week 1, 2 and so on. Pick the week each round is played in. Put two rounds in the same week if teams should play both that week. A round can't come before a round its teams come from.</p>
@@ -1191,6 +1207,7 @@
       renderVisibility();
       document.getElementById("casters-check").checked = !!event.casters_allowed;
       renderHostCheckin();
+      renderSizeCard();
       renderPlayoffWeeksCard();
       renderDaysCard();
       renderDiscord();
@@ -1211,6 +1228,70 @@
         completed: "This event is finished. You can still correct a score if needed.",
       }[event.status];
     }
+
+    /**
+     * Host tools > Teams and groups: the team limit, and a league's number of groups. After the start
+     * (while no match has a result) saving reopens sign-ups and the draw happens again at the next start.
+     */
+    function sizeResults() {
+      return data.matches.filter((m) => !m.is_bye && (m.status === "completed" || m.winner_id != null || m.report_team_id != null || m.noshow_team_id != null || m.forfeit_team_id != null)).length;
+    }
+    function renderSizeCard() {
+      const ev = data.event;
+      const card = document.getElementById("size-card");
+      card.hidden = !data.viewer.can_manage || ev.status === "completed";
+      if (card.hidden) return;
+      const league = ev.kind === "league";
+      const word = isSolo() ? "players" : "teams";
+      const started = ev.status === "in_progress";
+      const played = started ? sizeResults() : 0;
+      document.getElementById("size-title").textContent = league ? "Teams and groups" : (isSolo() ? "Number of players" : "Number of teams");
+      document.getElementById("size-teams-label").textContent = isSolo() ? "Number of players" : "Number of teams";
+      document.getElementById("size-groups-wrap").hidden = !league;
+      const f = document.getElementById("size-form");
+      f.max_teams.value = ev.max_teams || data.teams.length;
+      f.groups.value = ev.groups || 1;
+      f.max_teams.min = Math.max(2, data.teams.length);
+      const lock = played > 0;
+      f.max_teams.disabled = lock; f.groups.disabled = lock;
+      document.getElementById("size-save").disabled = lock;
+      document.getElementById("size-save").textContent = started ? "Save and reopen sign-ups" : "Save";
+      const what = league ? "groups and schedule" : "bracket";
+      document.getElementById("size-help").textContent = !started
+        ? `How many ${word} can sign up${league ? ", and how many groups they're split into when you start" : ""}. ${data.teams.length} ${word} are in so far.`
+        : lock
+          ? `This can only be changed before any match is played. ${played} match${played === 1 ? " already has" : "es already have"} a result or score report, so the ${what} can't be drawn again.`
+          : `Need room for more ${word}? Change the number${league ? " (and the groups)" : ""} and save. Sign-ups open again: the ${what} ${league ? "are" : "is"} taken down, all ${data.teams.length} ${word} already in stay in, and new ones can join. When you're ready, press "Close sign-ups and start" again and the ${what} ${league ? "are" : "is"} drawn again at random. This is only possible until the first match has a result.` + (data.checkin ? " Check-in has closed, so set a new start time under Start time and check-in once sign-ups reopen, or check teams in by hand." : "");
+      updateSizeNote();
+    }
+    function updateSizeNote() {
+      const ev = data.event;
+      const f = document.getElementById("size-form");
+      const n = Number(f.max_teams.value), g = Number(f.groups.value);
+      const note = document.getElementById("size-note");
+      note.textContent = ev.kind === "league" && n >= 2 && g >= 1 && Number.isInteger(n / g)
+        ? `${g} group${g === 1 ? "" : "s"} of ${n / g} when full.`
+        : ev.kind === "league" && n >= 2 && g > 1 ? `About ${Math.floor(n / g)}-${Math.ceil(n / g)} per group when full.` : "";
+    }
+    document.getElementById("size-form").addEventListener("input", updateSizeNote);
+    document.getElementById("size-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const err = f.querySelector(".error");
+      err.textContent = "";
+      const ev = data.event;
+      const body = { max_teams: Number(f.max_teams.value) };
+      if (ev.kind === "league") body.groups = Number(f.groups.value);
+      if (ev.status === "in_progress") {
+        const what = ev.kind === "league" ? "schedule" : "bracket";
+        if (!confirm(`Reopen sign-ups? The ${what} is taken down (agreed match times and map vetoes go with it), every ${isSolo() ? "player" : "team"} already in stays in, and new ones can join. Everyone in gets a notification. You'll press "Close sign-ups and start" again to draw a new ${what}.`)) return;
+      }
+      try {
+        const r = await api(`/events/${encodeURIComponent(eventId)}/size`, { method: "POST", body });
+        await render();
+        alertBox(r.reopened ? "Sign-ups are open again. Press \"Close sign-ups and start\" when everyone's in." : "Saved.");
+      } catch (ex) { err.textContent = ex.message; }
+    });
 
     /** Host tools > Playoff weeks: a week picker for each playoff round. */
     function renderPlayoffWeeksCard(useDefaults) {

@@ -1405,6 +1405,105 @@ events.post("/events/:id/start", requireUser, async (c) => {
   return c.json({ ok: true, dropped: checked?.drop.length ?? 0 });
 });
 
+/** League or tournament matches that already have a result, a score report, a no-show or stats (byes don't count). */
+async function matchesWithResults(db: D1Database, eventId: number) {
+  const r = await db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM matches WHERE event_id = ? AND is_bye = 0
+          AND (status = 'completed' OR winner_id IS NOT NULL OR report_team_id IS NOT NULL OR noshow_team_id IS NOT NULL
+               OR forfeit_team_id IS NOT NULL OR stats_status IS NOT NULL)`,
+    )
+    .bind(eventId)
+    .first<{ n: number }>();
+  return r?.n ?? 0;
+}
+
+// ---- Host changes the team count (and a league's number of groups) ----
+// Before the start it just saves the new numbers. After the start, while no match has a result yet,
+// it takes the schedule or bracket down and reopens sign-ups: every team already in stays in, new
+// teams can join, and when the host starts again the groups, seeds and matches are drawn again.
+events.post("/events/:id/size", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!(await canManage(c, user, event))) return fail(c, 403, "Only the host or an event admin can change this.");
+  if (event.status === "completed") return fail(c, 409, "This event is finished.");
+  const body = await readJson(c);
+  const db = c.env.DB;
+  const word = event.kind === "tournament" && event.team_size === 1 ? "players" : "teams";
+  const maxTeams = Number(body.max_teams);
+  const { min } = LIMITS[event.kind as "league" | "tournament"];
+  if (!Number.isSafeInteger(maxTeams) || maxTeams < min) return fail(c, 400, `Enter how many ${word} can join (at least ${min}).`);
+  const signedUp = await countEntries(db, event.id);
+  if (maxTeams < signedUp)
+    return fail(c, 400, `${signedUp} ${word} are already in, so the limit can't be lower than ${signedUp}. Take ${word} out on the Teams tab first.`);
+  let groups = event.groups || 1;
+  if (event.kind === "league") {
+    const league = checkLeagueOptions(
+      {
+        groups: body.groups ?? groups, weeks: event.weeks, round_robins: event.round_robins, playoff_format: event.playoff_format,
+        playoff_wb_per_group: event.playoff_wb_per_group, playoff_lb_per_group: event.playoff_lb_per_group, playoff_reset: event.playoff_reset,
+      },
+      maxTeams,
+    );
+    if (typeof league === "string") return fail(c, 400, league);
+    groups = league.groups;
+  }
+  const groupsChanged = event.kind === "league" && groups !== (event.groups || 1);
+  if (maxTeams === event.max_teams && !groupsChanged && event.status === "registration") return c.json({ ok: true, reopened: false });
+
+  const sizeUpdate = db
+    .prepare(`UPDATE events SET max_teams = ?, groups = ?${groupsChanged ? ", playoff_weeks = NULL" : ""} WHERE id = ?`)
+    .bind(maxTeams, groups, event.id);
+  if (event.status === "registration") {
+    await sizeUpdate.run();
+    return c.json({ ok: true, reopened: false });
+  }
+
+  // Started: only while nothing has been played, because redrawing would throw results away.
+  const played = await matchesWithResults(db, event.id);
+  if (played)
+    return fail(c, 409, `${played} match${played === 1 ? " already has" : "es already have"} a result or score report, so the ${event.kind === "league" ? "groups and schedule" : "bracket"} can't be drawn again. You can only change this before any match is played.`);
+  if (event.series_id) {
+    const open = await db
+      .prepare("SELECT series_season FROM events WHERE series_id = ? AND status = 'registration' AND id != ? LIMIT 1")
+      .bind(event.series_id, event.id)
+      .first<{ series_season: number }>();
+    if (open) return fail(c, 409, `Season ${open.series_season} of this series is already open for sign-ups, and only one season can be open at a time.`);
+  }
+  const reopen = await db
+    .prepare("UPDATE events SET status = 'registration', started_at = NULL, phase = NULL, playoffs_at = NULL WHERE id = ? AND status = 'in_progress'")
+    .bind(event.id)
+    .run();
+  if (!reopen.meta.changes) return fail(c, 409, "This event changed a moment ago. Refresh and try again.");
+  const inEvent = "match_id IN (SELECT id FROM matches WHERE event_id = ?)";
+  const message = `${event.name} has reopened for sign-ups so more ${word} can join (up to ${maxTeams}${event.kind === "league" && groups > 1 ? `, in ${groups} groups` : ""}). You're still in. The ${event.kind === "league" ? "groups and schedule are" : "bracket is"} drawn again when the host starts it.`;
+  const link = `/event?id=${event.id}`;
+  await db.batch([
+    sizeUpdate,
+    db.prepare(`DELETE FROM match_subs WHERE ${inEvent}`).bind(event.id),
+    db.prepare(`DELETE FROM match_players WHERE ${inEvent}`).bind(event.id),
+    ...clearStats(db, inEvent, event.id),
+    db.prepare(`DELETE FROM match_stat_shots WHERE ${inEvent}`).bind(event.id),
+    db.prepare("DELETE FROM matches WHERE event_id = ?").bind(event.id),
+    db.prepare("UPDATE event_teams SET seed = NULL, group_no = NULL, playoff_seed = NULL WHERE event_id = ?").bind(event.id),
+    // Tell everyone in: team owners, captains, coaches, 1v1 players and picked tournament players.
+    db
+      .prepare(
+        `INSERT INTO notifications (user_id, event_id, message, link, created_at)
+         SELECT DISTINCT uid, ?1, ?2, ?3, ?4 FROM (
+           SELECT t.owner_id AS uid FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?1
+           UNION SELECT t.captain_id FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?1
+           UNION SELECT t.coach_id FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?1
+           UNION SELECT t.solo_user_id FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?1
+           UNION SELECT user_id FROM event_players WHERE event_id = ?1) WHERE uid IS NOT NULL`,
+      )
+      .bind(event.id, message, link, Date.now()),
+    eventAlert(db, "news_start", event.id, `**${event.name}** has reopened for sign-ups: room for up to ${maxTeams} ${word}${event.kind === "league" && groups > 1 ? ` in ${groups} groups` : ""}.`, link, false),
+  ]);
+  return c.json({ ok: true, reopened: true });
+});
+
 // ---- Match results ----
 // Captains of the two teams in a match report its score. The first report waits for the other
 // captain to confirm it; if they report a different score instead, the match is flagged as
