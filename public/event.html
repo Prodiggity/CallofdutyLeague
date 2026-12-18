@@ -19,7 +19,10 @@
     <p><a href="/leagues" id="back">&larr; All leagues</a></p>
     <div class="page-head">
       <div class="event-head"><span id="event-logo"></span><h1 id="title">Event</h1></div>
-      <button type="button" class="secondary small" onclick="showRules()">CDL Rules</button>
+      <div class="row head-actions">
+        <a class="button small discord-join" id="discord-join" hidden target="_blank" rel="noopener noreferrer">Join Discord</a>
+        <button type="button" class="secondary small" onclick="showRules()">CDL Rules</button>
+      </div>
     </div>
     <p class="muted" id="sub"></p>
     <div class="row series-line" id="series-line" hidden></div>
@@ -88,6 +91,15 @@
           </div>
           <p class="muted small" id="public-at-note" hidden></p>
         </div>
+        <form id="discord-invite-form" class="discord-invite-tools" novalidate>
+          <label for="discord-invite-input"><strong>Your Discord server</strong> <span class="muted small">(players see a "Join Discord" button at the top of this page)</span></label>
+          <div class="row" style="align-items:center">
+            <input id="discord-invite-input" type="text" inputmode="url" maxlength="200" placeholder="https://discord.gg/yourinvite" autocomplete="off" style="flex:1 1 220px">
+            <button type="submit" class="small">Save</button>
+            <button type="button" class="small secondary" id="discord-invite-remove" hidden>Remove</button>
+          </div>
+          <p class="muted small" style="margin-top:4px">In Discord: right-click your server &gt; Invite People, and set the link to never expire.</p>
+        </form>
         <label class="check" id="casters-toggle" hidden><input type="checkbox" id="casters-check"> Casters allowed <span class="muted small">(teams can request a caster for their matches, and casters accept)</span></label>
         <div class="row">
           <button id="start" type="button" hidden>Close sign-ups and start</button>
@@ -750,6 +762,9 @@
             event.status === "in_progress" && tDays().days.length > 1
               ? el("button", { type: "button", class: "small secondary", style: "margin-left:8px", onclick: () => { go(d.day)(); showTab(tabName); renderMatches(); renderPlayoffs(); } }, "See matches") : null)))));
       }
+      if (event.discord_invite)
+        row("Discord", el("a", { href: event.discord_invite, target: "_blank", rel: "noopener noreferrer" }, event.discord_invite.replace(/^https:\/\//, "")),
+          null);
       if (event.status !== "completed" && event.casters_allowed)
         row("Casting", "Casters allowed · teams can request a caster for their matches", null);
       document.getElementById("glance").replaceChildren(...items);
@@ -1205,6 +1220,7 @@
       document.getElementById("adults-check").checked = !!event.adults_only;
       document.getElementById("casters-toggle").hidden = event.status === "completed";
       renderVisibility();
+      renderDiscordInvite();
       document.getElementById("casters-check").checked = !!event.casters_allowed;
       renderHostCheckin();
       renderSizeCard();
@@ -1478,6 +1494,34 @@
       } catch (ex) { err.textContent = ex.message; }
       btn.disabled = false;
     });
+
+    // The host's own Discord server: "Join Discord" in the header (every tab) and the Host tools field.
+    function renderDiscordInvite() {
+      const link = data.event.discord_invite;
+      const join = document.getElementById("discord-join");
+      join.hidden = !link;
+      if (link) join.href = link; else join.removeAttribute("href");
+      const input = document.getElementById("discord-invite-input");
+      if (document.activeElement !== input) input.value = link || "";
+      document.getElementById("discord-invite-remove").hidden = !link;
+    }
+    async function saveDiscordInvite(value) {
+      const r = await api(`/events/${encodeURIComponent(eventId)}/discord-invite`, { method: "POST", body: { discord_invite: value } });
+      data.event.discord_invite = r.discord_invite;
+      document.getElementById("discord-invite-input").value = r.discord_invite || "";
+      renderDiscordInvite();
+      renderOverview();
+      return r;
+    }
+    document.getElementById("discord-invite-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      act(async () => {
+        const r = await saveDiscordInvite(document.getElementById("discord-invite-input").value.trim());
+        alertBox(r.discord_invite ? "Saved. Players now see a Join Discord button at the top of the event page." : "Discord link removed.");
+      });
+    });
+    document.getElementById("discord-invite-remove").addEventListener("click", () =>
+      act(async () => { await saveDiscordInvite(""); alertBox("Discord link removed."); }));
 
     // Public / private (Host tools).
     function renderVisibility() {
