@@ -21,6 +21,7 @@
       <div class="event-head"><span id="event-logo"></span><h1 id="title">Event</h1></div>
       <div class="row head-actions">
         <a class="button small discord-join" id="discord-join" hidden target="_blank" rel="noopener noreferrer">Join Discord</a>
+        <button type="button" class="secondary small" id="share-event" hidden>Share</button>
         <button type="button" class="secondary small" onclick="showRules()">CDL Rules</button>
       </div>
     </div>
@@ -68,6 +69,21 @@
         <h2>Host tools</h2>
         <p class="muted" id="manage-help"></p>
         <p class="error" id="disputes"></p>
+        <div class="share-link-tools">
+          <label for="share-link-input"><strong>Share link</strong> <span class="muted small">(send it to teams and players; it shows the name and logo when pasted in Discord or a text)</span></label>
+          <div class="row" style="align-items:center">
+            <input id="share-link-input" type="text" readonly style="flex:1 1 220px">
+            <button type="button" class="small" id="share-link-copy">Copy link</button>
+            <span class="small share-copied" id="share-link-status" role="status"></span>
+          </div>
+          <form id="slug-form" class="row" style="align-items:center;margin-top:6px" novalidate>
+            <label for="slug-input" class="small" style="margin:0">Custom link</label>
+            <span class="slug-input"><span class="muted" id="slug-prefix"></span><input id="slug-input" type="text" maxlength="40" placeholder="CarolinaReignLeague" autocomplete="off" spellcheck="false"></span>
+            <button type="submit" class="small secondary">Save</button>
+            <button type="button" class="small secondary" id="slug-remove" hidden>Remove</button>
+          </form>
+          <p class="muted small" style="margin-top:4px">Pick a name for your own link, e.g. <span id="slug-example"></span>. Letters, numbers and dashes, no spaces.</p>
+        </div>
         <div class="logo-tools" id="logo-tools" hidden>
           <span id="logo-tools-pic"></span>
           <div>
@@ -87,7 +103,6 @@
             <label for="public-at-input" class="small" style="margin:0">Make public on</label>
             <input id="public-at-input" type="datetime-local" style="width:auto">
             <button type="button" class="small secondary" id="public-at-save">Save</button>
-            <button type="button" class="small secondary" id="copy-link">Copy link</button>
           </div>
           <p class="muted small" id="public-at-note" hidden></p>
         </div>
@@ -299,7 +314,8 @@
   <script src="/app.js"></script>
   <script src="/casts.js"></script>
   <script>
-    const eventId = new URLSearchParams(location.search).get("id");
+    // /event?id=12, or a share link (/e/12 or a custom /CarolinaReignLeague): the server puts the id in a meta tag.
+    const eventId = new URLSearchParams(location.search).get("id") || document.querySelector('meta[name="event-id"]')?.content || null;
     const pageError = document.getElementById("page-error");
     let data;
     // What's picked on the page. Kept across refreshes after an action. The tab is also kept in the address (#standings).
@@ -1145,6 +1161,7 @@
       }
       const statusClass = { registration: "pill open", in_progress: "pill live", completed: "pill" }[event.status];
       document.getElementById("event-logo").replaceChildren(eventLogo({ ...event, series_id: sr ? sr.id : event.series_id }, 64));
+      document.getElementById("share-event").hidden = false;
       document.getElementById("title").replaceChildren(event.name, event.partner ? partnerBadge() : "", event.visibility === "private" ? privateBadge(event) : "", event.adults_only ? adultsBadge() : "", el("span", { class: statusClass }, EVENT_STATUS[event.status]));
       const leagueBits = event.kind === "league" ? [
         event.groups > 1 ? `${event.groups} groups` : null,
@@ -1220,6 +1237,7 @@
       document.getElementById("adults-check").checked = !!event.adults_only;
       document.getElementById("casters-toggle").hidden = event.status === "completed";
       renderVisibility();
+      renderShareLink();
       renderDiscordInvite();
       document.getElementById("casters-check").checked = !!event.casters_allowed;
       renderHostCheckin();
@@ -1553,11 +1571,53 @@
         const r = await saveVisibility(true, v ? new Date(v).getTime() : null);
         alertBox(r.public_at ? `Saved. This event goes public on ${formatDateTime(r.public_at)}.` : "Saved. This event stays private until you switch it off.");
       }));
-    document.getElementById("copy-link").addEventListener("click", async () => {
-      const url = `${location.origin}/event?id=${encodeURIComponent(eventId)}`;
-      try { await navigator.clipboard.writeText(url); alertBox("Link copied. Anyone with it can open this event."); }
-      catch { alertBox(`Share this link: ${url}`); }
+    // Share link (/e/<id>): the Share button in the header (everyone) and the box in Host tools.
+    const shareUrl = () => data && data.event.slug ? `${location.origin}/${data.event.slug}` : `${location.origin}/e/${encodeURIComponent(eventId)}`;
+    function renderShareLink() {
+      document.getElementById("share-link-input").value = shareUrl();
+      const host = location.host.replace(/^www\./, "");
+      document.getElementById("slug-prefix").textContent = `${host}/`;
+      document.getElementById("slug-example").textContent = `${host}/CarolinaReignLeague`;
+      const input = document.getElementById("slug-input");
+      if (document.activeElement !== input) input.value = data.event.slug || "";
+      document.getElementById("slug-remove").hidden = !data.event.slug;
+    }
+    async function saveSlug(value) {
+      const r = await api(`/events/${encodeURIComponent(eventId)}/slug`, { method: "POST", body: { slug: value } });
+      data.event.slug = r.slug;
+      document.getElementById("slug-input").value = r.slug || "";
+      renderShareLink();
+      return r;
+    }
+    document.getElementById("slug-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      act(async () => {
+        const r = await saveSlug(document.getElementById("slug-input").value.trim());
+        alertBox(r.slug ? `Saved. Your link is now ${shareUrl()} (the old /e/${eventId} link still works).` : "Custom link removed. The short link still works.");
+      });
     });
+    document.getElementById("slug-remove").addEventListener("click", () =>
+      act(async () => { await saveSlug(""); alertBox("Custom link removed. The short link still works."); }));
+    async function copyShareLink() {
+      const url = shareUrl();
+      if (navigator.share && matchMedia("(pointer: coarse)").matches) {
+        try { await navigator.share({ title: data ? data.event.name : document.title, url }); return; }
+        catch (ex) { if (ex && ex.name === "AbortError") return; }
+      }
+      try { await navigator.clipboard.writeText(url); alertBox(`Link copied: ${url}`); }
+      catch { alertBox(`Share this link: ${url}`); }
+    }
+    document.getElementById("share-event").addEventListener("click", copyShareLink);
+    document.getElementById("share-link-copy").addEventListener("click", async () => {
+      const input = document.getElementById("share-link-input");
+      input.select();
+      const status = document.getElementById("share-link-status");
+      try { await navigator.clipboard.writeText(input.value); status.textContent = "✓ Copied"; }
+      catch { status.textContent = "Selected: press Ctrl+C (or long-press and Copy)"; }
+      clearTimeout(status._t);
+      status._t = setTimeout(() => (status.textContent = ""), 4000);
+    });
+    document.getElementById("share-link-input").addEventListener("focus", (e) => e.target.select());
     document.getElementById("casters-check").addEventListener("change", (e) =>
       act(async () => {
         await api(`/events/${encodeURIComponent(eventId)}/casters-allowed`, { method: "POST", body: { on: e.target.checked } });
