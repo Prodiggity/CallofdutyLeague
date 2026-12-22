@@ -778,7 +778,7 @@
       const base = $("name").value.trim() || $("name").placeholder;
       $("divisions-help").textContent = `Creates: ${inputs.map((x) => `${base} - ${x.value.trim() || x.placeholder}`).join(", ")}. ` +
         `Each one has its own sign-ups and results, and starts with the settings on this form. A team can only play in one of them. ` +
-        `${$("series_id").value === "new" ? "Each division also gets its own series. " : ""}You can't add or rename divisions after this.`;
+        `${$("series_id").value === "new" ? "Each division also gets its own series. " : ""}You can fix a division's name later in Host tools, but you can't add more divisions.`;
       $("create-submit").textContent = `Create ${inputs.length} divisions`;
     }
     $("add-division").addEventListener("click", () => { const input = addDivision(); syncForm(); input.focus(); });

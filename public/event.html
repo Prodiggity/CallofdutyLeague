@@ -70,6 +70,13 @@
         <h2>Host tools</h2>
         <p class="muted" id="manage-help"></p>
         <p class="error" id="disputes"></p>
+        <form id="division-form" class="discord-invite-tools" hidden novalidate>
+          <label for="division-input"><strong>Division name</strong> <span class="muted small">(changes this division's name everywhere on the site)</span></label>
+          <div class="row" style="align-items:center">
+            <input id="division-input" type="text" maxlength="30" autocomplete="off" style="flex:1 1 220px">
+            <button type="submit" class="small">Save</button>
+          </div>
+        </form>
         <div class="share-link-tools">
           <label for="share-link-input"><strong>Share link</strong> <span class="muted small">(send it to teams and players; it shows the name and logo when pasted in Discord or a text)</span></label>
           <div class="row" style="align-items:center">
@@ -1201,6 +1208,9 @@
       divLine.hidden = !event.division;
       divLine.replaceChildren(el("span", { class: "muted" }, divs.length > 1 ? "Divisions" : "Division"),
         ...divs.map((d) => el("a", { class: `button small${d.id === event.id ? "" : " secondary"}`, href: `/event?id=${d.id}`, ...(d.id === event.id ? { "aria-current": "page" } : {}) }, d.division)));
+      document.getElementById("division-form").hidden = !event.division;
+      const divInput = document.getElementById("division-input");
+      if (document.activeElement !== divInput) divInput.value = event.division || "";
       const statusClass = { registration: "pill open", in_progress: "pill live", completed: "pill" }[event.status];
       document.getElementById("event-logo").replaceChildren(eventLogo({ ...event, series_id: sr ? sr.id : event.series_id }, 64));
       document.getElementById("share-event").hidden = false;
@@ -1579,6 +1589,17 @@
         alertBox(r.notified ? `Announcement posted. ${r.notified} player${r.notified === 1 ? " was" : "s were"} notified.` : "Announcement posted.");
       } catch (ex) { err.textContent = ex.message; }
       btn.disabled = false;
+    });
+
+    // Skill divisions: the host can fix the division's name.
+    document.getElementById("division-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      act(async () => {
+        const input = document.getElementById("division-input");
+        const r = await api(`/events/${encodeURIComponent(eventId)}/division`, { method: "POST", body: { division: input.value } });
+        input.blur(); // so the page redraw shows the saved name
+        alertBox(`Saved. This division is now called ${r.division}.`);
+      });
     });
 
     // The host's own Discord server: "Join Discord" in the header (every tab) and the Host tools field.

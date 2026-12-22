@@ -21,7 +21,7 @@ import { GAME_MODES } from "./rules";
 import { vetoSummary } from "./veto";
 import { listAnnouncements } from "./announcements";
 import { seriesForDivisions, seriesForNewEvent, seriesInfo } from "./series";
-import { checkDivisions, divisionName, divisionsOf, otherDivisions } from "./divisions";
+import { checkDivisions, divisionName, divisionsOf, otherDivisions, renameDivision } from "./divisions";
 import { placements } from "./profiles";
 import { checkLater, checkMany, matchPlayerIds } from "./achievements";
 
@@ -1295,6 +1295,16 @@ events.post("/events/:id/discord-invite", requireUser, async (c) => {
 });
 
 // The host sets or removes the event's custom share link (crownedarena.com/<name>, see src/eventlink.ts). Empty removes it.
+events.post("/events/:id/division", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!(await canManage(c, user, event))) return fail(c, 403, "Only the host or an event admin can change this.");
+  const done = await renameDivision(c.env.DB, event, (await readJson(c)).division);
+  if (typeof done === "string") return fail(c, 400, done);
+  return c.json({ ok: true, ...done });
+});
+
 events.post("/events/:id/slug", requireUser, async (c) => {
   const user = c.get("user")!;
   const event = await getEvent(c, idParam(c, "id"));
