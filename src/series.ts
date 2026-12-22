@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { bannedMessage, isBanned, requireUser, verificationProblem } from "./auth";
 import { teamAlert } from "./discord";
+import { divisionName } from "./divisions";
 import { minorsOf } from "./events";
 import type { AppEnv, User } from "./types";
 import { fail, readJson } from "./util";
@@ -91,6 +92,34 @@ export async function seriesForNewEvent(
   const open = await openSeason(db, s.id);
   if (open) return `Season ${open.series_season} of ${s.name} is still open for sign-ups. Start it (or delete it) before adding the next season.`;
   return { id: s.id, season: await nextSeasonNo(db, s.id) };
+}
+
+/**
+ * Same, for an event made with skill divisions: a new series becomes one series per division
+ * ("Winter League - Gold"), in the order of `divisions`, each starting at Season 1.
+ */
+export async function seriesForDivisions(
+  db: D1Database,
+  user: User,
+  kind: Kind,
+  body: Record<string, unknown>,
+  divisions: string[],
+): Promise<{ id: number; season: number }[] | string | null> {
+  if (body.series_id !== undefined && body.series_id !== null && body.series_id !== "")
+    return "Divisions can't be added to a series that already exists. Pick a new series or no series, or switch divisions off.";
+  const base = cleanName(body.new_series);
+  if (!base) return null;
+  const names = divisions.map((d) => divisionName(base, d));
+  for (const n of names) {
+    if (!SERIES_NAME_RE.test(n)) return `Each division gets its own series, and "${n}" doesn't work as a series name: 3 to 40 characters (letters, numbers, spaces and simple punctuation).`;
+    if (await db.prepare("SELECT 1 AS x FROM series WHERE name = ? COLLATE NOCASE").bind(n).first())
+      return `There's already a series called ${n}.`;
+  }
+  const now = Date.now();
+  const rows = await db.batch<{ id: number }>(
+    names.map((n) => db.prepare("INSERT INTO series (kind, name, host_id, created_at) VALUES (?, ?, ?, ?) RETURNING id").bind(kind, n, user.id, now)),
+  );
+  return rows.map((r) => ({ id: r.results[0].id, season: 1 }));
 }
 
 /** Owners and captains of the teams that played a season: they hear when the next one opens. */

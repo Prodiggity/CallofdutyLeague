@@ -20,7 +20,8 @@ import { checkDays, dayOfMatch, dayStarts, daysSummary, parseDays, tournamentRou
 import { GAME_MODES } from "./rules";
 import { vetoSummary } from "./veto";
 import { listAnnouncements } from "./announcements";
-import { seriesForNewEvent, seriesInfo } from "./series";
+import { seriesForDivisions, seriesForNewEvent, seriesInfo } from "./series";
+import { checkDivisions, divisionName, divisionsOf, otherDivisions, renameDivision } from "./divisions";
 import { placements } from "./profiles";
 import { checkLater, checkMany, matchPlayerIds } from "./achievements";
 
@@ -82,6 +83,9 @@ export interface EventRow {
   discord_invite: string | null;
   /** Custom share link name (crownedarena.com/<slug>), or null. */
   slug: string | null;
+  /** Skill divisions: the host's name for this one, and the id shared by the events created together (divisions.ts). */
+  division: string | null;
+  division_set: string | null;
   description: string;
   max_teams: number;
   best_of: number;
@@ -483,7 +487,7 @@ events.get("/events", async (c) => {
     `SELECT e.id, e.kind, e.name, e.game, e.max_teams, e.best_of, e.starts_at, e.status, e.created_at,
             e.groups, e.weeks, e.round_robins, e.signup_approval, e.casters_allowed, e.adults_only, e.playoff_format, e.team_size, e.game_mode, u.username AS organizer,
             e.visibility, e.public_at, u.is_partner AS partner, e.series_id, e.series_season, sr.name AS series_name,
-            e.parent_event_id, pe.name AS parent_name, e.logo_at, sr.logo_at AS series_logo_at,
+            e.parent_event_id, pe.name AS parent_name, e.division, e.logo_at, sr.logo_at AS series_logo_at,
             (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
             COALESCE(cu.username, ct.name) AS champion_name, ct.tag AS champion_tag
        FROM events e
@@ -531,6 +535,10 @@ events.post("/events", requireUser, async (c) => {
   const name = String(body.name ?? "").trim().replace(/\s+/g, " ");
   if (!EVENT_NAME_RE.test(name))
     return fail(c, 400, "Name must be 3 to 60 characters (letters, numbers, spaces and simple punctuation).");
+  // Skill divisions: one event per division, all with the settings below.
+  const divisions = checkDivisions(body.divisions, name);
+  if (typeof divisions === "string") return fail(c, 400, divisions);
+  if (divisions && parent) return fail(c, 400, "A minor tournament can't have divisions.");
   // Every event is for the current Call of Duty, so there is no game to pick (the old column stays empty).
   const game = "";
   // Every event follows the official CDL rules (the "CDL Rules" pop-up), so there is no rules box any more.
@@ -636,24 +644,35 @@ events.post("/events", requireUser, async (c) => {
   }
   // Optionally a season of one of the host's series (or Season 1 of a new one). Checked last, since
   // a new series is created here.
-  const inSeries = parent ? null : await seriesForNewEvent(c.env.DB, user, kind, body);
+  // With divisions, a new series is one series per division, so each has its own seasons.
+  const inSeries = parent || divisions ? null : await seriesForNewEvent(c.env.DB, user, kind, body);
   if (typeof inSeries === "string") return fail(c, 400, inSeries);
+  const divisionSeries = divisions ? await seriesForDivisions(c.env.DB, user, kind, body, divisions) : null;
+  if (typeof divisionSeries === "string") return fail(c, 400, divisionSeries);
 
-  const row = await c.env.DB.prepare(
+  const divisionSet = divisions ? crypto.randomUUID() : null;
+  const insert = (eventName: string, division: string | null, inSeries: { id: number; season: number } | null) => c.env.DB.prepare(
     `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
                          groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of, team_size, game_mode, checkin_minutes, series_id, series_season, parent_event_id, league_teams_only,
-                         scoring, minor_bonus, minor_seeding, round_robins, signup_approval, casters_allowed, adults_only, tournament_days, visibility, public_at, discord_invite, group_mode)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+                         scoring, minor_bonus, minor_seeding, round_robins, signup_approval, casters_allowed, adults_only, tournament_days, visibility, public_at, discord_invite, group_mode, division, division_set)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
     .bind(
-      kind, name, game, description, maxTeams, bestOf, startsAt, user.id, Date.now(),
+      kind, eventName, game, description, maxTeams, bestOf, startsAt, user.id, Date.now(),
       league?.groups ?? 1, league?.weeks ?? null, league?.format ?? (tourneyFormat === "double" ? "double" : "none"), league?.wb ?? 0, league?.lb ?? 0,
       league?.reset ?? tourneyReset, finalBestOf, teamSize, gameMode, checkinMinutes,
       inSeries?.id ?? null, inSeries?.season ?? null,
       parent?.id ?? null, parent && (minorSeeding || (body.league_teams_only !== false && body.league_teams_only !== 0)) ? 1 : 0,
       scoring, minorBonus, minorSeeding ? 1 : 0, league?.robins ?? 1, signupApproval, castersAllowed, adultsOnly, tourneyDays, vis.visibility, vis.public_at, discordInvite, groupMode,
-    )
-    .first<{ id: number }>();
+      division, divisionSet,
+    );
+  if (divisions) {
+    // One batch, so either every division is created or none is.
+    const made = await c.env.DB.batch<{ id: number }>(divisions.map((d, i) => insert(divisionName(name, d), d, divisionSeries?.[i] ?? null)));
+    const created = made.map((r, i) => ({ id: r.results[0].id, series_id: divisionSeries?.[i].id ?? null, new_series: !!divisionSeries }));
+    return c.json({ event: created[0], events: created }, 201);
+  }
+  const row = await insert(name, null, inSeries).first<{ id: number }>();
   if (minorSeeding && parent) {
     // Every team in the league is entered (it plays with its active roster, like in the league).
     await c.env.DB.prepare(
@@ -677,7 +696,8 @@ events.post("/events", requireUser, async (c) => {
     ]);
   }
   // series_id lets the form put the logo on a series it just created, too.
-  return c.json({ event: { id: row!.id, series_id: inSeries?.id ?? null, new_series: !!inSeries && inSeries.season === 1 } }, 201);
+  const created = { id: row!.id, series_id: inSeries?.id ?? null, new_series: !!inSeries && inSeries.season === 1 };
+  return c.json({ event: created, events: [created] }, 201);
 });
 
 // ---- View an event: teams, matches, standings ----
@@ -785,6 +805,8 @@ events.get("/events/:id", async (c) => {
     event: (({ discord_webhook: _hook, discord_routes: _routes, ...rest }) => ({ ...rest, series_logo_at: seriesLogoAt, organizer: organizer?.username ?? "unknown", partner: !!organizer?.is_partner }))(event),
     // The host's series this event is a season of, with every season for the season switcher.
     series: event.parent_event_id ? null : await seriesInfo(db, event),
+    // The other skill divisions created together with this one (empty without divisions).
+    divisions: await divisionsOf(db, user, event),
     // Minor tournaments: the league this one belongs to, or (for a league) the minors inside it.
     parent: event.parent_event_id
       ? await db.prepare("SELECT id, name, status FROM events WHERE id = ?").bind(event.parent_event_id).first()
@@ -838,6 +860,8 @@ events.get("/events/:id", async (c) => {
       captain_teams: myTeams.results.map((t) => ({ ...t, registered: registered.has(t.id), pending: pendingIds.has(t.id), starters: starters[t.id] ?? [] })),
       // 1v1: whether the viewer has entered on their own, and their entry's id.
       solo_entry_id: soloId !== undefined && registered.has(soloId) ? soloId : null,
+      // Teams (and the 1v1 entry) of the viewer already in another division of this event, by team id.
+      other_divisions: user ? await otherDivisions(db, event, [...myTeams.results.map((t) => t.id), ...(soloId !== undefined ? [soloId] : [])]) : {},
       has_ign: !!user?.ign,
       // 1v1 in an 18+ event: whether the viewer can enter.
       is_adult: !!user && isAdult(user.birth_date),
@@ -940,6 +964,8 @@ events.post("/events/:id/teams", requireUser, async (c) => {
     if (event.adults_only && !isAdult(user.birth_date)) return fail(c, 403, "This tournament is 18+ only.");
     if (await full()) return fail(c, 409, "This tournament is full.");
     const teamId = await soloTeam(db, user);
+    const elsewhere = (await otherDivisions(db, event, [teamId]))[teamId];
+    if (elsewhere) return fail(c, 409, `You're already in the ${elsewhere} division, and you can only play in one.`);
     const r = await db
       .prepare("INSERT OR IGNORE INTO event_teams (event_id, team_id, registered_by, registered_at) VALUES (?, ?, ?, ?)")
       .bind(event.id, teamId, user.id, Date.now())
@@ -961,6 +987,9 @@ events.post("/events/:id/teams", requireUser, async (c) => {
     return fail(c, 403, "Only the team owner or captain can sign the team up.");
   if (leagueOnly && !(await db.prepare("SELECT 1 AS x FROM event_teams WHERE event_id = ? AND team_id = ?").bind(leagueOnly, team.id).first()))
     return fail(c, 403, `Only teams playing in ${leagueName} can enter this minor tournament.`);
+
+  const elsewhere = (await otherDivisions(db, event, [team.id]))[team.id];
+  if (elsewhere) return fail(c, 409, `${team.name} is already in the ${elsewhere} division, and a team can only play in one.`);
 
   // Tournaments: pick exactly team_size starters to play (no subs). Only they are checked and credited.
   // Leagues: the whole active roster (starters and subs) plays, as before.
@@ -1099,6 +1128,8 @@ events.post("/events/:id/requests/:teamId/approve", requireUser, async (c) => {
     .bind(event.id, teamId)
     .first<{ id: number; name: string }>();
   if (!team) return fail(c, 404, "That team has no sign-up waiting for approval.");
+  const elsewhere = (await otherDivisions(db, event, [team.id]))[team.id];
+  if (elsewhere) return fail(c, 409, `${team.name} is already in the ${elsewhere} division, and a team can only play in one. Decline this one, or take the team out of ${elsewhere} first.`);
   const problem = await leagueRosterProblem(db, team, event);
   if (problem) return fail(c, 409, `${problem} Decline it, or wait until the team fixes it.`);
   const count = await db.prepare("SELECT COUNT(*) AS n FROM event_teams WHERE event_id = ?").bind(event.id).first<{ n: number }>();
@@ -1264,6 +1295,16 @@ events.post("/events/:id/discord-invite", requireUser, async (c) => {
 });
 
 // The host sets or removes the event's custom share link (crownedarena.com/<name>, see src/eventlink.ts). Empty removes it.
+events.post("/events/:id/division", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!(await canManage(c, user, event))) return fail(c, 403, "Only the host or an event admin can change this.");
+  const done = await renameDivision(c.env.DB, event, (await readJson(c)).division);
+  if (typeof done === "string") return fail(c, 400, done);
+  return c.json({ ok: true, ...done });
+});
+
 events.post("/events/:id/slug", requireUser, async (c) => {
   const user = c.get("user")!;
   const event = await getEvent(c, idParam(c, "id"));

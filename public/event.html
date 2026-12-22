@@ -27,6 +27,7 @@
     </div>
     <p class="muted" id="sub"></p>
     <div class="row series-line" id="series-line" hidden></div>
+    <nav class="row division-line" id="division-line" aria-label="Divisions" hidden></nav>
     <p id="champion" class="champion" hidden></p>
     <p class="error" id="page-error" role="alert"></p>
     <p class="notice" id="page-notice"></p>
@@ -69,6 +70,13 @@
         <h2>Host tools</h2>
         <p class="muted" id="manage-help"></p>
         <p class="error" id="disputes"></p>
+        <form id="division-form" class="discord-invite-tools" hidden novalidate>
+          <label for="division-input"><strong>Division name</strong> <span class="muted small">(changes this division's name everywhere on the site)</span></label>
+          <div class="row" style="align-items:center">
+            <input id="division-input" type="text" maxlength="30" autocomplete="off" style="flex:1 1 220px">
+            <button type="submit" class="small">Save</button>
+          </div>
+        </form>
         <div class="share-link-tools">
           <label for="share-link-input"><strong>Share link</strong> <span class="muted small">(send it to teams and players; it shows the name and logo when pasted in Discord or a text)</span></label>
           <div class="row" style="align-items:center">
@@ -856,6 +864,8 @@
               if (confirm("Withdraw from this tournament?"))
                 act(() => api(`/events/${event.id}/teams/${viewer.solo_entry_id}`, { method: "DELETE" }));
             } }, "Withdraw"));
+        } else if (Object.keys(viewer.other_divisions).length) {
+          body.replaceChildren(el("p", { class: "muted" }, `You're already in the ${Object.values(viewer.other_divisions)[0]} division. You can only play in one.`));
         } else if (full) {
           body.replaceChildren(el("p", { class: "muted" }, "This tournament is full."));
         } else if (event.adults_only && !viewer.is_adult) {
@@ -866,7 +876,8 @@
         }
         return;
       }
-      const available = viewer.captain_teams.filter((t) => !t.registered && !t.pending);
+      const available = viewer.captain_teams.filter((t) => !t.registered && !t.pending && !viewer.other_divisions[t.id]);
+      const elsewhere = viewer.captain_teams.filter((t) => !t.registered && !t.pending && viewer.other_divisions[t.id]);
       const mine = viewer.captain_teams.filter((t) => t.registered);
       const waiting = viewer.captain_teams.filter((t) => t.pending);
       const parts = [];
@@ -877,6 +888,8 @@
       if (size) parts.push(el("p", { class: "muted" }, `This is a ${size}v${size} tournament. Pick the ${size} players from your starting lineup who will play. Subs aren't allowed, and only the players you pick get this tournament's results and trophies on their profiles.`));
       if (mine.length) parts.push(el("p", { class: "notice" }, `Signed up: ${mine.map((t) => t.name).join(", ")}`));
       if (waiting.length) parts.push(el("p", { class: "pending-note" }, `Waiting for the host's approval: ${waiting.map((t) => t.name).join(", ")}`));
+      if (event.division) parts.push(el("p", { class: "muted" }, "A team can only play in one division."));
+      if (elsewhere.length) parts.push(el("p", { class: "muted" }, `Already in another division: ${elsewhere.map((t) => `${t.name} (${viewer.other_divisions[t.id]})`).join(", ")}`));
       if (!viewer.captain_teams.length) {
         parts.push(el("p", { class: "muted" }, "Only a team's owner or captain can sign it up. ", el("a", { href: "/dashboard?create=team" }, "Create a team"), " first, or ask your captain."));
       } else if (full) {
@@ -1189,6 +1202,15 @@
         line.replaceChildren(el("span", {}, "Season ", el("strong", {}, String(sr.season)), " of ", el("a", { href: `/series?id=${sr.id}` }, sr.name)),
           ...(sr.seasons.length > 1 ? [pick] : []));
       }
+      // Skill divisions created together: a button for each one.
+      const divs = data.divisions || [];
+      const divLine = document.getElementById("division-line");
+      divLine.hidden = !event.division;
+      divLine.replaceChildren(el("span", { class: "muted" }, divs.length > 1 ? "Divisions" : "Division"),
+        ...divs.map((d) => el("a", { class: `button small${d.id === event.id ? "" : " secondary"}`, href: `/event?id=${d.id}`, ...(d.id === event.id ? { "aria-current": "page" } : {}) }, d.division)));
+      document.getElementById("division-form").hidden = !event.division;
+      const divInput = document.getElementById("division-input");
+      if (document.activeElement !== divInput) divInput.value = event.division || "";
       const statusClass = { registration: "pill open", in_progress: "pill live", completed: "pill" }[event.status];
       document.getElementById("event-logo").replaceChildren(eventLogo({ ...event, series_id: sr ? sr.id : event.series_id }, 64));
       document.getElementById("share-event").hidden = false;
@@ -1567,6 +1589,17 @@
         alertBox(r.notified ? `Announcement posted. ${r.notified} player${r.notified === 1 ? " was" : "s were"} notified.` : "Announcement posted.");
       } catch (ex) { err.textContent = ex.message; }
       btn.disabled = false;
+    });
+
+    // Skill divisions: the host can fix the division's name.
+    document.getElementById("division-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      act(async () => {
+        const input = document.getElementById("division-input");
+        const r = await api(`/events/${encodeURIComponent(eventId)}/division`, { method: "POST", body: { division: input.value } });
+        input.blur(); // so the page redraw shows the saved name
+        alertBox(`Saved. This division is now called ${r.division}.`);
+      });
     });
 
     // The host's own Discord server: "Join Discord" in the header (every tab) and the Host tools field.
