@@ -169,7 +169,7 @@
         data.series.kind === "league" ? (s.scoring === "points" ? "points table" : "wins-only table") : null,
         data.series.kind === "league" && s.groups > 1 ? `${s.groups} groups` : null,
         data.series.kind === "league" && s.round_robins > 1 ? `play each team ${s.round_robins === 2 ? "twice" : `${s.round_robins} times`}` : null,
-        data.series.kind === "league" && s.weeks ? `${s.weeks} weeks` : null,
+        data.series.kind === "league" && s.matches_per_week ? `${s.matches_per_week} match${s.matches_per_week === 1 ? "" : "es"} a week` : data.series.kind === "league" && s.weeks ? `${s.weeks} weeks` : null,
         data.series.kind === "league" && s.signup_approval ? "sign-ups need host approval" : null,
         s.adults_only ? "18+ only" : null,
         s.playoff_format !== "none" ? `${s.playoff_format === "double" ? "double" : "single"} elimination${data.series.kind === "league" ? " playoffs" : ""}` : null,

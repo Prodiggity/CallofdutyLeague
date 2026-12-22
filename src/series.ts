@@ -177,7 +177,7 @@ series.get("/series/:id", async (c) => {
     db
       .prepare(
         `SELECT e.id, e.name, e.series_season AS season, e.status, e.logo_at, e.starts_at, e.started_at, e.created_at, e.max_teams,
-                e.best_of, e.groups, e.weeks, e.scoring, e.minor_bonus, e.round_robins, e.signup_approval, e.casters_allowed, e.adults_only, e.playoff_format, e.team_size, e.game_mode, e.checkin_minutes, e.visibility, e.public_at,
+                e.best_of, e.groups, e.weeks, e.matches_per_week, e.scoring, e.minor_bonus, e.round_robins, e.signup_approval, e.casters_allowed, e.adults_only, e.playoff_format, e.team_size, e.game_mode, e.checkin_minutes, e.visibility, e.public_at,
                 (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
                 e.champion_id, COALESCE(cu.username, ct.name) AS champion_name, ct.tag AS champion_tag, ct.logo_at AS champion_logo_at,
                 ct.solo_user_id AS champion_solo_id
@@ -317,10 +317,10 @@ series.post("/series/:id/seasons", requireUser, async (c) => {
   const row = await db
     .prepare(
       `INSERT INTO events (kind, name, game, description, max_teams, best_of, starts_at, organizer_id, created_at,
-                           groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of,
+                           groups, weeks, matches_per_week, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of,
                            team_size, game_mode, checkin_minutes, discord_webhook, discord_routes, series_id, series_season, scoring, minor_bonus, round_robins, signup_approval, casters_allowed, adults_only, playoff_weeks, tournament_days, visibility, discord_invite, group_mode)
        SELECT kind, ?, game, description, ?, best_of, ?, ?, ?,
-              groups, weeks, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of,
+              groups, weeks, matches_per_week, playoff_format, playoff_wb_per_group, playoff_lb_per_group, playoff_reset, final_best_of,
               team_size, game_mode, checkin_minutes, discord_webhook, discord_routes, series_id, ?, scoring, minor_bonus, round_robins, signup_approval, casters_allowed, adults_only, playoff_weeks,
               json_remove(tournament_days, '$.starts'), visibility, discord_invite, group_mode
          FROM events WHERE id = ?

@@ -403,7 +403,7 @@
       const format = (e.kind === "league" ? [
         e.groups > 1 ? `${e.groups} groups` : "1 group",
         e.round_robins > 1 ? `play each team ${e.round_robins === 2 ? "twice" : `${e.round_robins} times`}` : null,
-        e.weeks ? `${e.weeks} weeks` : null,
+        e.matches_per_week ? `${e.matches_per_week} match${e.matches_per_week === 1 ? "" : "es"} a week` : e.weeks ? `${e.weeks} weeks` : null,
         e.playoff_format === "none" ? "no playoffs" : `${e.playoff_format === "double" ? "double" : "single"} elimination playoffs`,
       ] : [
         e.playoff_format === "double" ? "Double elimination" : "Single elimination",
