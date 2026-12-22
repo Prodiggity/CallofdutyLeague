@@ -365,11 +365,14 @@ async function sponsorBar() {
 /**
  * This week's matches: a scrolling bar under the sponsor bar with every league and tournament match of the
  * week (Monday to Sunday, in the viewer's own time zone), grouped by league / tournament with its logo and
- * name before its matches. Finished matches show the score, upcoming ones their time; each links to its
- * match page. Only the current week is ever shown, so last week's matches drop off when a new week starts.
+ * name before its matches. Finished matches show the score, upcoming ones their time, and league matches
+ * whose teams haven't agreed a time yet show TBA; each links to its match page. While the page is open the
+ * bar checks for changes every couple of minutes, so a TBA turns into the time once it's agreed. Only the current week is ever shown, so last week's matches drop off when a new week starts.
  * Hidden when there are none. Private events never show (src/ticker.ts).
  */
 let matchBarStarted = false;
+let matchBarShown = ""; // what the bar was last drawn from
+const MATCH_BAR_REFRESH = 2 * 60_000;
 /** Pages without the match bar: the Admin page and players' own pages and profiles (same as the sponsor bar). */
 const NO_MATCH_BAR = ["/admin", "/player", "/dashboard", "/settings"];
 /** Monday 00:00 of this week and of next week, in the viewer's time zone. */
@@ -383,14 +386,25 @@ function thisWeek(now = new Date()) {
 async function matchBar() {
   if (matchBarStarted || NO_MATCH_BAR.includes(location.pathname)) return;
   matchBarStarted = true;
+  await refreshMatchBar();
+  setInterval(() => { if (!document.hidden) refreshMatchBar(); }, MATCH_BAR_REFRESH);
+}
+/** Draws the match bar again if anything in it changed. fresh skips the browser's saved copy (right after a time is agreed). */
+async function refreshMatchBar(fresh = false) {
+  if (!matchBarStarted) return;
   const { from, to } = thisWeek();
   let events = [];
-  try { events = (await api(`/match-ticker?from=${from}&to=${to}`)).events || []; } catch { return; }
+  try { events = (await api(`/match-ticker?from=${from}&to=${to}${fresh ? `&fresh=${Date.now()}` : ""}`)).events || []; } catch { return; }
+  const shown = JSON.stringify(events);
+  if (shown === matchBarShown) return;
+  matchBarShown = shown;
+  document.querySelector("aside.match-bar")?.remove();
   if (!events.length) return;
   const now = Date.now();
   const team = (t, win) => el("span", { class: `match-chip-team${win ? " win" : ""}`, title: t.name }, t.tag || t.name);
   const when = (m) => {
     if (m.status === "completed") return m.forfeit ? "Final · forfeit" : "Final";
+    if (m.tba) return "TBA";
     if (!m.scheduled) return "Up now";
     if (m.at <= now) return "Score to come";
     const d = new Date(m.at);
@@ -402,7 +416,7 @@ async function matchBar() {
     const done = m.status === "completed" && m.score1 !== null && m.score2 !== null;
     return el("a", {
       class: `match-chip${done ? " done" : ""}`, href: `/match?id=${m.id}`,
-      title: `${m.team1.name} vs ${m.team2.name} · ${m.where}`,
+      title: `${m.team1.name} vs ${m.team2.name} · ${m.where}${m.tba ? " · Time to be announced" : ""}`,
     },
     el("span", { class: "match-chip-meta" }, el("span", {}, m.where), el("span", { class: "match-chip-when" }, when(m))),
     el("span", { class: "match-chip-line" },
