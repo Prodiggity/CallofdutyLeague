@@ -7,7 +7,7 @@ import type { Context } from "hono";
 import { isAdult } from "./age";
 import { REQUIRE_ACTIVISION_ID, bannedMessage, isBanned, requireUser, verificationProblem } from "./auth";
 import { expireNoShows, playWindow } from "./schedule";
-import { MAX_MATCHES_PER_WEEK, busiest, changeableWeeks, currentWeek, repack, roundsFor, weekOfRound } from "./matchesperweek";
+import { MAX_MATCHES_PER_WEEK, busiest, changeLegs, changeableWeeks, currentWeek, repack, roundsFor, weekOfRound } from "./matchesperweek";
 import { CHECKIN_WINDOWS, checkinForStart, checkinState, checkinWindow, dropUnchecked } from "./checkin";
 import { alertSummary, eventAlert, teamAlert } from "./discord";
 import { clearStats } from "./stats";
@@ -1370,6 +1370,22 @@ events.post("/events/:id/playoff-weeks", requireUser, async (c) => {
   return c.json({ ok: true });
 });
 
+/** Notifies every signed-up team's owner, captain and coach. */
+function notifyLeads(db: D1Database, eventId: number, message: string, link: string) {
+  return db
+    .prepare(
+      `INSERT INTO notifications (user_id, event_id, message, link, created_at)
+       SELECT DISTINCT uid, ?1, ?2, ?3, ?4 FROM (
+         SELECT t.owner_id AS uid FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?1
+         UNION SELECT t.captain_id FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?1
+         UNION SELECT t.coach_id FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?1) WHERE uid IS NOT NULL`,
+    )
+    .bind(eventId, message, link, Date.now());
+}
+
+const leagueMatches = async (db: D1Database, eventId: number) =>
+  (await db.prepare("SELECT * FROM matches WHERE event_id = ? AND is_bye = 0 AND COALESCE(stage, 'group') != 'playoff'").bind(eventId).all<MatchRow>()).results;
+
 /** Works out Host tools > Matches per week: what it is now, which weeks can change, and what a new number would do. */
 async function matchesPerWeekPlan(db: D1Database, event: EventRow, perWeek: number | null, fromWeek: number | null) {
   if (event.status === "registration") {
@@ -1383,7 +1399,7 @@ async function matchesPerWeekPlan(db: D1Database, event: EventRow, perWeek: numb
     const lastWeek = perWeek === null && !event.matches_per_week ? weekOfRound(rounds, rounds, event) : Math.ceil(rounds / n);
     return { per_week: now, from: 1, from_weeks: [] as number[], current_week: 0, last_week: lastWeek, matches_per_team: (groupSize - 1) * legs, moved: [], times: [] };
   }
-  const matches = (await db.prepare("SELECT * FROM matches WHERE event_id = ? AND is_bye = 0 AND COALESCE(stage, 'group') != 'playoff'").bind(event.id).all<MatchRow>()).results;
+  const matches = await leagueMatches(db, event.id);
   const current = currentWeek(event);
   const weeks = event.phase === "playoffs" ? [] : changeableWeeks(matches, current);
   // Next week by default, so teams aren't handed extra matches in a week that's already running.
@@ -1461,15 +1477,7 @@ events.post("/events/:id/matches-per-week", requireUser, async (c) => {
     db
       .prepare("UPDATE matches SET sched_at = NULL, sched_prop_at = NULL, sched_prop_team = NULL WHERE event_id = ? AND status = 'pending' AND id IN (SELECT value FROM json_each(?))")
       .bind(event.id, JSON.stringify([...cleared])),
-    db
-      .prepare(
-        `INSERT INTO notifications (user_id, event_id, message, link, created_at)
-         SELECT DISTINCT uid, ?1, ?2, ?3, ?4 FROM (
-           SELECT t.owner_id AS uid FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?1
-           UNION SELECT t.captain_id FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?1
-           UNION SELECT t.coach_id FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?1) WHERE uid IS NOT NULL`,
-      )
-      .bind(event.id, message, link, now),
+    notifyLeads(db, event.id, message, link),
     // One statement for every match that lost its time, so a big league stays within D1's limits.
     db
       .prepare(
@@ -1484,6 +1492,96 @@ events.post("/events/:id/matches-per-week", requireUser, async (c) => {
     eventAlert(db, "news_start", event.id, message, link, false),
   ]);
   return c.json({ ok: true, moved: plan.moved.length, times_cleared: cleared.size });
+});
+
+/** Works out Host tools > Playing each other: what `times` would do to the schedule, and why it can't be saved (if so). */
+async function roundRobinPlan(db: D1Database, event: EventRow, times: number) {
+  const was = Math.max(1, event.round_robins || 1);
+  const matches = event.status === "registration" ? [] : await leagueMatches(db, event.id);
+  if (!matches.length) {
+    const teams = event.max_teams || (await countEntries(db, event.id));
+    const groupSize = Math.max(2, Math.ceil(teams / Math.max(1, event.groups || 1)));
+    const rounds = roundsFor(groupSize, times);
+    return { was, per_week: null, matches_per_team: (groupSize - 1) * times, last_week: weekOfRound(rounds, rounds, event), added: [], removed: [], problem: null, ends_league_play: false };
+  }
+  const perWeek = event.matches_per_week ?? busiest(matches, 1);
+  const { added, removed, played } = changeLegs(matches, was, times, perWeek, currentWeek(event));
+  const gone = new Set(removed.map((m) => m.id));
+  const left = matches.filter((m) => !gone.has(m.id));
+  const perTeam = new Map<number, number>();
+  for (const m of [...left, ...added]) for (const t of [m.team1_id, m.team2_id]) if (t) perTeam.set(t, (perTeam.get(t) ?? 0) + 1);
+  return {
+    was, per_week: perWeek, added, removed,
+    matches_per_team: Math.max(0, ...perTeam.values()),
+    last_week: Math.max(lastLeagueWeek(left), ...added.map((m) => m.week)),
+    problem: played
+      ? `${played} of the matches this would take off already ${played === 1 ? "has" : "have"} a result or report, so teams can't play each other fewer times now.`
+      : left.length + added.length > MAX_LEAGUE_MATCHES
+        ? `That would make ${left.length + added.length} matches, more than the ${MAX_LEAGUE_MATCHES} a league can hold.`
+        : null,
+    // Every match left has a result: the playoffs are drawn (or the league finishes) straight away.
+    ends_league_play: removed.length > 0 && left.every((m) => m.status === "completed"),
+  };
+}
+
+const readTimes = (v: unknown) => {
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 1 && n <= MAX_ROUND_ROBINS ? n : null;
+};
+
+// Leagues: how many times the teams in a group play each other. GET is the preview for the Host tools card.
+events.get("/events/:id/round-robins", requireUser, async (c) => {
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!(await canManage(c, c.get("user")!, event))) return fail(c, 403, "Only the host or an event admin can see this.");
+  if (event.kind !== "league") return fail(c, 400, "Only leagues have this setting.");
+  const { added, removed, ...plan } = await roundRobinPlan(c.env.DB, event, readTimes(c.req.query("n")) ?? Math.max(1, event.round_robins || 1));
+  return c.json({ ...plan, added: added.length, removed: removed.length, times_removed: removed.filter((m) => m.sched_at !== null).length });
+});
+
+// Before the start the number is saved for the draw. After it (until the playoffs are drawn) matches are
+// added after each group's last round, or the last round robins come off while none of them has a result.
+events.post("/events/:id/round-robins", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!(await canManage(c, user, event))) return fail(c, 403, "Only the host or an event admin can change this.");
+  if (event.kind !== "league") return fail(c, 400, "Only leagues have this setting.");
+  if (event.status === "completed") return fail(c, 409, "This event is finished.");
+  if (event.phase === "playoffs") return fail(c, 409, "The playoffs have been drawn, so league play can't change anymore.");
+  const times = readTimes((await readJson(c)).round_robins);
+  if (!times) return fail(c, 400, `Teams can play each other 1 to ${MAX_ROUND_ROBINS} times.`);
+  const db = c.env.DB;
+  const plan = await roundRobinPlan(db, event, times);
+  if (plan.problem) return fail(c, 409, plan.problem);
+  if (times === plan.was) return c.json({ ok: true, added: 0, removed: 0 });
+
+  // Claim the change, so two saves at once can't add the same matches twice. Once the league has started,
+  // its length comes from the schedule, so a planned number of weeks no longer applies.
+  const claim = await db
+    .prepare(
+      `UPDATE events SET round_robins = ?1, weeks = CASE WHEN ?2 IS NULL THEN weeks END, matches_per_week = COALESCE(?2, matches_per_week)
+        WHERE id = ?3 AND round_robins = ?4 AND status = ?5 AND phase IS NOT 'playoffs'`,
+    )
+    .bind(times, plan.per_week, event.id, event.round_robins, event.status)
+    .run();
+  if (!claim.meta.changes) return fail(c, 409, "This league changed a moment ago. Refresh and try again.");
+  if (event.status === "registration") return c.json({ ok: true, added: 0, removed: 0 });
+
+  const often = times === 1 ? "once" : times === 2 ? "twice" : `${times} times`;
+  const message = `The ${event.name} schedule changed: teams in a group now play each other ${often}. ${
+    plan.added.length ? "New matches were added after the ones you already had." : "The extra matches at the end were taken off."}`;
+  const link = `/event?id=${event.id}#schedule`;
+  await db.batch([
+    ...(plan.added.length ? [insertMatches(db, event.id, Date.now(), plan.added.map((m) => ({ ...m, stage: "group" as const })))] : []),
+    // Line-up changes, chats and casts of a removed match go with it.
+    db.prepare("DELETE FROM matches WHERE event_id = ? AND id IN (SELECT value FROM json_each(?))").bind(event.id, JSON.stringify(plan.removed.map((m) => m.id))),
+    notifyLeads(db, event.id, message, link),
+    eventAlert(db, "news_start", event.id, message, link, false),
+  ]);
+  if (plan.added.length) await markReady(db, event);
+  if (plan.ends_league_play) await refreshLeagueStatus(c, event.id);
+  return c.json({ ok: true, added: plan.added.length, removed: plan.removed.length });
 });
 
 /**

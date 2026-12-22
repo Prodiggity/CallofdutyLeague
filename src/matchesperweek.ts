@@ -71,3 +71,45 @@ export function busiest(matches: LeagueMatch[], from: number) {
   }
   return Math.max(1, ...[...rounds.values()].map((s) => s.size));
 }
+
+interface PairMatch extends LeagueMatch {
+  slot: number;
+  team1_id: number | null;
+  team2_id: number | null;
+}
+
+const hasResult = (m: LeagueMatch & { forfeit_team_id?: number | null; stats_status?: string | null }) =>
+  m.status === "completed" || m.report_team_id !== null || m.noshow_team_id !== null || !!m.forfeit_team_id || !!m.stats_status;
+
+/**
+ * What changing how often teams play each other (from `was` to `now` times) does to a league that has
+ * started. More: each group's first round robin is repeated after its last round, swapping who is listed
+ * first every other time, and the new rounds fill later weeks at `perWeek` a week. Fewer: the last round
+ * robins come off; `played` counts matches in them that already have a result or report.
+ */
+export function changeLegs<T extends PairMatch>(matches: T[], was: number, now: number, perWeek: number, current: number) {
+  const added: { round: number; slot: number; group_no: number | null; week: number; team1_id: number | null; team2_id: number | null }[] = [];
+  const removed: T[] = [];
+  const nextSlot = new Map<number, number>();
+  for (const m of matches) nextSlot.set(m.round, Math.max(nextSlot.get(m.round) ?? 0, m.slot + 1));
+  for (const group of new Set(matches.map((m) => m.group_no))) {
+    const mine = matches.filter((m) => m.group_no === group);
+    const perLeg = Math.max(...mine.map((m) => m.round)) / was;
+    removed.push(...mine.filter((m) => m.round > perLeg * now));
+    // Carry on in the group's last week if it's still to come and has room, else in the week after.
+    let week = Math.max(...mine.map(weekOf));
+    let inWeek = new Set(mine.filter((m) => weekOf(m) === week).map((m) => m.round)).size;
+    if (week <= current) [week, inWeek] = [current, perWeek];
+    for (let round = perLeg * was + 1; round <= perLeg * now; round++) {
+      if (inWeek >= perWeek) [week, inWeek] = [week + 1, 0];
+      inWeek++;
+      const swap = Math.floor((round - 1) / perLeg) % 2 === 1;
+      for (const m of mine.filter((x) => x.round === ((round - 1) % perLeg) + 1)) {
+        const slot = nextSlot.get(round) ?? 0;
+        nextSlot.set(round, slot + 1);
+        added.push({ round, slot, group_no: group, week, team1_id: swap ? m.team2_id : m.team1_id, team2_id: swap ? m.team1_id : m.team2_id });
+      }
+    }
+  }
+  return { added, removed, played: removed.filter(hasResult).length };
+}
