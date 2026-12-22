@@ -44,3 +44,20 @@ export async function divisionsOf(db: D1Database, user: User | null, event: { id
     .all<{ id: number; division: string; status: string }>();
   return rows.results;
 }
+
+/**
+ * A team plays in one division only (Richard's rule). For each of these teams that is already signed up for,
+ * or waiting for approval in, another division created together with this event: that division's name.
+ */
+export async function otherDivisions(db: D1Database, event: { id: number; division_set: string | null }, teamIds: number[]): Promise<Record<number, string>> {
+  if (!event.division_set || !teamIds.length) return {};
+  const rows = await db
+    .prepare(
+      `SELECT x.team_id, e.division FROM events e
+         JOIN (SELECT event_id, team_id FROM event_teams UNION SELECT event_id, team_id FROM event_signup_requests) x ON x.event_id = e.id
+        WHERE e.division_set = ?1 AND e.id != ?2 AND x.team_id IN (SELECT value FROM json_each(?3))`,
+    )
+    .bind(event.division_set, event.id, JSON.stringify(teamIds))
+    .all<{ team_id: number; division: string }>();
+  return Object.fromEntries(rows.results.map((r) => [r.team_id, r.division]));
+}

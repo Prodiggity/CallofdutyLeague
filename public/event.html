@@ -857,6 +857,8 @@
               if (confirm("Withdraw from this tournament?"))
                 act(() => api(`/events/${event.id}/teams/${viewer.solo_entry_id}`, { method: "DELETE" }));
             } }, "Withdraw"));
+        } else if (Object.keys(viewer.other_divisions).length) {
+          body.replaceChildren(el("p", { class: "muted" }, `You're already in the ${Object.values(viewer.other_divisions)[0]} division. You can only play in one.`));
         } else if (full) {
           body.replaceChildren(el("p", { class: "muted" }, "This tournament is full."));
         } else if (event.adults_only && !viewer.is_adult) {
@@ -867,7 +869,8 @@
         }
         return;
       }
-      const available = viewer.captain_teams.filter((t) => !t.registered && !t.pending);
+      const available = viewer.captain_teams.filter((t) => !t.registered && !t.pending && !viewer.other_divisions[t.id]);
+      const elsewhere = viewer.captain_teams.filter((t) => !t.registered && !t.pending && viewer.other_divisions[t.id]);
       const mine = viewer.captain_teams.filter((t) => t.registered);
       const waiting = viewer.captain_teams.filter((t) => t.pending);
       const parts = [];
@@ -878,6 +881,8 @@
       if (size) parts.push(el("p", { class: "muted" }, `This is a ${size}v${size} tournament. Pick the ${size} players from your starting lineup who will play. Subs aren't allowed, and only the players you pick get this tournament's results and trophies on their profiles.`));
       if (mine.length) parts.push(el("p", { class: "notice" }, `Signed up: ${mine.map((t) => t.name).join(", ")}`));
       if (waiting.length) parts.push(el("p", { class: "pending-note" }, `Waiting for the host's approval: ${waiting.map((t) => t.name).join(", ")}`));
+      if (event.division) parts.push(el("p", { class: "muted" }, "A team can only play in one division."));
+      if (elsewhere.length) parts.push(el("p", { class: "muted" }, `Already in another division: ${elsewhere.map((t) => `${t.name} (${viewer.other_divisions[t.id]})`).join(", ")}`));
       if (!viewer.captain_teams.length) {
         parts.push(el("p", { class: "muted" }, "Only a team's owner or captain can sign it up. ", el("a", { href: "/dashboard?create=team" }, "Create a team"), " first, or ask your captain."));
       } else if (full) {

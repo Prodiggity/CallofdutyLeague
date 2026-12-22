@@ -21,7 +21,7 @@ import { GAME_MODES } from "./rules";
 import { vetoSummary } from "./veto";
 import { listAnnouncements } from "./announcements";
 import { seriesForDivisions, seriesForNewEvent, seriesInfo } from "./series";
-import { checkDivisions, divisionName, divisionsOf } from "./divisions";
+import { checkDivisions, divisionName, divisionsOf, otherDivisions } from "./divisions";
 import { placements } from "./profiles";
 import { checkLater, checkMany, matchPlayerIds } from "./achievements";
 
@@ -860,6 +860,8 @@ events.get("/events/:id", async (c) => {
       captain_teams: myTeams.results.map((t) => ({ ...t, registered: registered.has(t.id), pending: pendingIds.has(t.id), starters: starters[t.id] ?? [] })),
       // 1v1: whether the viewer has entered on their own, and their entry's id.
       solo_entry_id: soloId !== undefined && registered.has(soloId) ? soloId : null,
+      // Teams (and the 1v1 entry) of the viewer already in another division of this event, by team id.
+      other_divisions: user ? await otherDivisions(db, event, [...myTeams.results.map((t) => t.id), ...(soloId !== undefined ? [soloId] : [])]) : {},
       has_ign: !!user?.ign,
       // 1v1 in an 18+ event: whether the viewer can enter.
       is_adult: !!user && isAdult(user.birth_date),
@@ -962,6 +964,8 @@ events.post("/events/:id/teams", requireUser, async (c) => {
     if (event.adults_only && !isAdult(user.birth_date)) return fail(c, 403, "This tournament is 18+ only.");
     if (await full()) return fail(c, 409, "This tournament is full.");
     const teamId = await soloTeam(db, user);
+    const elsewhere = (await otherDivisions(db, event, [teamId]))[teamId];
+    if (elsewhere) return fail(c, 409, `You're already in the ${elsewhere} division, and you can only play in one.`);
     const r = await db
       .prepare("INSERT OR IGNORE INTO event_teams (event_id, team_id, registered_by, registered_at) VALUES (?, ?, ?, ?)")
       .bind(event.id, teamId, user.id, Date.now())
@@ -983,6 +987,9 @@ events.post("/events/:id/teams", requireUser, async (c) => {
     return fail(c, 403, "Only the team owner or captain can sign the team up.");
   if (leagueOnly && !(await db.prepare("SELECT 1 AS x FROM event_teams WHERE event_id = ? AND team_id = ?").bind(leagueOnly, team.id).first()))
     return fail(c, 403, `Only teams playing in ${leagueName} can enter this minor tournament.`);
+
+  const elsewhere = (await otherDivisions(db, event, [team.id]))[team.id];
+  if (elsewhere) return fail(c, 409, `${team.name} is already in the ${elsewhere} division, and a team can only play in one.`);
 
   // Tournaments: pick exactly team_size starters to play (no subs). Only they are checked and credited.
   // Leagues: the whole active roster (starters and subs) plays, as before.
@@ -1121,6 +1128,8 @@ events.post("/events/:id/requests/:teamId/approve", requireUser, async (c) => {
     .bind(event.id, teamId)
     .first<{ id: number; name: string }>();
   if (!team) return fail(c, 404, "That team has no sign-up waiting for approval.");
+  const elsewhere = (await otherDivisions(db, event, [team.id]))[team.id];
+  if (elsewhere) return fail(c, 409, `${team.name} is already in the ${elsewhere} division, and a team can only play in one. Decline this one, or take the team out of ${elsewhere} first.`);
   const problem = await leagueRosterProblem(db, team, event);
   if (problem) return fail(c, 409, `${problem} Decline it, or wait until the team fixes it.`);
   const count = await db.prepare("SELECT COUNT(*) AS n FROM event_teams WHERE event_id = ?").bind(event.id).first<{ n: number }>();
