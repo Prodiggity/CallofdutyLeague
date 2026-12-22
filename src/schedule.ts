@@ -73,7 +73,7 @@ export function playWindow(
 }
 
 /** Times teams may pick: the match week, stretched to 7 days after a no-show report so a missed match can be replayed. */
-export function pickWindow(event: EventRow, match: MatchRow) {
+export function pickWindow(event: Parameters<typeof playWindow>[0], match: Parameters<typeof playWindow>[1] & Pick<MatchRow, "noshow_at">) {
   const w = playWindow(event, match);
   if (!w) return null;
   return match.noshow_at ? { start: w.start, end: Math.max(w.end, match.noshow_at + WEEK) } : w;

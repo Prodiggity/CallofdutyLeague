@@ -154,7 +154,7 @@
     async function act(fn) {
       notice("");
       $("page-error").textContent = "";
-      try { await fn(); await load(true); } catch (err) { $("page-error").textContent = err.message; }
+      try { await fn(); await load(true); refreshMatchBar(true); } catch (err) { $("page-error").textContent = err.message; }
     }
 
     function teamBlock(id, score, align) {
