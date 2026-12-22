@@ -246,7 +246,7 @@
       const r = data.rules;
       $("start-rating").textContent = String(r.start_rating);
       $("how").replaceChildren(...[
-        "You need an account with an Activision ID (Settings, Game IDs). Banned players can't queue.",
+        "You need an account. Banned players can't queue.",
         `Press Join queue. Your spot lasts ${mins(r.queue_ms)}; press Stay in queue to keep it.`,
         `When 8 players are in, the queue pops. Everyone gets a notification (and a Discord DM if you linked Discord in Settings) and has ${mins(r.ready_ms)} to ready up.`,
         "Once all 8 are ready, the site splits you into the two teams of 4 with the closest average 8s rating. Team A and Team B are drawn at random. There's no captain draft.",

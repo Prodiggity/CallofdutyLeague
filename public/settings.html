@@ -321,7 +321,7 @@
       const { ids, fields, required, locked } = await api("/me/game-ids");
       document.getElementById("game-ids-locked").hidden = !locked;
       document.getElementById("game-ids-required").textContent = required.length
-        ? "You need an Activision ID to play in leagues and tournaments; the others are optional." : "";
+        ? "You need an Activision ID to play in leagues and tournaments; the others are optional." : "They're all optional.";
       document.getElementById("game-ids-fields").replaceChildren(...fields.map((f) =>
         el("div", { class: "field" },
           el("label", { for: `gid-${f.key}` }, f.label, required.includes(f.key) ? " (required to play)" : " (optional)"),

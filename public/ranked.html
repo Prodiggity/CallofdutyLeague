@@ -396,7 +396,7 @@
         ...data.ranks.slice().reverse().map((x) => el("li", {}, rankBadge({ key: x.key, name: x.name }, true),
           el("span", { class: "muted" }, x.max === null ? `${x.min.toLocaleString()}+ SR` : `${x.min.toLocaleString()} – ${x.max.toLocaleString()} SR`))));
       $("how").replaceChildren(...[
-        "You need an account with an Activision ID (Settings, Game IDs). Banned players can't queue or join parties.",
+        "You need an account. Banned players can't queue or join parties.",
         `Queue solo, or make a party: invite up to 3 players by username on the Play tab. Everyone in a party must be within one rank of each other. Invites last ${mins(r.invite_ms)}. The party leader starts and stops the search for everyone.`,
         `Your search lasts ${mins(r.queue_ms)}; press Stay in queue to keep it. The longest-waiting party is matched first.`,
         "The queue pops when 8 players can make two teams of 4 without splitting a party (for example, a party of 3 needs a solo player on its team).",

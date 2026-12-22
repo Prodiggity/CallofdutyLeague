@@ -12,7 +12,7 @@ import { fail, readJson } from "./util";
 
 // 8s: pickup games, kept apart from leagues, tournaments, the main profile record and Rankings.
 //
-// 1. Players join one site-wide queue (logged in, Activision ID, not banned, no 8s cooldown).
+// 1. Players join one site-wide queue (logged in, not banned, no 8s cooldown).
 // 2. When 8 are in, it "pops": a match is made and all 8 get a site notification (and so a Discord
 //    DM from the bot, for linked players), plus a post in the 8s Discord channel if staff added one.
 // 3. Everyone has READY_MS to ready up. Anyone who misses it (or declines) gets a dodge penalty; the

@@ -14,7 +14,7 @@ Crowned Arena, presented by Carolina Reign ("Crowned Arena", "we", "us"), runs t
 ## Your account
 - Username, email address and password. Passwords are stored only as a salted hash; we can never see your password.
 - Date of birth. We use it to check that you are 13 or older and whether you can enter 18+ events. It is never shown on your profile or to other players.
-- In-game name, and any game IDs you add: Activision ID (needed to enter events), PlayStation Network ID, Xbox gamertag, Battle.net ID and Steam ID.
+- In-game name, and any game IDs you add: Activision ID, PlayStation Network ID, Xbox gamertag, Battle.net ID and Steam ID.
 
 ## Your public profile
 - Profile picture, bio, platform, preferred role, "looking for team" status, and the Twitch, YouTube and X handles you add.
