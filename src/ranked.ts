@@ -18,7 +18,7 @@ import { fail, readJson } from "./util";
 //
 // 1. Every player in the queue is in a party (a solo player is a party of 1). The party leader invites
 //    players by username, and joins or leaves the queue for the whole party. Every member must be able
-//    to queue: logged in, Activision ID, not banned, no Ranked cooldown, not in another Ranked match.
+//    to queue: logged in, not banned, no Ranked cooldown, not in another Ranked match.
 // 2. The queue pops when 8 players in waiting parties can be split into two teams of 4 without
 //    splitting a party, all within one rank of each other (findMatch). The longest-waiting party goes
 //    first. Parties too: everyone in a party must be within one rank of each other (Richard, 2026-12-12).

@@ -45,10 +45,11 @@ export function cleanIgn(raw: unknown) {
 }
 
 /**
- * Richard chose this on 2026-12-02: everyone who
- * plays in an event needs an Activision ID on their profile, like the in-game name rule.
+ * Whether players need an Activision ID on their profile to enter events, sub in, or queue for 8s and
+ * Ranked. Off since 2026-12-22 (Richard): the ID is optional, and still unique when added. In-game
+ * names are still required. Turning this on brings back every check and the "you need one" notes.
  */
-export const REQUIRE_ACTIVISION_ID = true;
+export const REQUIRE_ACTIVISION_ID: boolean = false;
 
 /** Ban end time used for permanent bans (year 9999). */
 export const PERMANENT_BAN = 253402300799000;

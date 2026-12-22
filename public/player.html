@@ -181,7 +181,7 @@
       const actions = [];
       if (d.viewer.is_self) actions.push(el("a", { class: "button small secondary", href: "/settings" }, "Edit profile"));
       if (d.viewer.is_self && !p.game_ids.some((g) => g.key === "activision_id"))
-        actions.push(el("a", { class: "button small", href: "/settings#game-ids" }, "Add your Activision ID"));
+        actions.push(el("a", { class: "button small secondary", href: "/settings#game-ids" }, "Add your Activision ID"));
       if (!d.viewer.is_self && d.viewer.logged_in) actions.push(el("a", { class: "button small", href: `/inbox?to=${encodeURIComponent(p.username)}` }, "Message"));
       if (d.viewer.friend) actions.push(...friendActions(p, d.viewer.friend));
       if (!d.viewer.is_self && d.viewer.invite_teams.length) {
