@@ -612,6 +612,13 @@ a.result-link:hover strong { color: var(--accent); }
 /* Event page: "Season 2 of <series>" with a season switcher. */
 .series-line { align-items: center; gap: 10px; margin: -4px 0 8px; }
 .series-line select { padding: 4px 8px; font-size: 0.9rem; }
+/* Skill divisions: the switcher on event pages, and the name list on the create form. */
+.division-line { align-items: center; gap: 8px; margin: 0 0 12px; flex-wrap: wrap; }
+.division-line a.button.small { padding: 6px 10px; font-size: 0.85rem; }
+.divisions-box { grid-column: 1 / -1; }
+.division-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.division-row input { flex: 1; min-width: 0; }
+.division-row button { flex: 0 0 auto; }
 .minor-champ { margin: 2px 0 0 92px; }
 @media (max-width: 600px) { .minor-champ { margin-left: 0; } }
 .standings .pts { font-weight: 700; color: var(--accent); }

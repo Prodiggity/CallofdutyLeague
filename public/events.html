@@ -103,6 +103,17 @@
             <label for="name">Name</label>
             <input id="name" name="name" required minlength="3" maxlength="60" placeholder="Friday Night 4v4 Cup">
           </div>
+          <div class="field" id="divisions-field">
+            <label>Skill divisions</label>
+            <label class="check"><input type="checkbox" id="use_divisions"> Split into divisions</label>
+            <p class="muted small" id="divisions-off-help">Creates one event per division under the same name, like Gold, Silver and Bronze. You name them.</p>
+          </div>
+          <fieldset class="divisions-box" id="divisions-box" hidden>
+            <legend>Your divisions</legend>
+            <div id="division-rows"></div>
+            <button type="button" class="small secondary" id="add-division">+ Add division</button>
+            <p class="muted small" id="divisions-help" aria-live="polite"></p>
+          </fieldset>
           <div class="field">
             <label>Logo (optional)</label>
             <div class="row" style="align-items:center">
@@ -297,7 +308,7 @@
           <p class="muted" id="playoff-summary" aria-live="polite"></p>
         </fieldset>
         <p class="muted small">Every league and tournament uses the official CDL rules. <button type="button" class="link-button" onclick="showRules()">See the CDL rules</button></p>
-        <button type="submit">Create</button>
+        <button type="submit" id="create-submit">Create</button>
         <p class="error" role="alert"></p>
       </form>
     </div>
@@ -384,7 +395,7 @@
       const href = `/event?id=${e.id}`;
       const size = e.kind === "tournament" ? `${e.team_size}v${e.team_size}` : "4v4";
       const entries = e.max_teams ? `${e.team_count} / ${e.max_teams}` : String(e.team_count);
-      const label = [EVENT_KIND[e.kind], size, e.parent_name ? "Minor" : null].filter(Boolean).join(" / ");
+      const label = [EVENT_KIND[e.kind], size, e.division, e.parent_name ? "Minor" : null].filter(Boolean).join(" / ");
       const sub = [
         e.series_name ? (e.series_name === e.name ? `Season ${e.series_season}` : `${e.series_name} · Season ${e.series_season}`) : null,
         e.parent_name ? `Minor of ${e.parent_name}` : null,
@@ -564,6 +575,7 @@
           canCreateHere = true;
           document.getElementById("minor-field").hidden = false;
           document.getElementById("series-field").hidden = true;
+          document.getElementById("divisions-field").hidden = true;
           document.getElementById("minor-of").replaceChildren(el("a", { href: `/event?id=${minorParent.id}` }, minorParent.name),
             el("span", { class: "muted small" }, " · shows on the league's Minors tab and its winners are listed with the league's champions"));
           document.getElementById("create-title").textContent = "Add a minor tournament";
@@ -708,6 +720,10 @@
       const sid = $("series_id").value;
       $("new-series-field").hidden = sid !== "new";
       $("new_series").required = sid === "new";
+      // Divisions can start new series (one each), but can't join one that already exists.
+      const joining = !!sid && sid !== "new";
+      $("use_divisions").disabled = joining;
+      if (joining) $("use_divisions").checked = false;
       const chosen = mySeries.find((s) => String(s.id) === sid);
       $("series-help").textContent = sid === "new"
         ? `Seasons of a series share one page. When this season is done, start the next one from the series page: teams sign up again, and seeding and standings start fresh.`
@@ -720,6 +736,7 @@
           : chosen ? `${chosen.name} Season ${(chosen.latest_season || 0) + 1}` : "";
         if (auto || seriesNameAuto) { $("name").value = auto; seriesNameAuto = !!auto; }
       }
+      syncDivisions();
       $("wb-label").textContent = format === "double" ? "Teams per group that start in the winners bracket" : "Teams per group that make the playoffs";
       const g = Number($("groups").value) || 1;
       const wb = Number($("playoff_wb_per_group").value) || 0;
@@ -728,6 +745,44 @@
         `${g * (wb + lb)} teams make the playoffs: ${g * wb} start in the ${format === "double" ? "winners bracket" : "bracket"}` +
         (lb ? ` and ${g * lb} in the losers bracket` : "") + ". Playoffs start automatically when every league match has a result.";
     }
+    // ---- Skill divisions: one event per division, named by the host (only here, at creation) ----
+    const MIN_DIVISIONS = 2, MAX_DIVISIONS = 10;
+    const DIVISION_IDEAS = ["Gold", "Silver", "Bronze"];
+    const divisionInputs = () => [...$("division-rows").querySelectorAll("input")];
+    const divisionsOn = () => $("use_divisions").checked && !minorParent;
+    function addDivision(value) {
+      const input = el("input", { type: "text", maxlength: "30", autocomplete: "off" });
+      input.value = value || "";
+      const row = el("div", { class: "division-row" }, input,
+        el("button", { type: "button", class: "small secondary", onclick: () => { row.remove(); syncForm(); } }, "Remove"));
+      $("division-rows").append(row);
+      return input;
+    }
+    function syncDivisions() {
+      const on = divisionsOn();
+      const joining = $("use_divisions").disabled;
+      $("divisions-box").hidden = !on;
+      $("divisions-off-help").textContent = joining
+        ? "Divisions can't be added to a series that already exists. Pick a new series or no series to use them."
+        : "Creates one event per division under the same name, like Gold, Silver and Bronze. You name them.";
+      if (!on) { $("create-submit").textContent = "Create"; return; }
+      if (!divisionInputs().length) DIVISION_IDEAS.forEach(addDivision);
+      const inputs = divisionInputs();
+      inputs.forEach((x, i) => {
+        x.setAttribute("aria-label", `Division ${i + 1} name`);
+        x.placeholder = `Division ${i + 1}`;
+        x.nextElementSibling.disabled = inputs.length <= MIN_DIVISIONS;
+        x.nextElementSibling.setAttribute("aria-label", `Remove division ${i + 1}`);
+      });
+      $("add-division").disabled = inputs.length >= MAX_DIVISIONS;
+      const base = $("name").value.trim() || $("name").placeholder;
+      $("divisions-help").textContent = `Creates: ${inputs.map((x) => `${base} - ${x.value.trim() || x.placeholder}`).join(", ")}. ` +
+        `Each one has its own sign-ups and results, and starts with the settings on this form. ` +
+        `${$("series_id").value === "new" ? "Each division also gets its own series. " : ""}You can't add or rename divisions after this.`;
+      $("create-submit").textContent = `Create ${inputs.length} divisions`;
+    }
+    $("add-division").addEventListener("click", () => { const input = addDivision(); syncForm(); input.focus(); });
+
     // ---- Logo picker: shrunk in the browser now, uploaded once the event is created ----
     let eventLogoBlob = null;
     function drawEventLogo() {
@@ -762,6 +817,7 @@
         visibility: f.private === "1" ? "private" : "public",
         public_at: f.private === "1" && f.public_at ? new Date(f.public_at).getTime() : null,
       };
+      if (divisionsOn()) body.divisions = divisionInputs().map((x) => x.value);
       if (minorParent) {
         body.minor_of = minorParent.id;
         body.minor_seeding = f.minor_kind === "seeding" && !document.getElementById("minor-kind").hidden;
@@ -786,14 +842,16 @@
         playoff_reset: f.playoff_reset === "1",
         final_best_of: Number(f.final_best_of),
       });
-      const { event } = await api("/events", { method: "POST", body });
+      const { event, events } = await api("/events", { method: "POST", body });
       // The logo goes up once the event exists. A brand-new series gets it too, so later seasons show it.
       if (eventLogoBlob) {
         try {
-          await uploadImage(`/events/${event.id}/logo`, eventLogoBlob);
-          if (event.new_series && event.series_id) await uploadImage(`/series/${event.series_id}/logo`, eventLogoBlob);
+          for (const x of events) {
+            await uploadImage(`/events/${x.id}/logo`, eventLogoBlob);
+            if (x.new_series && x.series_id) await uploadImage(`/series/${x.series_id}/logo`, eventLogoBlob);
+          }
         } catch (err) {
-          try { sessionStorage.setItem("event-create-problem", `The event was created, but the logo didn't upload: ${err.message} Try again in Host tools.`); } catch {}
+          try { sessionStorage.setItem("event-create-problem", `${events.length > 1 ? "The divisions were created, but the logo didn't upload to all of them" : "The event was created, but the logo didn't upload"}: ${err.message} Try again in Host tools.`); } catch {}
         }
       }
       location.href = `/event?id=${event.id}`;

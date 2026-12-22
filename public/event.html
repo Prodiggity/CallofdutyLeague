@@ -27,6 +27,7 @@
     </div>
     <p class="muted" id="sub"></p>
     <div class="row series-line" id="series-line" hidden></div>
+    <nav class="row division-line" id="division-line" aria-label="Divisions" hidden></nav>
     <p id="champion" class="champion" hidden></p>
     <p class="error" id="page-error" role="alert"></p>
     <p class="notice" id="page-notice"></p>
@@ -1189,6 +1190,12 @@
         line.replaceChildren(el("span", {}, "Season ", el("strong", {}, String(sr.season)), " of ", el("a", { href: `/series?id=${sr.id}` }, sr.name)),
           ...(sr.seasons.length > 1 ? [pick] : []));
       }
+      // Skill divisions created together: a button for each one.
+      const divs = data.divisions || [];
+      const divLine = document.getElementById("division-line");
+      divLine.hidden = !event.division;
+      divLine.replaceChildren(el("span", { class: "muted" }, divs.length > 1 ? "Divisions" : "Division"),
+        ...divs.map((d) => el("a", { class: `button small${d.id === event.id ? "" : " secondary"}`, href: `/event?id=${d.id}`, ...(d.id === event.id ? { "aria-current": "page" } : {}) }, d.division)));
       const statusClass = { registration: "pill open", in_progress: "pill live", completed: "pill" }[event.status];
       document.getElementById("event-logo").replaceChildren(eventLogo({ ...event, series_id: sr ? sr.id : event.series_id }, 64));
       document.getElementById("share-event").hidden = false;
