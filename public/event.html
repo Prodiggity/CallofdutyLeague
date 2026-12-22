@@ -154,6 +154,22 @@
         </div>
       </div>
 
+      <div class="card" id="per-week-card" hidden>
+        <h2>Matches per week</h2>
+        <p class="muted small" id="per-week-help"></p>
+        <form id="per-week-form" novalidate>
+          <div class="row" style="align-items:flex-end">
+            <label style="flex:0 0 auto;margin:0">Matches per team each week
+              <input name="n" type="number" min="1" max="10" step="1" style="width:120px"></label>
+            <label id="per-week-from-wrap" style="flex:0 1 auto;max-width:100%;margin:0">Starting from
+              <select name="from" style="width:auto;max-width:100%"></select></label>
+            <button type="submit">Save</button>
+          </div>
+          <p class="muted small" id="per-week-note" aria-live="polite"></p>
+          <p class="error" role="alert"></p>
+        </form>
+      </div>
+
       <div class="card" id="playoff-weeks-card" hidden>
         <h2>Playoff weeks</h2>
         <p class="muted small">Playoffs have their own weeks after league play: Playoff week 1, 2 and so on. Pick the week each round is played in. Put two rounds in the same week if teams should play both that week. A round can't come before a round its teams come from.</p>
@@ -1215,10 +1231,14 @@
       document.getElementById("event-logo").replaceChildren(eventLogo({ ...event, series_id: sr ? sr.id : event.series_id }, 64));
       document.getElementById("share-event").hidden = false;
       document.getElementById("title").replaceChildren(event.name, event.partner ? partnerBadge() : "", event.visibility === "private" ? privateBadge(event) : "", event.adults_only ? adultsBadge() : "", el("span", { class: statusClass }, EVENT_STATUS[event.status]));
+      // Once the host has set matches per week, the number of weeks comes from the schedule itself.
+      const leagueWeeks = event.weeks || (event.matches_per_week && event.status !== "registration"
+        ? Math.max(0, ...data.matches.filter((m) => m.stage !== "playoff").map((m) => m.week ?? m.round)) : 0);
       const leagueBits = event.kind === "league" ? [
         event.groups > 1 ? `${event.groups} groups${event.group_mode === "manual" ? " picked by the host" : ""}` : null,
         event.round_robins > 1 ? `teams play each other ${event.round_robins === 2 ? "twice" : `${event.round_robins} times`}` : null,
-        event.weeks ? `${event.weeks} week${event.weeks === 1 ? "" : "s"} of league play` : null,
+        event.matches_per_week && event.status === "registration" ? `${event.matches_per_week} match${event.matches_per_week === 1 ? "" : "es"} a week` : null,
+        leagueWeeks ? `${leagueWeeks} week${leagueWeeks === 1 ? "" : "s"} of league play` : null,
         event.signup_approval && event.status === "registration" ? "host approves sign-ups" : null,
         event.playoff_format === "none" ? null : `${event.playoff_format === "double" ? "double" : "single"} elimination playoffs`,
         event.final_best_of && event.final_best_of !== event.best_of
@@ -1294,6 +1314,7 @@
       document.getElementById("casters-check").checked = !!event.casters_allowed;
       renderHostCheckin();
       renderSizeCard();
+      renderPerWeekCard();
       renderPlayoffWeeksCard();
       renderDaysCard();
       renderDiscord();
@@ -1402,6 +1423,80 @@
         const r = await api(`/events/${encodeURIComponent(eventId)}/size`, { method: "POST", body });
         await render();
         alertBox(r.reopened ? "Sign-ups are open again. Press \"Close sign-ups and start\" when everyone's in." : "Saved.");
+      } catch (ex) { err.textContent = ex.message; }
+    });
+
+    /** Host tools > Matches per week (leagues). The server works out what a number would do to the schedule. */
+    const pwkForm = document.getElementById("per-week-form");
+    let perWeekAsk = 0;
+    async function loadPerWeek(query) {
+      const ask = ++perWeekAsk;
+      const plan = await api(`/events/${encodeURIComponent(eventId)}/matches-per-week${query || ""}`);
+      return ask === perWeekAsk ? plan : null; // null: a newer request is on its way
+    }
+    async function renderPerWeekCard() {
+      const card = document.getElementById("per-week-card");
+      const ev = data.event;
+      card.hidden = !data.viewer.can_manage || ev.kind !== "league" || ev.status === "completed" || ev.phase === "playoffs";
+      if (card.hidden) return;
+      let plan;
+      try { plan = await loadPerWeek(); } catch (ex) { pwkForm.querySelector(".error").textContent = ex.message; return; }
+      if (!plan) return;
+      const started = ev.status !== "registration";
+      const lock = started && !plan.from_weeks.length;
+      pwkForm.n.value = plan.per_week;
+      pwkForm.n.max = plan.max;
+      document.getElementById("per-week-from-wrap").hidden = !started || lock;
+      pwkForm.from.replaceChildren(...plan.from_weeks.map((w) => el("option", { value: String(w), ...(w === plan.from ? { selected: true } : {}) },
+        `Week ${w}${weekDates(w)}${w === plan.current_week ? " · this week" : ""}`)));
+      for (const x of pwkForm.elements) x.disabled = lock;
+      document.getElementById("per-week-help").textContent = lock
+        ? "Every league week has been played or has already started, so there are no matches left to move."
+        : "How many matches each team plays in a week. Teams still play the same opponents, so more matches a week makes league play shorter and fewer makes it longer." +
+          (started ? " Weeks before the one you pick stay as they are." : "");
+      perWeekNote(plan);
+    }
+    function perWeekNote(plan) {
+      const ev = data.event;
+      const started = ev.status !== "registration";
+      const note = document.getElementById("per-week-note");
+      if (started && !plan.from_weeks.length) { note.textContent = ""; return; }
+      const weeks = `${plan.last_week} week${plan.last_week === 1 ? "" : "s"}`;
+      const ends = weekDates(plan.last_week).replace(/.*– |\)/g, "");
+      note.textContent = started
+        ? `League play lasts ${weeks} and ends ${ends}.` + (ev.playoff_format === "none" ? "" : " Playoffs start after that.") +
+          (plan.moved ? ` ${plan.moved} match${plan.moved === 1 ? "" : "es"} would change weeks.` : "") +
+          (plan.times_cleared ? ` ${plan.times_cleared} agreed or proposed match time${plan.times_cleared === 1 ? "" : "s"} would be cleared.` : "")
+        : `${plan.matches_per_team} match${plan.matches_per_team === 1 ? "" : "es"} per team over ${weeks} when the league is full.`;
+    }
+    const perWeekQuery = () => `?n=${encodeURIComponent(pwkForm.n.value)}${pwkForm.from.value ? `&from=${encodeURIComponent(pwkForm.from.value)}` : ""}`;
+    const perWeekOk = () => Number.isInteger(Number(pwkForm.n.value)) && Number(pwkForm.n.value) >= 1 && Number(pwkForm.n.value) <= Number(pwkForm.n.max);
+    let perWeekTimer;
+    pwkForm.addEventListener("input", () => {
+      clearTimeout(perWeekTimer);
+      pwkForm.querySelector(".error").textContent = "";
+      if (!perWeekOk()) { document.getElementById("per-week-note").textContent = `Enter a whole number from 1 to ${pwkForm.n.max}.`; return; }
+      perWeekTimer = setTimeout(async () => {
+        try { const plan = await loadPerWeek(perWeekQuery()); if (plan) perWeekNote(plan); }
+        catch (ex) { pwkForm.querySelector(".error").textContent = ex.message; }
+      }, 250);
+    });
+    pwkForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearTimeout(perWeekTimer);
+      const err = pwkForm.querySelector(".error");
+      err.textContent = "";
+      if (!perWeekOk()) { err.textContent = `Enter a whole number from 1 to ${pwkForm.n.max}.`; return; }
+      const body = { matches_per_week: Number(pwkForm.n.value) };
+      if (pwkForm.from.value) body.from_week = Number(pwkForm.from.value);
+      try {
+        const plan = await api(`/events/${encodeURIComponent(eventId)}/matches-per-week${perWeekQuery()}`);
+        perWeekNote(plan);
+        if (plan.moved && !confirm(`Change the schedule from week ${plan.from}? ${plan.moved} match${plan.moved === 1 ? " moves" : "es move"} to a different week and the teams are notified.` +
+          (plan.times_cleared ? ` ${plan.times_cleared} match time${plan.times_cleared === 1 ? "" : "s"} no longer fit${plan.times_cleared === 1 ? "s" : ""} and will be cleared, so those teams need to agree a new one.` : ""))) return;
+        await api(`/events/${encodeURIComponent(eventId)}/matches-per-week`, { method: "POST", body });
+        await render();
+        alertBox("Matches per week saved.");
       } catch (ex) { err.textContent = ex.message; }
     });
 

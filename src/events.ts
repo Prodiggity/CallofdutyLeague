@@ -6,7 +6,8 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { isAdult } from "./age";
 import { REQUIRE_ACTIVISION_ID, bannedMessage, isBanned, requireUser, verificationProblem } from "./auth";
-import { expireNoShows } from "./schedule";
+import { expireNoShows, playWindow } from "./schedule";
+import { MAX_MATCHES_PER_WEEK, busiest, changeableWeeks, currentWeek, repack, roundsFor, weekOfRound } from "./matchesperweek";
 import { CHECKIN_WINDOWS, checkinForStart, checkinState, checkinWindow, dropUnchecked } from "./checkin";
 import { alertSummary, eventAlert, teamAlert } from "./discord";
 import { clearStats } from "./stats";
@@ -97,6 +98,8 @@ export interface EventRow {
   created_at: number;
   groups: number;
   weeks: number | null;
+  /** Leagues: matches each team plays per week, set in Host tools (matchesperweek.ts). Null = `weeks` decides, or one a week. */
+  matches_per_week: number | null;
   playoff_format: "none" | "single" | "double";
   playoff_wb_per_group: number;
   playoff_lb_per_group: number;
@@ -485,7 +488,7 @@ events.get("/events", async (c) => {
     : null;
   const rows = await c.env.DB.prepare(
     `SELECT e.id, e.kind, e.name, e.game, e.max_teams, e.best_of, e.starts_at, e.status, e.created_at,
-            e.groups, e.weeks, e.round_robins, e.signup_approval, e.casters_allowed, e.adults_only, e.playoff_format, e.team_size, e.game_mode, u.username AS organizer,
+            e.groups, e.weeks, e.matches_per_week, e.round_robins, e.signup_approval, e.casters_allowed, e.adults_only, e.playoff_format, e.team_size, e.game_mode, u.username AS organizer,
             e.visibility, e.public_at, u.is_partner AS partner, e.series_id, e.series_season, sr.name AS series_name,
             e.parent_event_id, pe.name AS parent_name, e.division, e.logo_at, sr.logo_at AS series_logo_at,
             (SELECT COUNT(*) FROM event_teams et WHERE et.event_id = e.id) AS team_count,
@@ -1367,6 +1370,122 @@ events.post("/events/:id/playoff-weeks", requireUser, async (c) => {
   return c.json({ ok: true });
 });
 
+/** Works out Host tools > Matches per week: what it is now, which weeks can change, and what a new number would do. */
+async function matchesPerWeekPlan(db: D1Database, event: EventRow, perWeek: number | null, fromWeek: number | null) {
+  if (event.status === "registration") {
+    // Worked out for a full league (or the teams in so far when there's no limit), since groups aren't drawn yet.
+    const teams = event.max_teams || (await countEntries(db, event.id));
+    const groupSize = Math.max(2, Math.ceil(teams / Math.max(1, event.groups || 1)));
+    const legs = Math.max(1, event.round_robins || 1);
+    const rounds = roundsFor(groupSize, legs);
+    const now = event.matches_per_week ?? (event.weeks ? Math.ceil(rounds / event.weeks) : 1);
+    const n = perWeek ?? now;
+    const lastWeek = perWeek === null && !event.matches_per_week ? weekOfRound(rounds, rounds, event) : Math.ceil(rounds / n);
+    return { per_week: now, from: 1, from_weeks: [] as number[], current_week: 0, last_week: lastWeek, matches_per_team: (groupSize - 1) * legs, moved: [], times: [] };
+  }
+  const matches = (await db.prepare("SELECT * FROM matches WHERE event_id = ? AND is_bye = 0 AND COALESCE(stage, 'group') != 'playoff'").bind(event.id).all<MatchRow>()).results;
+  const current = currentWeek(event);
+  const weeks = event.phase === "playoffs" ? [] : changeableWeeks(matches, current);
+  // Next week by default, so teams aren't handed extra matches in a week that's already running.
+  const from = fromWeek ?? weeks.find((w) => w > current) ?? weeks[0] ?? 0;
+  const now = busiest(matches, from);
+  const moved = perWeek && weeks.includes(from) ? repack(matches, perWeek, from) : [];
+  const newWeek = new Map(moved.map((x) => [x.match.id, x.week]));
+  // Agreed or proposed times that would fall outside the match's new week.
+  const times = moved.filter(({ match, week }) => {
+    const w = playWindow(event, { ...match, week })!;
+    return match.status === "pending" && [match.sched_at, match.sched_prop_at].some((at) => at !== null && (at < w.start || at >= w.end));
+  });
+  return {
+    per_week: now, from, from_weeks: weeks, current_week: current,
+    last_week: Math.max(0, ...matches.map((m) => newWeek.get(m.id) ?? m.week ?? m.round)),
+    moved, times,
+  };
+}
+
+const readPerWeek = (v: unknown) => {
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 1 && n <= MAX_MATCHES_PER_WEEK ? n : null;
+};
+
+// Leagues: how many matches each team plays per week. GET is the preview for the Host tools card.
+events.get("/events/:id/matches-per-week", requireUser, async (c) => {
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!(await canManage(c, c.get("user")!, event))) return fail(c, 403, "Only the host or an event admin can see this.");
+  if (event.kind !== "league") return fail(c, 400, "Only leagues have matches per week.");
+  const from = Number(c.req.query("from"));
+  const { moved, times, ...plan } = await matchesPerWeekPlan(c.env.DB, event, readPerWeek(c.req.query("n")), Number.isInteger(from) && from > 0 ? from : null);
+  return c.json({ ...plan, moved: moved.length, times_cleared: times.length, max: MAX_MATCHES_PER_WEEK });
+});
+
+// Before the start the number is saved for the draw. After it, matches not played yet move to their
+// new weeks from the week the host picks; match times that no longer fit are cleared and the teams told.
+events.post("/events/:id/matches-per-week", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!(await canManage(c, user, event))) return fail(c, 403, "Only the host or an event admin can change this.");
+  if (event.kind !== "league") return fail(c, 400, "Only leagues have matches per week.");
+  if (event.status === "completed") return fail(c, 409, "This event is finished.");
+  const body = await readJson(c);
+  const n = readPerWeek(body.matches_per_week);
+  if (!n) return fail(c, 400, `Matches per week must be a whole number from 1 to ${MAX_MATCHES_PER_WEEK}.`);
+  const db = c.env.DB;
+  const save = db.prepare("UPDATE events SET matches_per_week = ?, weeks = NULL WHERE id = ?").bind(n, event.id);
+  if (event.status === "registration") {
+    await save.run();
+    return c.json({ ok: true, moved: 0, times_cleared: 0 });
+  }
+  const plan = await matchesPerWeekPlan(db, event, n, Number(body.from_week) || null);
+  if (!plan.from_weeks.length) return fail(c, 409, "Every league week has been played or has already started, so there are no matches left to move.");
+  if (!plan.from_weeks.includes(plan.from)) return fail(c, 409, `The change can't begin in week ${plan.from}. Pick another week.`);
+  if (!plan.moved.length) {
+    await save.run();
+    return c.json({ ok: true, moved: 0, times_cleared: 0 });
+  }
+
+  const now = Date.now();
+  const cleared = new Set(plan.times.map((x) => x.match.id));
+  const link = `/event?id=${event.id}#schedule`;
+  const message = `The ${event.name} schedule changed: from week ${plan.from}, teams play ${n === 1 ? "1 match" : `up to ${n} matches`} a week. Check which week your matches are in now.`;
+  const clearedNote = "Its week changed, so the match time was cleared. Agree a new time inside the new week.";
+  await db.batch([
+    save,
+    db
+      .prepare(
+        `UPDATE matches SET week = (SELECT json_extract(j.value, '$.week') FROM json_each(?1) j WHERE json_extract(j.value, '$.id') = matches.id), updated_at = ?2
+          WHERE event_id = ?3 AND id IN (SELECT json_extract(value, '$.id') FROM json_each(?1))`,
+      )
+      .bind(JSON.stringify(plan.moved.map((x) => ({ id: x.match.id, week: x.week }))), now, event.id),
+    db
+      .prepare("UPDATE matches SET sched_at = NULL, sched_prop_at = NULL, sched_prop_team = NULL WHERE event_id = ? AND status = 'pending' AND id IN (SELECT value FROM json_each(?))")
+      .bind(event.id, JSON.stringify([...cleared])),
+    db
+      .prepare(
+        `INSERT INTO notifications (user_id, event_id, message, link, created_at)
+         SELECT DISTINCT uid, ?1, ?2, ?3, ?4 FROM (
+           SELECT t.owner_id AS uid FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?1
+           UNION SELECT t.captain_id FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?1
+           UNION SELECT t.coach_id FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?1) WHERE uid IS NOT NULL`,
+      )
+      .bind(event.id, message, link, now),
+    // One statement for every match that lost its time, so a big league stays within D1's limits.
+    db
+      .prepare(
+        `INSERT INTO notifications (user_id, event_id, message, link, created_at)
+         SELECT DISTINCT p.uid, ?1, t1.name || ' vs ' || t2.name || ' in ' || ?2 || ' is now in week ' || m.week || '. ' || ?3, '/match?id=' || m.id, ?4
+           FROM matches m JOIN teams t1 ON t1.id = m.team1_id JOIN teams t2 ON t2.id = m.team2_id
+           JOIN (SELECT id, owner_id AS uid FROM teams UNION SELECT id, captain_id FROM teams UNION SELECT id, coach_id FROM teams) p
+             ON p.id IN (m.team1_id, m.team2_id) AND p.uid IS NOT NULL
+          WHERE m.event_id = ?1 AND m.id IN (SELECT value FROM json_each(?5))`,
+      )
+      .bind(event.id, event.name, clearedNote, now, JSON.stringify([...cleared])),
+    eventAlert(db, "news_start", event.id, message, link, false),
+  ]);
+  return c.json({ ok: true, moved: plan.moved.length, times_cleared: cleared.size });
+});
+
 /**
  * How many entries a tournament's day plan is worked out for: the entries in the bracket once it
  * has started; before that the sign-ups so far, or the most allowed (up to 64) while fewer than 2.
@@ -1426,7 +1545,7 @@ function insertMatches(db: D1Database, eventId: number, now: number, rows: Match
  * Group round r is stored as the match's round; week spreads the rounds over the planned weeks.
  */
 export function splitIntoGroups(
-  event: Pick<EventRow, "groups" | "weeks" | "playoff_format" | "playoff_wb_per_group" | "playoff_lb_per_group" | "round_robins">,
+  event: Pick<EventRow, "groups" | "weeks" | "matches_per_week" | "playoff_format" | "playoff_wb_per_group" | "playoff_lb_per_group" | "round_robins">,
   seeded: number[],
   picked?: Map<number, number>,
 ) {
@@ -1458,7 +1577,7 @@ export function splitIntoGroups(
     for (const m of games) {
       const slot = slotInRound.get(m.round) ?? 0;
       slotInRound.set(m.round, slot + 1);
-      const week = event.weeks && event.weeks < rounds ? Math.ceil((m.round * event.weeks) / rounds) : m.round;
+      const week = weekOfRound(m.round, rounds, event);
       plan.push({ ...m, slot, group_no: grp, week });
     }
   }
