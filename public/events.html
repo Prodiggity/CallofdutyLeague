@@ -248,7 +248,17 @@
             <div class="field">
               <label for="groups">Number of groups</label>
               <input id="groups" name="groups" type="number" value="1" min="1" max="64">
-              <p class="muted small">Each team plays every team in its group (once, or as often as you pick).</p>
+              <p class="muted small">Each team plays every team in its own group.</p>
+            </div>
+            <div class="field">
+              <label for="round_robins">How many times teams play each other</label>
+              <select id="round_robins" name="round_robins">
+                <option value="1" selected>Once</option>
+                <option value="2">Twice</option>
+                <option value="3">3 times</option>
+                <option value="4">4 times</option>
+              </select>
+              <p class="muted small" id="rr-help"></p>
             </div>
             <div class="field">
               <label for="group_mode">How teams are put in groups</label>
@@ -257,16 +267,6 @@
                 <option value="manual">Manual (you pick each team's group)</option>
               </select>
               <p class="muted small">Manual: pick each team's group on the Teams tab before you start. Any team you don't place is put in a group at random. You can change this in Host tools until the league starts.</p>
-            </div>
-            <div class="field">
-              <label for="round_robins">Teams in a group play each other</label>
-              <select id="round_robins" name="round_robins">
-                <option value="1" selected>Once</option>
-                <option value="2">Twice</option>
-                <option value="3">3 times</option>
-                <option value="4">4 times</option>
-              </select>
-              <p class="muted small" id="rr-help"></p>
             </div>
             <div class="field">
               <label for="weeks">League play lasts (weeks, optional)</label>
@@ -701,7 +701,7 @@
           `With ${perGroup} teams per group, each team plays ${(perGroup - 1) * rr} matches over ${rounds} rounds` +
           (weeksN && weeksN < rounds ? `, about ${Math.ceil(rounds / weeksN)} a week over ${weeksN} weeks.`
             : weeksN > rounds ? `, so league play needs only ${rounds} of the ${weeksN} weeks.` : ", one round a week.") +
-          (rr > 1 ? " Each time through, the teams swap which side is listed first." : "");
+          (rr > 1 ? " Each time through, the teams swap which side is listed first." : "") + " You can change this in Host tools later.";
       }
       // League standings: points or wins only.
       const pointsLeague = $("scoring").value === "points";

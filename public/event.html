@@ -170,6 +170,25 @@
         </form>
       </div>
 
+      <div class="card" id="robins-card" hidden>
+        <h2>How many times teams play each other</h2>
+        <p class="muted small" id="robins-help"></p>
+        <form id="robins-form" novalidate>
+          <div class="row" style="align-items:flex-end">
+            <label style="flex:0 0 auto;margin:0">Play each other
+              <select name="n" style="width:auto">
+                <option value="1">Once</option>
+                <option value="2">Twice</option>
+                <option value="3">3 times</option>
+                <option value="4">4 times</option>
+              </select></label>
+            <button type="submit">Save</button>
+          </div>
+          <p class="muted small" id="robins-note" aria-live="polite"></p>
+          <p class="error" role="alert"></p>
+        </form>
+      </div>
+
       <div class="card" id="playoff-weeks-card" hidden>
         <h2>Playoff weeks</h2>
         <p class="muted small">Playoffs have their own weeks after league play: Playoff week 1, 2 and so on. Pick the week each round is played in. Put two rounds in the same week if teams should play both that week. A round can't come before a round its teams come from.</p>
@@ -1315,6 +1334,7 @@
       renderHostCheckin();
       renderSizeCard();
       renderPerWeekCard();
+      renderRobinsCard();
       renderPlayoffWeeksCard();
       renderDaysCard();
       renderDiscord();
@@ -1497,6 +1517,56 @@
         await api(`/events/${encodeURIComponent(eventId)}/matches-per-week`, { method: "POST", body });
         await render();
         alertBox("Matches per week saved.");
+      } catch (ex) { err.textContent = ex.message; }
+    });
+
+    /** Host tools > How many times teams play each other (leagues, until the playoffs are drawn). */
+    const rrForm = document.getElementById("robins-form");
+    let robinsAsk = 0;
+    const robinsPlan = () => api(`/events/${encodeURIComponent(eventId)}/round-robins?n=${encodeURIComponent(rrForm.n.value)}`);
+    async function renderRobinsCard() {
+      const card = document.getElementById("robins-card");
+      const ev = data.event;
+      card.hidden = !data.viewer.can_manage || ev.kind !== "league" || ev.status === "completed" || ev.phase === "playoffs";
+      if (card.hidden) return;
+      rrForm.n.value = String(ev.round_robins || 1);
+      document.getElementById("robins-help").textContent = ev.status === "registration"
+        ? "Each team plays every team in its group this many times."
+        : "Playing more times adds matches after the ones already on the schedule. Playing fewer times takes the last ones off, which is only possible while none of those has a result.";
+      await showRobinsNote();
+    }
+    async function showRobinsNote() {
+      const err = rrForm.querySelector(".error");
+      err.textContent = "";
+      const ask = ++robinsAsk;
+      try {
+        const plan = await robinsPlan();
+        if (ask === robinsAsk) robinsNote(plan);
+      } catch (ex) { if (ask === robinsAsk) err.textContent = ex.message; }
+    }
+    function robinsNote(plan) {
+      const many = (n, word, plural) => `${n} ${n === 1 ? word : plural}`;
+      document.getElementById("robins-note").textContent = plan.problem ||
+        `${many(plan.matches_per_team, "match", "matches")} per team over ${many(plan.last_week, "week", "weeks")}` +
+        (data.event.status === "registration" ? " when the league is full." : ".") +
+        (plan.added ? ` ${many(plan.added, "match", "matches")} would be added.` : "") +
+        (plan.removed ? ` ${many(plan.removed, "match", "matches")} would be taken off.` : "");
+    }
+    rrForm.n.addEventListener("change", showRobinsNote);
+    rrForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const err = rrForm.querySelector(".error");
+      err.textContent = "";
+      try {
+        const plan = await robinsPlan();
+        robinsNote(plan);
+        if (plan.problem) return;
+        if (plan.added && !confirm(`Add ${plan.added} matches to the schedule? League play then lasts ${plan.last_week} weeks, and the teams are notified.`)) return;
+        if (plan.removed && !confirm(`Take ${plan.removed} matches off the schedule? Their chats${plan.times_removed ? `, ${plan.times_removed} agreed match time${plan.times_removed === 1 ? "" : "s"}` : ""} and casts go with them, and the teams are notified.` +
+          (plan.ends_league_play ? (data.event.playoff_format === "none" ? " Every other match has been played, so the league finishes right away." : " Every other match has been played, so the playoffs are drawn right away.") : ""))) return;
+        await api(`/events/${encodeURIComponent(eventId)}/round-robins`, { method: "POST", body: { round_robins: Number(rrForm.n.value) } });
+        await render();
+        alertBox("Saved how many times teams play each other.");
       } catch (ex) { err.textContent = ex.message; }
     });
 
