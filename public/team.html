@@ -132,78 +132,90 @@
         <button class="small secondary" id="remove-logo" type="button" hidden>Remove logo</button>
       </div>
 
-      <div class="card">
-        <h2>Players</h2>
-        <p class="muted">Hand the team to another player, or remove someone.</p>
-        <ul class="list" id="manage-members"></ul>
-      </div>
-
-      <div class="card lineup">
-        <h2>Set the roster</h2>
-        <p class="muted" id="lineup-help"></p>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Player</th><th>Roster</th></tr></thead>
-            <tbody id="lineup"></tbody>
-          </table>
+      <details class="card fold">
+        <summary><h2>Players</h2></summary>
+        <div class="fold-body">
+          <p class="muted">Hand the team to another player, or remove someone.</p>
+          <ul class="list" id="manage-members"></ul>
         </div>
-        <div class="row" style="margin-top:12px">
-          <label for="captain" style="margin:0">Captain</label>
-          <select id="captain"></select>
-          <label for="coach" style="margin:0">Coach</label>
-          <select id="coach"></select>
-          <button id="save-lineup" type="button">Save roster</button>
+      </details>
+
+      <details class="card fold lineup">
+        <summary><h2>Set the roster</h2></summary>
+        <div class="fold-body">
+          <p class="muted" id="lineup-help"></p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Player</th><th>Roster</th></tr></thead>
+              <tbody id="lineup"></tbody>
+            </table>
+          </div>
+          <div class="row" style="margin-top:12px">
+            <label for="captain" style="margin:0">Captain</label>
+            <select id="captain"></select>
+            <label for="coach" style="margin:0">Coach</label>
+            <select id="coach"></select>
+            <button id="save-lineup" type="button">Save roster</button>
+          </div>
+          <p class="error" id="lineup-error" role="alert"></p>
         </div>
-        <p class="error" id="lineup-error" role="alert"></p>
-      </div>
+      </details>
 
-      <div class="card">
-        <h2>Invite a player</h2>
-        <p class="muted">They'll see the invite on their dashboard and can accept or decline.</p>
-        <form id="invite-form" class="row" novalidate>
-          <input name="username" placeholder="Their username" aria-label="Username to invite" required>
-          <button type="submit">Send invite</button>
-        </form>
-        <p class="error" id="invite-error" role="alert"></p>
-        <p class="notice" id="invite-notice"></p>
-        <h3>Waiting for a reply</h3>
-        <ul class="list" id="pending"></ul>
-        <p class="muted" id="no-pending">No open invites.</p>
-      </div>
-
-      <div class="card">
-        <h2>Share link</h2>
-        <p class="muted">Anyone with this link can join the team after logging in. Post it in your Discord, or make a new one to stop the old link working.</p>
-        <div class="share">
-          <input id="share-link" readonly aria-label="Team join link">
-          <button class="secondary" id="copy-link" type="button">Copy</button>
-          <button class="secondary" id="reset-link" type="button">Make new link</button>
+      <details class="card fold">
+        <summary><h2>Invite a player</h2></summary>
+        <div class="fold-body">
+          <p class="muted">They'll see the invite on their dashboard and can accept or decline.</p>
+          <form id="invite-form" class="row" novalidate>
+            <input name="username" placeholder="Their username" aria-label="Username to invite" required>
+            <button type="submit">Send invite</button>
+          </form>
+          <p class="error" id="invite-error" role="alert"></p>
+          <p class="notice" id="invite-notice"></p>
+          <h3>Waiting for a reply</h3>
+          <ul class="list" id="pending"></ul>
+          <p class="muted" id="no-pending">No open invites.</p>
         </div>
-      </div>
+      </details>
 
-      <div class="card" id="discord-card">
-        <h2>Discord alerts</h2>
-        <p class="muted small">Post team alerts in your Discord. Teammates who connect Discord get @mentioned.</p>
-        <div class="row" id="discord-row"><span id="discord-status"></span>
-          <span id="discord-actions" hidden><button type="button" class="small secondary" id="discord-test">Test</button>
-          <button type="button" class="small secondary" id="discord-remove">Turn off</button></span></div>
-        <div class="discord-routes" id="discord-routes"></div>
-        <div class="discord-picker" id="discord-picker"></div>
-        <details class="howto"><summary>Use a webhook instead</summary>
-        <form id="discord-form" class="row" novalidate>
-          <input name="url" type="url" placeholder="https://discord.com/api/webhooks/..." aria-label="Discord webhook URL" autocomplete="off">
-          <button type="submit">Save</button>
-        </form>
-          <p class="muted small">In Discord: channel settings, Integrations, Webhooks, New Webhook, Copy Webhook URL. Keep it private.</p>
-        </details>
-        <p class="error" id="discord-error" role="alert"></p>
-        <p class="notice" id="discord-notice"></p>
-      </div>
+      <details class="card fold">
+        <summary><h2>Share link</h2></summary>
+        <div class="fold-body">
+          <p class="muted">Anyone with this link can join the team after logging in. Post it in your Discord, or make a new one to stop the old link working.</p>
+          <div class="share">
+            <input id="share-link" readonly aria-label="Team join link">
+            <button class="secondary" id="copy-link" type="button">Copy</button>
+            <button class="secondary" id="reset-link" type="button">Make new link</button>
+          </div>
+        </div>
+      </details>
 
-      <div class="card">
-        <h2>Danger zone</h2>
-        <button class="danger" id="disband" type="button">Disband team</button>
-      </div>
+      <details class="card fold" id="discord-card">
+        <summary><h2>Discord alerts</h2></summary>
+        <div class="fold-body">
+          <p class="muted small">Post team alerts in your Discord. Teammates who connect Discord get @mentioned.</p>
+          <div class="row" id="discord-row"><span id="discord-status"></span>
+            <span id="discord-actions" hidden><button type="button" class="small secondary" id="discord-test">Test</button>
+            <button type="button" class="small secondary" id="discord-remove">Turn off</button></span></div>
+          <div class="discord-routes" id="discord-routes"></div>
+          <div class="discord-picker" id="discord-picker"></div>
+          <details class="howto"><summary>Use a webhook instead</summary>
+          <form id="discord-form" class="row" novalidate>
+            <input name="url" type="url" placeholder="https://discord.com/api/webhooks/..." aria-label="Discord webhook URL" autocomplete="off">
+            <button type="submit">Save</button>
+          </form>
+            <p class="muted small">In Discord: channel settings, Integrations, Webhooks, New Webhook, Copy Webhook URL. Keep it private.</p>
+          </details>
+          <p class="error" id="discord-error" role="alert"></p>
+          <p class="notice" id="discord-notice"></p>
+        </div>
+      </details>
+
+      <details class="card fold">
+        <summary><h2>Danger zone</h2></summary>
+        <div class="fold-body">
+          <button class="danger" id="disband" type="button">Disband team</button>
+        </div>
+      </details>
     </section>
 
     </main>

@@ -66,225 +66,259 @@
         <ul class="list glance" id="glance"></ul>
       </div>
 
-      <div class="card" id="manage-card" hidden>
-        <h2>Host tools</h2>
-        <p class="muted" id="manage-help"></p>
-        <p class="error" id="disputes"></p>
-        <form id="division-form" class="discord-invite-tools" hidden novalidate>
-          <label for="division-input"><strong>Division name</strong> <span class="muted small">(changes this division's name everywhere on the site)</span></label>
-          <div class="row" style="align-items:center">
-            <input id="division-input" type="text" maxlength="30" autocomplete="off" style="flex:1 1 220px">
-            <button type="submit" class="small">Save</button>
-          </div>
-        </form>
-        <div class="share-link-tools">
-          <label for="share-link-input"><strong>Share link</strong> <span class="muted small">(send it to teams and players; it shows the name and logo when pasted in Discord or a text)</span></label>
-          <div class="row" style="align-items:center">
-            <input id="share-link-input" type="text" readonly style="flex:1 1 220px">
-            <button type="button" class="small" id="share-link-copy">Copy link</button>
-            <span class="small share-copied" id="share-link-status" role="status"></span>
-          </div>
-          <form id="slug-form" class="row" style="align-items:center;margin-top:6px" novalidate>
-            <label for="slug-input" class="small" style="margin:0">Custom link</label>
-            <span class="slug-input"><span class="muted" id="slug-prefix"></span><input id="slug-input" type="text" maxlength="40" placeholder="CarolinaReignLeague" autocomplete="off" spellcheck="false"></span>
-            <button type="submit" class="small secondary">Save</button>
-            <button type="button" class="small secondary" id="slug-remove" hidden>Remove</button>
-          </form>
-          <p class="muted small" style="margin-top:4px">Pick a name for your own link, e.g. <span id="slug-example"></span>. Letters, numbers and dashes, no spaces.</p>
-        </div>
-        <div class="logo-tools" id="logo-tools" hidden>
-          <span id="logo-tools-pic"></span>
-          <div>
-            <div><strong>Logo</strong> <span class="muted small" id="logo-tools-note"></span></div>
-            <div class="row" style="margin-top:6px">
-              <button type="button" class="small secondary" id="upload-event-logo">Upload logo</button>
-              <button type="button" class="small secondary" id="remove-event-logo" hidden>Remove logo</button>
+      <!-- The host's settings, each in its own fold so the page stays short. Event admins moves in here for hosts. -->
+      <details class="card fold host-tools" id="manage-card" hidden>
+        <summary><h2>Host tools</h2><span class="fold-hint alert" id="manage-hint"></span></summary>
+        <div class="fold-body">
+          <p class="muted" id="manage-help"></p>
+          <p class="error" id="disputes"></p>
+          <p class="pending-note" id="pending-alert" hidden></p>
+          <div class="row host-start"><button id="start" type="button" hidden>Close sign-ups and start</button></div>
+
+          <details class="card fold" id="links-card">
+            <summary><h2>Name, logo and links</h2></summary>
+            <div class="fold-body">
+              <form id="division-form" class="discord-invite-tools" hidden novalidate>
+                <label for="division-input"><strong>Division name</strong> <span class="muted small">(changes this division's name everywhere on the site)</span></label>
+                <div class="row" style="align-items:center">
+                  <input id="division-input" type="text" maxlength="30" autocomplete="off" style="flex:1 1 220px">
+                  <button type="submit" class="small">Save</button>
+                </div>
+              </form>
+              <div class="share-link-tools">
+                <label for="share-link-input"><strong>Share link</strong> <span class="muted small">(send it to teams and players; it shows the name and logo when pasted in Discord or a text)</span></label>
+                <div class="row" style="align-items:center">
+                  <input id="share-link-input" type="text" readonly style="flex:1 1 220px">
+                  <button type="button" class="small" id="share-link-copy">Copy link</button>
+                  <span class="small share-copied" id="share-link-status" role="status"></span>
+                </div>
+                <form id="slug-form" class="row" style="align-items:center;margin-top:6px" novalidate>
+                  <label for="slug-input" class="small" style="margin:0">Custom link</label>
+                  <span class="slug-input"><span class="muted" id="slug-prefix"></span><input id="slug-input" type="text" maxlength="40" placeholder="CarolinaReignLeague" autocomplete="off" spellcheck="false"></span>
+                  <button type="submit" class="small secondary">Save</button>
+                  <button type="button" class="small secondary" id="slug-remove" hidden>Remove</button>
+                </form>
+                <p class="muted small" style="margin-top:4px">Pick a name for your own link, e.g. <span id="slug-example"></span>. Letters, numbers and dashes, no spaces.</p>
+              </div>
+              <div class="logo-tools" id="logo-tools" hidden>
+                <span id="logo-tools-pic"></span>
+                <div>
+                  <div><strong>Logo</strong> <span class="muted small" id="logo-tools-note"></span></div>
+                  <div class="row" style="margin-top:6px">
+                    <button type="button" class="small secondary" id="upload-event-logo">Upload logo</button>
+                    <button type="button" class="small secondary" id="remove-event-logo" hidden>Remove logo</button>
+                  </div>
+                </div>
+              </div>
+              <form id="discord-invite-form" class="discord-invite-tools" novalidate>
+                <label for="discord-invite-input"><strong>Your Discord server</strong> <span class="muted small">(players see a "Join Discord" button at the top of this page)</span></label>
+                <div class="row" style="align-items:center">
+                  <input id="discord-invite-input" type="text" inputmode="url" maxlength="200" placeholder="https://discord.gg/yourinvite" autocomplete="off" style="flex:1 1 220px">
+                  <button type="submit" class="small">Save</button>
+                  <button type="button" class="small secondary" id="discord-invite-remove" hidden>Remove</button>
+                </div>
+                <p class="muted small" style="margin-top:4px">In Discord: right-click your server &gt; Invite People, and set the link to never expire.</p>
+              </form>
             </div>
-          </div>
+          </details>
+
+          <details class="card fold" id="settings-card">
+            <summary><h2>Sign-ups, privacy and casters</h2></summary>
+            <div class="fold-body">
+              <label class="check" id="approval-toggle" hidden><input type="checkbox" id="approval-check"> Sign-ups need host approval</label>
+              <label class="check" id="adults-toggle" hidden><input type="checkbox" id="adults-check"> 18+ only <span class="muted small">(every player must be 18 or over; can't be turned on while a signed-up team doesn't meet it)</span></label>
+              <div id="visibility-tools">
+                <label class="check"><input type="checkbox" id="private-check"> Private <span class="muted small">(not shown in the Leagues and Tournaments lists, home page or search; anyone with the link can still open it and sign up)</span></label>
+                <div class="row" id="public-at-tools" hidden style="align-items:center;margin:4px 0 8px">
+                  <label for="public-at-input" class="small" style="margin:0">Make public on</label>
+                  <input id="public-at-input" type="datetime-local" style="width:auto">
+                  <button type="button" class="small secondary" id="public-at-save">Save</button>
+                </div>
+                <p class="muted small" id="public-at-note" hidden></p>
+              </div>
+              <label class="check" id="casters-toggle" hidden><input type="checkbox" id="casters-check"> Casters allowed <span class="muted small">(teams can request a caster for their matches, and casters accept)</span></label>
+            </div>
+          </details>
+
+          <details class="card fold" id="size-card" hidden>
+            <summary><h2 id="size-title">Teams and groups</h2><span class="fold-hint" id="size-hint"></span></summary>
+            <div class="fold-body">
+              <p class="muted small" id="size-help"></p>
+              <form id="size-form" novalidate>
+                <div class="row" style="align-items:flex-end">
+                  <label style="flex:0 0 auto;margin:0"><span id="size-teams-label">Number of teams</span>
+                    <input name="max_teams" type="number" min="2" step="1" style="width:120px"></label>
+                  <label id="size-groups-wrap" style="flex:0 0 auto;margin:0">Groups
+                    <input name="groups" type="number" min="1" max="64" step="1" style="width:100px"></label>
+                  <button type="submit" id="size-save">Save</button>
+                </div>
+                <p class="muted small" id="size-note"></p>
+                <p class="error" role="alert"></p>
+              </form>
+              <div class="field" id="group-mode-tools" hidden style="margin-top:12px">
+                <label for="group-mode-select"><strong>How teams are put in groups</strong></label>
+                <select id="group-mode-select" style="width:auto">
+                  <option value="random">Random (drawn when you start)</option>
+                  <option value="manual">Manual (you pick each team's group)</option>
+                </select>
+                <p class="muted small" id="group-mode-note"></p>
+              </div>
+
+              <details class="card fold" id="per-week-card" hidden>
+                <summary><h2>Matches per week</h2><span class="fold-hint" id="per-week-hint"></span></summary>
+                <div class="fold-body">
+                  <p class="muted small" id="per-week-help"></p>
+                  <form id="per-week-form" novalidate>
+                    <div class="row" style="align-items:flex-end">
+                      <label style="flex:0 0 auto;margin:0">Matches per team each week
+                        <input name="n" type="number" min="1" max="10" step="1" style="width:90px"></label>
+                      <label id="per-week-from-wrap" style="flex:0 1 auto;max-width:100%;margin:0">Starting from
+                        <select name="from" style="width:auto;max-width:100%"></select></label>
+                      <button type="submit">Save</button>
+                    </div>
+                    <p class="muted small" id="per-week-note" aria-live="polite"></p>
+                    <p class="error" role="alert"></p>
+                  </form>
+                </div>
+              </details>
+
+              <details class="card fold" id="robins-card" hidden>
+                <summary><h2>How many times teams play each other</h2><span class="fold-hint" id="robins-hint"></span></summary>
+                <div class="fold-body">
+                  <p class="muted small" id="robins-help"></p>
+                  <form id="robins-form" novalidate>
+                    <div class="row" style="align-items:flex-end">
+                      <label style="flex:0 0 auto;margin:0">Play each other
+                        <select name="n" style="width:auto">
+                          <option value="1">Once</option>
+                          <option value="2">Twice</option>
+                          <option value="3">3 times</option>
+                          <option value="4">4 times</option>
+                        </select></label>
+                      <button type="submit">Save</button>
+                    </div>
+                    <p class="muted small" id="robins-note" aria-live="polite"></p>
+                    <p class="error" role="alert"></p>
+                  </form>
+                </div>
+              </details>
+            </div>
+          </details>
+
+          <details class="card fold" id="week-dates-card" hidden>
+            <summary><h2>Week dates</h2><span class="fold-hint" id="week-dates-hint"></span></summary>
+            <div class="fold-body">
+              <p class="muted small" id="week-dates-help"></p>
+              <form id="week-dates-form" novalidate>
+                <div class="tabs sub" id="week-dates-tabs" hidden></div>
+                <div id="week-dates-rows" class="playoff-weeks"></div>
+                <div class="row"><button type="submit">Save week dates</button></div>
+                <p class="error" role="alert"></p>
+              </form>
+            </div>
+          </details>
+
+          <details class="card fold" id="start-time-card" hidden>
+            <summary><h2>Start time</h2><span class="fold-hint" id="start-time-hint"></span></summary>
+            <div class="fold-body">
+              <p class="muted small">When the first matches begin. Until then matches wait: nobody gets the ready alert and the 10-minute no-show wait doesn't run. You can change this until a match has a result.</p>
+              <form id="start-time-form" novalidate>
+                <div class="row">
+                  <input name="starts_at" type="datetime-local" aria-label="Start date and time" style="width:auto">
+                  <button type="submit">Save</button>
+                </div>
+                <p class="error" role="alert"></p>
+              </form>
+            </div>
+          </details>
+
+          <details class="card fold" id="checkin-settings-card" hidden>
+            <summary><h2>Start time and check-in</h2><span class="fold-hint" id="checkin-hint"></span></summary>
+            <div class="fold-body">
+              <p class="muted small">You can press start before the start time: the bracket is drawn, and matches begin at the start time. Check-in opens before the start and closes at the start time. When you start the tournament, entries that haven't checked in are dropped before the seeds are drawn. Everyone signed up gets an alert when check-in opens, and again 5 minutes before it closes if they still haven't checked in.</p>
+              <form id="checkin-form" novalidate>
+                <div class="row">
+                  <input name="starts_at" type="datetime-local" aria-label="Start date and time">
+                  <select name="minutes" aria-label="Check-in window" style="width:auto"></select>
+                  <button type="submit">Save</button>
+                </div>
+                <p class="error" role="alert"></p>
+              </form>
+            </div>
+          </details>
+
+          <details class="card fold" id="playoff-weeks-card" hidden>
+            <summary><h2>Playoff weeks</h2></summary>
+            <div class="fold-body">
+              <p class="muted small">Playoffs have their own weeks after league play: Playoff week 1, 2 and so on. Pick the week each round is played in. Put two rounds in the same week if teams should play both that week. A round can't come before a round its teams come from.</p>
+              <form id="playoff-weeks-form" novalidate>
+                <div id="playoff-weeks-rows" class="playoff-weeks"></div>
+                <div class="row">
+                  <button type="submit">Save playoff weeks</button>
+                  <button type="button" class="secondary" id="playoff-weeks-default">One round a week</button>
+                </div>
+                <p class="error" role="alert"></p>
+              </form>
+            </div>
+          </details>
+
+          <details class="card fold" id="days-card" hidden>
+            <summary><h2>Tournament days</h2><span class="fold-hint" id="days-hint"></span></summary>
+            <div class="fold-body">
+              <p class="muted small">Play the bracket over several days, for example rounds 1 and 2 on Day 1 and rounds 3 and 4 on Day 2. Day 1 starts at the tournament's start time and each day after starts 24 hours later, unless you pick another date and time. Matches on a later day become ready (the ready alert and the 10-minute no-show wait) when their day starts.</p>
+              <label class="check"><input type="checkbox" id="days-on"> Play over several days</label>
+              <form id="days-form" novalidate hidden>
+                <div class="row" style="align-items:center;margin-top:10px">
+                  <label for="days-per" style="margin:0">Rounds per day</label>
+                  <input id="days-per" type="number" min="1" max="20" style="width:90px;flex:0 0 90px">
+                  <button type="button" class="small secondary" id="days-fill">Fill rounds</button>
+                </div>
+                <div class="tabs sub" id="days-tabs" style="margin-top:12px"></div>
+                <div id="days-panel"></div>
+                <div class="row"><button type="submit">Save days</button></div>
+                <p class="error" role="alert"></p>
+              </form>
+            </div>
+          </details>
+
+          <details class="card fold" id="discord-card" hidden>
+            <summary><h2>Discord alerts</h2><span class="fold-hint" id="discord-hint"></span></summary>
+            <div class="fold-body">
+              <p class="muted small">Post event alerts in your Discord. You and event admins get @mentioned.</p>
+              <div class="row" id="discord-row"><span id="discord-status"></span>
+                <span id="discord-actions" hidden><button type="button" class="small secondary" id="discord-test">Test</button>
+                <button type="button" class="small secondary" id="discord-remove">Turn off</button></span></div>
+              <div class="discord-routes" id="discord-routes"></div>
+              <div class="discord-picker" id="discord-picker"></div>
+              <details class="howto"><summary>Use a webhook instead</summary>
+              <form id="discord-form" class="row" novalidate>
+                <input name="url" type="url" placeholder="https://discord.com/api/webhooks/..." aria-label="Discord webhook URL" autocomplete="off">
+                <button type="submit">Save</button>
+              </form>
+                <p class="muted small">In Discord: channel settings, Integrations, Webhooks, New Webhook, Copy Webhook URL. Keep it private.</p>
+              </details>
+              <p class="error" id="discord-error" role="alert"></p>
+              <p class="notice" id="discord-notice"></p>
+            </div>
+          </details>
+
+          <div class="row host-delete" id="host-delete"><button id="delete" class="danger" type="button">Delete event</button></div>
         </div>
-        <label class="check" id="approval-toggle" hidden><input type="checkbox" id="approval-check"> Sign-ups need host approval</label>
-        <p class="pending-note" id="pending-alert" hidden></p>
-        <label class="check" id="adults-toggle" hidden><input type="checkbox" id="adults-check"> 18+ only <span class="muted small">(every player must be 18 or over; can't be turned on while a signed-up team doesn't meet it)</span></label>
-        <div id="visibility-tools">
-          <label class="check"><input type="checkbox" id="private-check"> Private <span class="muted small">(not shown in the Leagues and Tournaments lists, home page or search; anyone with the link can still open it and sign up)</span></label>
-          <div class="row" id="public-at-tools" hidden style="align-items:center;margin:4px 0 8px">
-            <label for="public-at-input" class="small" style="margin:0">Make public on</label>
-            <input id="public-at-input" type="datetime-local" style="width:auto">
-            <button type="button" class="small secondary" id="public-at-save">Save</button>
-          </div>
-          <p class="muted small" id="public-at-note" hidden></p>
+      </details>
+
+      <details class="card fold" id="admins-card" hidden>
+        <summary><h2>Event admins</h2><span class="fold-hint" id="admins-hint"></span></summary>
+        <div class="fold-body">
+          <p class="muted">Event admins help run this event only. They can start it, remove teams, set scores and settle disputes, and they get an alert when captains disagree on a score. They can't host their own events.</p>
+          <ul class="list" id="admins"></ul>
+          <p class="muted" id="no-admins">No event admins yet.</p>
+          <form id="admin-form" class="row" novalidate hidden>
+            <input name="username" placeholder="Player's username" aria-label="Username to make event admin" required>
+            <button type="submit">Add event admin</button>
+          </form>
+          <p class="error" id="admin-error" role="alert"></p>
         </div>
-        <form id="discord-invite-form" class="discord-invite-tools" novalidate>
-          <label for="discord-invite-input"><strong>Your Discord server</strong> <span class="muted small">(players see a "Join Discord" button at the top of this page)</span></label>
-          <div class="row" style="align-items:center">
-            <input id="discord-invite-input" type="text" inputmode="url" maxlength="200" placeholder="https://discord.gg/yourinvite" autocomplete="off" style="flex:1 1 220px">
-            <button type="submit" class="small">Save</button>
-            <button type="button" class="small secondary" id="discord-invite-remove" hidden>Remove</button>
-          </div>
-          <p class="muted small" style="margin-top:4px">In Discord: right-click your server &gt; Invite People, and set the link to never expire.</p>
-        </form>
-        <label class="check" id="casters-toggle" hidden><input type="checkbox" id="casters-check"> Casters allowed <span class="muted small">(teams can request a caster for their matches, and casters accept)</span></label>
-        <div class="row">
-          <button id="start" type="button" hidden>Close sign-ups and start</button>
-          <button id="delete" class="danger" type="button">Delete event</button>
-        </div>
-      </div>
-
-      <div class="card" id="week-dates-card" hidden>
-        <h2>Week dates</h2>
-        <p class="muted small" id="week-dates-help"></p>
-        <form id="week-dates-form" novalidate>
-          <div class="tabs sub" id="week-dates-tabs" hidden></div>
-          <div id="week-dates-rows" class="playoff-weeks"></div>
-          <div class="row"><button type="submit">Save week dates</button></div>
-          <p class="error" role="alert"></p>
-        </form>
-      </div>
-
-      <div class="card" id="start-time-card" hidden>
-        <h2>Start time</h2>
-        <p class="muted small">When the first matches begin. Until then matches wait: nobody gets the ready alert and the 10-minute no-show wait doesn't run. You can change this until a match has a result.</p>
-        <form id="start-time-form" novalidate>
-          <div class="row">
-            <input name="starts_at" type="datetime-local" aria-label="Start date and time" style="width:auto">
-            <button type="submit">Save</button>
-          </div>
-          <p class="error" role="alert"></p>
-        </form>
-      </div>
-
-      <div class="card" id="size-card" hidden>
-        <h2 id="size-title">Teams and groups</h2>
-        <p class="muted small" id="size-help"></p>
-        <form id="size-form" novalidate>
-          <div class="row" style="align-items:flex-end">
-            <label style="flex:0 0 auto;margin:0"><span id="size-teams-label">Number of teams</span>
-              <input name="max_teams" type="number" min="2" step="1" style="width:120px"></label>
-            <label id="size-groups-wrap" style="flex:0 0 auto;margin:0">Groups
-              <input name="groups" type="number" min="1" max="64" step="1" style="width:100px"></label>
-            <button type="submit" id="size-save">Save</button>
-          </div>
-          <p class="muted small" id="size-note"></p>
-          <p class="error" role="alert"></p>
-        </form>
-        <div class="field" id="group-mode-tools" hidden style="margin-top:12px">
-          <label for="group-mode-select"><strong>How teams are put in groups</strong></label>
-          <select id="group-mode-select" style="width:auto">
-            <option value="random">Random (drawn when you start)</option>
-            <option value="manual">Manual (you pick each team's group)</option>
-          </select>
-          <p class="muted small" id="group-mode-note"></p>
-        </div>
-      </div>
-
-      <div class="card" id="per-week-card" hidden>
-        <h2>Matches per week</h2>
-        <p class="muted small" id="per-week-help"></p>
-        <form id="per-week-form" novalidate>
-          <div class="row" style="align-items:flex-end">
-            <label style="flex:0 0 auto;margin:0">Matches per team each week
-              <input name="n" type="number" min="1" max="10" step="1" style="width:120px"></label>
-            <label id="per-week-from-wrap" style="flex:0 1 auto;max-width:100%;margin:0">Starting from
-              <select name="from" style="width:auto;max-width:100%"></select></label>
-            <button type="submit">Save</button>
-          </div>
-          <p class="muted small" id="per-week-note" aria-live="polite"></p>
-          <p class="error" role="alert"></p>
-        </form>
-      </div>
-
-      <div class="card" id="robins-card" hidden>
-        <h2>How many times teams play each other</h2>
-        <p class="muted small" id="robins-help"></p>
-        <form id="robins-form" novalidate>
-          <div class="row" style="align-items:flex-end">
-            <label style="flex:0 0 auto;margin:0">Play each other
-              <select name="n" style="width:auto">
-                <option value="1">Once</option>
-                <option value="2">Twice</option>
-                <option value="3">3 times</option>
-                <option value="4">4 times</option>
-              </select></label>
-            <button type="submit">Save</button>
-          </div>
-          <p class="muted small" id="robins-note" aria-live="polite"></p>
-          <p class="error" role="alert"></p>
-        </form>
-      </div>
-
-      <div class="card" id="playoff-weeks-card" hidden>
-        <h2>Playoff weeks</h2>
-        <p class="muted small">Playoffs have their own weeks after league play: Playoff week 1, 2 and so on. Pick the week each round is played in. Put two rounds in the same week if teams should play both that week. A round can't come before a round its teams come from.</p>
-        <form id="playoff-weeks-form" novalidate>
-          <div id="playoff-weeks-rows" class="playoff-weeks"></div>
-          <div class="row">
-            <button type="submit">Save playoff weeks</button>
-            <button type="button" class="secondary" id="playoff-weeks-default">One round a week</button>
-          </div>
-          <p class="error" role="alert"></p>
-        </form>
-      </div>
-
-      <div class="card" id="days-card" hidden>
-        <h2>Tournament days</h2>
-        <p class="muted small">Play the bracket over several days, for example rounds 1 and 2 on Day 1 and rounds 3 and 4 on Day 2. Day 1 starts at the tournament's start time and each day after starts 24 hours later, unless you pick another date and time. Matches on a later day become ready (the ready alert and the 10-minute no-show wait) when their day starts.</p>
-        <label class="check"><input type="checkbox" id="days-on"> Play over several days</label>
-        <form id="days-form" novalidate hidden>
-          <div class="row" style="align-items:center;margin-top:10px">
-            <label for="days-per" style="margin:0">Rounds per day</label>
-            <input id="days-per" type="number" min="1" max="20" style="width:90px;flex:0 0 90px">
-            <button type="button" class="small secondary" id="days-fill">Fill rounds</button>
-          </div>
-          <div class="tabs sub" id="days-tabs" style="margin-top:12px"></div>
-          <div id="days-panel"></div>
-          <div class="row"><button type="submit">Save days</button></div>
-          <p class="error" role="alert"></p>
-        </form>
-      </div>
-
-      <div class="card" id="checkin-settings-card" hidden>
-        <h2>Start time and check-in</h2>
-        <p class="muted small">You can press start before the start time: the bracket is drawn, and matches begin at the start time. Check-in opens before the start and closes at the start time. When you start the tournament, entries that haven't checked in are dropped before the seeds are drawn. Everyone signed up gets an alert when check-in opens, and again 5 minutes before it closes if they still haven't checked in.</p>
-        <form id="checkin-form" novalidate>
-          <div class="row">
-            <input name="starts_at" type="datetime-local" aria-label="Start date and time">
-            <select name="minutes" aria-label="Check-in window" style="width:auto"></select>
-            <button type="submit">Save</button>
-          </div>
-          <p class="error" role="alert"></p>
-        </form>
-      </div>
-
-      <div class="card" id="discord-card" hidden>
-        <h2>Discord alerts</h2>
-        <p class="muted small">Post event alerts in your Discord. You and event admins get @mentioned.</p>
-        <div class="row" id="discord-row"><span id="discord-status"></span>
-          <span id="discord-actions" hidden><button type="button" class="small secondary" id="discord-test">Test</button>
-          <button type="button" class="small secondary" id="discord-remove">Turn off</button></span></div>
-        <div class="discord-routes" id="discord-routes"></div>
-        <div class="discord-picker" id="discord-picker"></div>
-        <details class="howto"><summary>Use a webhook instead</summary>
-        <form id="discord-form" class="row" novalidate>
-          <input name="url" type="url" placeholder="https://discord.com/api/webhooks/..." aria-label="Discord webhook URL" autocomplete="off">
-          <button type="submit">Save</button>
-        </form>
-          <p class="muted small">In Discord: channel settings, Integrations, Webhooks, New Webhook, Copy Webhook URL. Keep it private.</p>
-        </details>
-        <p class="error" id="discord-error" role="alert"></p>
-        <p class="notice" id="discord-notice"></p>
-      </div>
-
-      <div class="card" id="admins-card" hidden>
-        <h2>Event admins</h2>
-        <p class="muted">Event admins help run this event only. They can start it, remove teams, set scores and settle disputes, and they get an alert when captains disagree on a score. They can't host their own events.</p>
-        <ul class="list" id="admins"></ul>
-        <p class="muted" id="no-admins">No event admins yet.</p>
-        <form id="admin-form" class="row" novalidate hidden>
-          <input name="username" placeholder="Player's username" aria-label="Username to make event admin" required>
-          <button type="submit">Add event admin</button>
-        </form>
-        <p class="error" id="admin-error" role="alert"></p>
-      </div>
+      </details>
     </section>
 
     <section data-panel="announcements" hidden>
@@ -423,6 +457,15 @@
       const mine = data.teams.find((t) => data.viewer.member_team_ids.includes(t.id) && t.group_no);
       return mine ? mine.group_no : null;
     }
+
+    /** The short "what it's set to now" text on a closed Host tools section. */
+    function foldHint(id, text) { document.getElementById(id).textContent = text; }
+    // Host tools is open until the host closes it, and stays the way they left it (on this device).
+    const hostTools = document.getElementById("manage-card");
+    try { hostTools.open = localStorage.getItem("host-tools-closed") !== "1"; } catch { hostTools.open = true; }
+    hostTools.addEventListener("toggle", () => {
+      try { hostTools.open ? localStorage.removeItem("host-tools-closed") : localStorage.setItem("host-tools-closed", "1"); } catch {}
+    });
 
     function alertBox(msg) { document.getElementById("page-notice").textContent = msg; }
 
@@ -1327,7 +1370,11 @@
         : event.series_logo_at ? `Using the ${sr ? sr.name : "series"} logo. Upload one to give this season its own.`
         : "Optional. PNG, JPEG or WebP; it's cropped to a square.";
       const admins = data.event_admins;
-      document.getElementById("admins-card").hidden = !viewer.can_manage && admins.length === 0;
+      const adminsCard = document.getElementById("admins-card");
+      adminsCard.hidden = !viewer.can_manage && admins.length === 0;
+      // Hosts get it with the other host tools; everyone else sees the list on its own.
+      if (viewer.can_manage && !hostTools.contains(adminsCard)) document.getElementById("host-delete").before(adminsCard);
+      foldHint("admins-hint", admins.length ? String(admins.length) : "None");
       document.getElementById("admin-form").hidden = !viewer.is_owner;
       document.getElementById("no-admins").hidden = admins.length > 0;
       const myId = me ? me.user.id : null;
@@ -1355,6 +1402,8 @@
       document.getElementById("adults-toggle").hidden = event.status !== "registration";
       document.getElementById("adults-check").checked = !!event.adults_only;
       document.getElementById("casters-toggle").hidden = event.status === "completed";
+      const waiting = disputes + (pendingAlert.hidden ? 0 : pendingN);
+      foldHint("manage-hint", waiting ? `${waiting} need${waiting === 1 ? "s" : ""} you` : "");
       renderVisibility();
       renderShareLink();
       renderDiscordInvite();
@@ -1417,8 +1466,9 @@
       document.getElementById("size-help").textContent = !started
         ? `How many ${word} can sign up${league ? ", and how many groups they're split into when you start" : ""}. ${data.teams.length} ${word} are in so far.`
         : lock
-          ? `This can only be changed before any match is played. ${played} match${played === 1 ? " already has" : "es already have"} a result or score report, so the ${what} can't be drawn again.`
+          ? `The number of ${word}${league ? " and groups" : ""} can only be changed before any match is played. ${played} match${played === 1 ? " already has" : "es already have"} a result or score report, so the ${what} can't be drawn again.`
           : `Need room for more ${word}? Change the number${league ? " (and the groups)" : ""} and save. Sign-ups open again: the ${what} ${league ? "are" : "is"} taken down, all ${data.teams.length} ${word} already in stay in, and new ones can join. When you're ready, press "Close sign-ups and start" again and the ${what} ${league ? "are" : "is"} drawn again at random. This is only possible until the first match has a result.` + (data.checkin ? " Check-in has closed, so set a new start time under Start time and check-in once sign-ups reopen, or check teams in by hand." : "");
+      foldHint("size-hint", `${data.teams.length}${ev.max_teams ? ` of ${ev.max_teams}` : ""} ${word}${league ? ` · ${ev.groups || 1} group${(ev.groups || 1) === 1 ? "" : "s"}` : ""}`);
       updateSizeNote();
       renderGroupMode();
     }
@@ -1508,6 +1558,8 @@
       card.hidden = !data.viewer.can_manage || !data.week_schedule || ev.status === "completed" || !data.week_schedule.weeks.length;
       if (card.hidden) return;
       weekDraft = { weeks: {}, playoffs: {} };
+      const week1 = data.week_schedule.weeks[0].start;
+      foldHint("week-dates-hint", week1 ? `Week 1 ${ev.status === "registration" ? "starts" : "started"} ${dayOnly(week1)}` : "Not set");
       if (ev.phase === "playoffs") weekTab = "playoffs";
       wdForm.querySelector(".error").textContent = "";
       document.getElementById("week-dates-help").textContent =
@@ -1571,6 +1623,7 @@
       const ev = data.event;
       const card = document.getElementById("start-time-card");
       card.hidden = !data.viewer.can_manage || ev.kind !== "tournament" || ev.status !== "in_progress" || sizeResults() > 0;
+      if (!card.hidden) foldHint("start-time-hint", formatDateTime(ev.starts_at || ev.started_at));
       if (card.hidden || stForm.contains(document.activeElement)) return;
       stForm.starts_at.value = toLocalInput(ev.starts_at || ev.started_at);
     }
@@ -1601,6 +1654,7 @@
       const lock = started && !plan.from_weeks.length;
       pwkForm.n.value = plan.per_week;
       pwkForm.n.max = plan.max;
+      foldHint("per-week-hint", `${plan.per_week} per team`);
       document.getElementById("per-week-from-wrap").hidden = !started || lock;
       pwkForm.from.replaceChildren(...plan.from_weeks.map((w) => el("option", { value: String(w), ...(w === plan.from ? { selected: true } : {}) },
         `Week ${w}${weekDates(w)}${w === plan.current_week ? " · this week" : ""}`)));
@@ -1665,6 +1719,7 @@
       card.hidden = !data.viewer.can_manage || ev.kind !== "league" || ev.status === "completed" || ev.phase === "playoffs";
       if (card.hidden) return;
       rrForm.n.value = String(ev.round_robins || 1);
+      foldHint("robins-hint", rrForm.n.selectedOptions[0]?.textContent || "");
       document.getElementById("robins-help").textContent = ev.status === "registration"
         ? "Each team plays every team in its group this many times."
         : "Playing more times adds matches after the ones already on the schedule. Playing fewer times takes the last ones off, which is only possible while none of those has a result.";
@@ -1775,6 +1830,7 @@
       const td = data.tournament_days;
       card.hidden = !data.viewer.can_manage || !td || data.event.status === "completed";
       if (card.hidden) return;
+      foldHint("days-hint", td.on ? "On" : "Off");
       daysDraft = draftFromData();
       document.getElementById("days-on").checked = td.on;
       drawDaysForm();
@@ -2053,6 +2109,7 @@
       const { event, viewer } = data;
       const card = document.getElementById("checkin-settings-card");
       card.hidden = !(viewer.can_manage && event.kind === "tournament" && event.status === "registration");
+      if (!card.hidden) foldHint("checkin-hint", event.starts_at ? formatDateTime(event.starts_at) : "Not set");
       if (card.hidden || checkinForm.contains(document.activeElement)) return;
       checkinForm.starts_at.value = toLocalInput(event.starts_at);
       checkinForm.minutes.replaceChildren(...data.checkin_windows.map((m) =>
@@ -2073,6 +2130,7 @@
       const d = data.viewer.discord;
       document.getElementById("discord-card").hidden = !d;
       if (!d) return;
+      foldHint("discord-hint", d.set ? "On" : "Off");
       document.getElementById("discord-status").replaceChildren(discordTargetText(d, "Off"));
       document.getElementById("discord-actions").hidden = !d.set;
       discordRoutes(document.getElementById("discord-routes"), d, (body) => discordAct(() => api(`/events/${data.event.id}/discord/routes`, { method: "PUT", body }), "Saved."));

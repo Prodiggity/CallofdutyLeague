@@ -1331,3 +1331,34 @@ button.big, .button.big { padding: 13px 22px; font-size: 1.05rem; }
   .team-cta-actions { width: 100%; }
   .team-cta-actions > * { flex: 1 1 auto; text-align: center; }
 }
+
+/* Sections that open and close (Host tools on event pages; Manage tabs on series, team, 8s and Ranked pages). */
+.fold > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; border-radius: 6px; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::before {
+  content: ""; flex: none; width: 8px; height: 8px; margin: 0 4px 0 2px;
+  border: solid var(--accent); border-width: 0 2px 2px 0; transform: rotate(-45deg); transition: transform 0.15s;
+}
+.fold[open] > summary::before { transform: translateY(-2px) rotate(45deg); }
+.fold > summary h2 { margin: 0; min-width: 0; }
+.fold > summary:hover h2 { color: var(--accent); }
+.fold > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.fold-hint { margin-left: auto; text-align: right; color: var(--muted); font-size: 0.85rem; }
+.fold-hint.alert { color: var(--accent); font-weight: 600; }
+.fold-body { padding-top: 12px; }
+.fold-body select { max-width: 100%; }
+.fold-body .error:empty, .fold-body .notice:empty { display: none; }
+/* A section inside another one is a row, not a card of its own. */
+.fold .fold { background: none; border: 0; border-top: 1px solid var(--border); border-radius: 0; margin: 0; padding: 0; }
+.fold .fold > summary { padding: 12px 0; }
+.fold .fold > summary h2 { font-size: 1.02rem; }
+.fold .fold > .fold-body { padding: 2px 0 16px 18px; }
+.fold .fold .fold { margin-top: 0; }
+.fold .fold .fold > summary h2 { font-size: 0.95rem; }
+.host-start { margin-bottom: 14px; }
+.host-start:has(#start[hidden]) { display: none; }
+.host-delete { border-top: 1px solid var(--border); padding-top: 14px; }
+.host-delete:has(#delete[hidden]) { display: none; }
+#size-card .fold:first-of-type { margin-top: 14px; }
+@media (max-width: 560px) { .fold .fold > .fold-body { padding-left: 0; } }
+@media (prefers-reduced-motion: reduce) { .fold > summary::before { transition: none; } }

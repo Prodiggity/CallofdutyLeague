@@ -109,35 +109,43 @@
     </section>
 
     <section data-panel="manage" hidden>
-      <div class="card">
-        <h2>Queue settings</h2>
-        <form id="settings-form" novalidate>
-          <label class="check"><input type="checkbox" id="s-open"> Queue is open</label>
-          <button type="submit">Save</button>
-          <p class="muted small">Closing the queue removes every party waiting in it. Matches already popped carry on.</p>
-          <p class="error" role="alert"></p>
-        </form>
-      </div>
-      <div class="card">
-        <h2>Map vote pool</h2>
-        <p class="muted small">Each match draws 3 options from these maps, read from the CDL rules. Change them in the CDL rules box on the Admin page.</p>
-        <div id="pools"></div>
-      </div>
-      <div class="card">
-        <h2>Ranked Discord channel</h2>
-        <p class="muted small">Pops (@mentioning players), teams, the map vote result and final scores post here.</p>
-        <div id="hook"></div>
-      </div>
+      <details class="card fold">
+        <summary><h2>Queue settings</h2></summary>
+        <div class="fold-body">
+          <form id="settings-form" novalidate>
+            <label class="check"><input type="checkbox" id="s-open"> Queue is open</label>
+            <button type="submit">Save</button>
+            <p class="muted small">Closing the queue removes every party waiting in it. Matches already popped carry on.</p>
+            <p class="error" role="alert"></p>
+          </form>
+        </div>
+      </details>
+      <details class="card fold">
+        <summary><h2>Map vote pool</h2></summary>
+        <div class="fold-body">
+          <p class="muted small">Each match draws 3 options from these maps, read from the CDL rules. Change them in the CDL rules box on the Admin page.</p>
+          <div id="pools"></div>
+        </div>
+      </details>
+      <details class="card fold">
+        <summary><h2>Ranked Discord channel</h2></summary>
+        <div class="fold-body">
+          <p class="muted small">Pops (@mentioning players), teams, the map vote result and final scores post here.</p>
+          <div id="hook"></div>
+        </div>
+      </details>
       <div class="card">
         <h2>Disputed matches</h2>
         <ul class="list" id="disputes"></ul>
         <p class="muted" id="no-disputes" hidden>No disputes right now.</p>
       </div>
-      <div class="card">
-        <h2>Penalties (last 7 days)</h2>
-        <div class="table-wrap"><table><thead><tr><th>Player</th><th>Penalty</th><th>Cooldown until</th><th>SR</th><th></th></tr></thead><tbody id="penalties"></tbody></table></div>
-        <p class="muted" id="no-penalties" hidden>No penalties in the last 7 days.</p>
-      </div>
+      <details class="card fold">
+        <summary><h2>Penalties (last 7 days)</h2></summary>
+        <div class="fold-body">
+          <div class="table-wrap"><table><thead><tr><th>Player</th><th>Penalty</th><th>Cooldown until</th><th>SR</th><th></th></tr></thead><tbody id="penalties"></tbody></table></div>
+          <p class="muted" id="no-penalties" hidden>No penalties in the last 7 days.</p>
+        </div>
+      </details>
     </section>
   </main>
   <script src="/app.js"></script>
