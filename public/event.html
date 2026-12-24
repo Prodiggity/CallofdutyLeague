@@ -130,6 +130,29 @@
         </div>
       </div>
 
+      <div class="card" id="week-dates-card" hidden>
+        <h2>Week dates</h2>
+        <p class="muted small" id="week-dates-help"></p>
+        <form id="week-dates-form" novalidate>
+          <div class="tabs sub" id="week-dates-tabs" hidden></div>
+          <div id="week-dates-rows" class="playoff-weeks"></div>
+          <div class="row"><button type="submit">Save week dates</button></div>
+          <p class="error" role="alert"></p>
+        </form>
+      </div>
+
+      <div class="card" id="start-time-card" hidden>
+        <h2>Start time</h2>
+        <p class="muted small">When the first matches begin. Until then matches wait: nobody gets the ready alert and the 10-minute no-show wait doesn't run. You can change this until a match has a result.</p>
+        <form id="start-time-form" novalidate>
+          <div class="row">
+            <input name="starts_at" type="datetime-local" aria-label="Start date and time" style="width:auto">
+            <button type="submit">Save</button>
+          </div>
+          <p class="error" role="alert"></p>
+        </form>
+      </div>
+
       <div class="card" id="size-card" hidden>
         <h2 id="size-title">Teams and groups</h2>
         <p class="muted small" id="size-help"></p>
@@ -221,7 +244,7 @@
 
       <div class="card" id="checkin-settings-card" hidden>
         <h2>Start time and check-in</h2>
-        <p class="muted small">Check-in opens before the start and closes at the start time. When you start the tournament, entries that haven't checked in are dropped before the seeds are drawn. Everyone signed up gets an alert when check-in opens, and again 5 minutes before it closes if they still haven't checked in.</p>
+        <p class="muted small">You can press start before the start time: the bracket is drawn, and matches begin at the start time. Check-in opens before the start and closes at the start time. When you start the tournament, entries that haven't checked in are dropped before the seeds are drawn. Everyone signed up gets an alert when check-in opens, and again 5 minutes before it closes if they still haven't checked in.</p>
         <form id="checkin-form" novalidate>
           <div class="row">
             <input name="starts_at" type="datetime-local" aria-label="Start date and time">
@@ -501,22 +524,21 @@
       return ids.find((id) => id === m.team1_id || id === m.team2_id) ?? null;
     }
 
-    /** " (Dec 14 – Dec 20)": the days of a league week in the viewer's time zone. Week 1 starts when the league starts. */
-    function weekDates(w) {
-      const e = data.event;
-      const anchor = Math.max(e.starts_at || 0, e.started_at || e.created_at);
-      const start = anchor + (w - 1) * 7 * 86400000;
-      const day = (ms) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-      return ` (${day(start)} – ${day(start + 7 * 86400000 - 60000)})`;
+    const dayOnly = (ms) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    /** " (Dec 14 – Dec 20)" for a week from week_schedule. Weeks past the end follow at 7 days each. */
+    function rowDates(rows, w) {
+      const last = rows[rows.length - 1];
+      const r = rows[w - 1] || (last && last.end && { start: last.end + (w - last.week - 1) * 7 * 86400000, end: last.end + (w - last.week) * 7 * 86400000 });
+      return r && r.start && r.end ? ` (${dayOnly(r.start)} – ${dayOnly(r.end - 60000)})` : "";
     }
+    /** The days of a league week in the viewer's time zone. The host can pick when weeks start (Host tools > Week dates). */
+    const weekDates = (w) => (data.week_schedule ? rowDates(data.week_schedule.weeks, w) : "");
 
     /** " (Jan 4 – Jan 10)": the days of a playoff week. Playoff week 1 starts after league play ends. "" until that's known. */
     function playoffWeekDates(w) {
       const ps = data.playoff_schedule;
       if (!ps || !ps.start) return "";
-      const start = ps.start + (w - 1) * 7 * 86400000;
-      const day = (ms) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-      return ` (${day(start)} – ${day(start + 7 * 86400000 - 60000)})`;
+      return rowDates(data.week_schedule.playoffs, w);
     }
     /** The playoff week numbers in use, in order. */
     const playoffWeeks = () => [...new Set(((data.playoff_schedule || {}).rounds || []).map((r) => r.week))].sort((a, b) => a - b);
@@ -564,7 +586,7 @@
       const started = tDays().days[d - 1] && tDays().days[d - 1].start && tDays().days[d - 1].start <= Date.now();
       return [
         el("p", { class: "muted small" }, `${dayText(d)}: ` + (!ms.length ? "no matches yet." : left ? `${left} of ${ms.length} matches to play.` : "all matches played.") +
-          (d > 1 && !started && data.event.status === "in_progress" ? " Matches become ready when the day starts." : "")),
+          (!started && tDays().days[d - 1] && tDays().days[d - 1].start && data.event.status === "in_progress" ? " Matches become ready when the day starts." : "")),
         ...rounds.map((r) => {
           const rm = ms.filter((m) => roundKeyOf(m) === r.key);
           return el("div", { class: "week-group" },
@@ -792,7 +814,11 @@
         const weeks = [...new Set(group.map(weekOf))].sort((a, b) => a - b);
         const current = weeks.find((w) => group.some((m) => weekOf(m) === w && m.status === "pending"));
         if (event.status === "completed") row("Status", "Finished", null);
-        else if (current !== undefined) row("League play", `Week ${current} of ${weeks.length}`, ["schedule", "This week's matches"]);
+        else if (current !== undefined) {
+          const wk = data.week_schedule.weeks[current - 1];
+          const later = wk && wk.start > Date.now();
+          row("League play", `Week ${current} of ${weeks.length}` + (later ? ` · starts ${formatDateTime(wk.start)}` : ""), ["schedule", later ? `Week ${current} matches` : "This week's matches"]);
+        }
         else if (event.phase === "playoffs") {
           const po = matches.filter((m) => m.stage === "playoff" && ready(m));
           const pw = playoffWeeks();
@@ -811,11 +837,13 @@
             leaders.length > 1 ? el("span", { class: "muted" }, `G${data.group_standings[i].group} `) : null, teamLabel(s.team_id)))), ["standings", "Standings"]);
         }
       } else {
-        // Tournaments over several days: matches whose teams are known but whose day hasn't started are waiting, not ready.
-        const ms = matches.filter((m) => ready(m) && (!tDays() || m.ready_at));
-        const waiting = tDays() ? matches.filter((m) => ready(m) && !m.ready_at) : [];
+        // Started before its start time, or over several days: matches whose teams are known but whose day hasn't started are waiting, not ready.
+        const early = event.starts_at > Date.now();
+        const holds = tDays() || early;
+        const ms = matches.filter((m) => ready(m) && (!holds || m.ready_at));
+        const waiting = holds ? matches.filter((m) => ready(m) && !m.ready_at) : [];
         const nextDay = waiting.length ? Math.min(...waiting.map((m) => dayOf(m) || 99)) : null;
-        row("Status", event.status === "completed" ? "Finished" : `${ms.length} match${ms.length === 1 ? "" : "es"} ready to play` +
+        row("Status", event.status === "completed" ? "Finished" : early ? `Bracket drawn · matches start ${formatDateTime(event.starts_at)}` : `${ms.length} match${ms.length === 1 ? "" : "es"} ready to play` +
           (waiting.length ? ` · ${waiting.length} waiting for Day ${nextDay}` : ""),
           [matches.some((m) => m.stage === "playoff") ? "playoffs" : "schedule", "See bracket"]);
       }
@@ -1332,6 +1360,8 @@
       renderDiscordInvite();
       document.getElementById("casters-check").checked = !!event.casters_allowed;
       renderHostCheckin();
+      renderWeekDatesCard();
+      renderStartTimeCard();
       renderSizeCard();
       renderPerWeekCard();
       renderRobinsCard();
@@ -1444,6 +1474,111 @@
         await render();
         alertBox(r.reopened ? "Sign-ups are open again. Press \"Close sign-ups and start\" when everyone's in." : "Saved.");
       } catch (ex) { err.textContent = ex.message; }
+    });
+
+    /**
+     * Host tools > Week dates (leagues). weekDraft holds the dates the host changed until they press Save:
+     * { weeks: { week: ms, or null for "7 days after the week before" }, playoffs: {...} }.
+     */
+    const wdForm = document.getElementById("week-dates-form");
+    let weekDraft = { weeks: {}, playoffs: {} }, weekTab = "weeks";
+    /** The weeks as they'd be with the draft saved, worked out the same way the server does. */
+    function draftWeeks() {
+      const ws = data.week_schedule, WK = 7 * 86400000;
+      const run = (kind, rows, auto1) => {
+        let prev = null;
+        const out = rows.map((r, i) => {
+          const d = weekDraft[kind][r.week];
+          const picked = d === undefined ? r.picked : d !== null;
+          const at = d || (d === undefined && r.picked ? r.start : null);
+          const auto = i ? (prev === null ? null : prev + WK) : auto1;
+          prev = at ?? auto;
+          return { ...r, picked, start: prev };
+        });
+        return out.map((r, i) => ({ ...r, end: i + 1 < out.length ? out[i + 1].start : r.start === null ? null : r.start + WK }));
+      };
+      const w1 = ws.weeks[0];
+      const weeks = run("weeks", ws.weeks, w1 && !(1 in weekDraft.weeks) ? w1.start : null);
+      const end = weeks.length ? weeks[weeks.length - 1].end : null;
+      return { weeks, playoffs: run("playoffs", ws.playoffs, data.event.phase === "playoffs" ? ws.playoffs[0]?.start ?? null : end) };
+    }
+    function renderWeekDatesCard() {
+      const ev = data.event;
+      const card = document.getElementById("week-dates-card");
+      card.hidden = !data.viewer.can_manage || !data.week_schedule || ev.status === "completed" || !data.week_schedule.weeks.length;
+      if (card.hidden) return;
+      weekDraft = { weeks: {}, playoffs: {} };
+      if (ev.phase === "playoffs") weekTab = "playoffs";
+      wdForm.querySelector(".error").textContent = "";
+      document.getElementById("week-dates-help").textContent =
+        (ev.status === "registration" ? "Pick the day week 1 starts. You can close sign-ups and start the league before then: the schedule goes up and week 1 still begins on this date. " : "Pick the day each week starts. ") +
+        "Every week starts 7 days after the one before unless you pick another date, and lasts until the next week starts." +
+        (ev.status === "registration" ? " The number of weeks shown is for a full league." : " Teams are notified when you save.");
+      drawWeekDates();
+    }
+    function drawWeekDates() {
+      const plan = draftWeeks();
+      const both = data.event.phase !== "playoffs" && plan.playoffs.length > 0;
+      if (!plan[weekTab].length) weekTab = "weeks";
+      picker("week-dates-tabs", [{ value: "weeks", label: `League weeks (${plan.weeks.length})` }, { value: "playoffs", label: `Playoff weeks (${plan.playoffs.length})` }], weekTab,
+        (v) => { weekTab = v; drawWeekDates(); });
+      document.getElementById("week-dates-tabs").hidden = !both;
+      const kind = weekTab, word = kind === "weeks" ? "Week" : "Playoff week";
+      const rows = plan[kind].map((r) => {
+        const note = el("span", { class: "muted small" });
+        const name = el("span", {}, el("strong", {}, `${word} ${r.week}`), note);
+        if (r.locked) return { note, node: el("div", { class: "pw-row" }, name, el("span", { class: "muted" }, formatDateTime(r.start))) };
+        const input = el("input", { type: "datetime-local", style: "width:auto", "aria-label": `Start of ${word.toLowerCase()} ${r.week}`,
+          onchange: () => { weekDraft[kind][r.week] = input.value ? new Date(input.value).getTime() : null; fill(); } });
+        // Puts a week back to following the one before it; week 1 can only go without a date before the league starts.
+        const reset = el("button", { type: "button", class: "small secondary", onclick: () => { weekDraft[kind][r.week] = null; input.value = ""; fill(); } },
+          r.week > 1 ? "Back to 7 days after" : kind === "weeks" ? "Remove date" : "Right after league play");
+        const canReset = r.week > 1 || (kind === "weeks" ? data.event.status === "registration" : data.event.phase !== "playoffs");
+        return { note, input, reset, canReset, node: el("div", { class: "pw-row" }, name, el("span", { class: "row", style: "gap:6px" }, reset, input)) };
+      });
+      // Fills in the dates, leaving the field being typed in alone. Runs again after each change, because later weeks follow.
+      const fill = () => draftWeeks()[kind].forEach((r, i) => {
+        const x = rows[i];
+        x.note.textContent = (r.start && r.end ? ` · until ${dayOnly(r.end - 60000)}` : r.week === 1 && kind === "weeks" ? " · when you start the league" : "") + (r.locked ? " · over" : "");
+        if (!x.input) return;
+        if (document.activeElement !== x.input) x.input.value = toLocalInput(r.start);
+        x.reset.hidden = !(r.picked && x.canReset);
+      });
+      fill();
+      document.getElementById("week-dates-rows").replaceChildren(...rows.map((x) => x.node));
+    }
+    wdForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const err = wdForm.querySelector(".error");
+      err.textContent = "";
+      if (![...Object.keys(weekDraft.weeks), ...Object.keys(weekDraft.playoffs)].length) { err.textContent = "Change a date first."; return; }
+      const url = `/events/${encodeURIComponent(eventId)}/week-dates`;
+      try {
+        if (data.event.status !== "registration") {
+          const p = await api(url, { method: "POST", body: { ...weekDraft, preview: true } });
+          const n = p.times_cleared;
+          if (n && !confirm(`Save these dates? ${n} match time${n === 1 ? "" : "s"} no longer fit${n === 1 ? "s" : ""} and will be cleared, so those teams need to agree a new one.`)) return;
+        }
+        await api(url, { method: "POST", body: weekDraft });
+        await render();
+        alertBox("Week dates saved.");
+      } catch (ex) { err.textContent = ex.message; }
+    });
+
+    /** Host tools > Start time: tournaments that were started already, until a match has a result. */
+    const stForm = document.getElementById("start-time-form");
+    function renderStartTimeCard() {
+      const ev = data.event;
+      const card = document.getElementById("start-time-card");
+      card.hidden = !data.viewer.can_manage || ev.kind !== "tournament" || ev.status !== "in_progress" || sizeResults() > 0;
+      if (card.hidden || stForm.contains(document.activeElement)) return;
+      stForm.starts_at.value = toLocalInput(ev.starts_at || ev.started_at);
+    }
+    handleForm(stForm, async (f) => {
+      await api(`/events/${encodeURIComponent(eventId)}/start-time`, { method: "POST", body: { starts_at: f.starts_at ? new Date(f.starts_at).getTime() : null } });
+      document.activeElement.blur();
+      await render();
+      alertBox("Start time saved. Matches become ready then.");
     });
 
     /** Host tools > Matches per week (leagues). The server works out what a number would do to the schedule. */
@@ -1670,7 +1805,7 @@
                 `Day ${i + 1}${starts[i] ? ` · ${when(starts[i])}` : ""}`)))))));
       } else {
         panel.replaceChildren(
-          el("p", { class: "muted small" }, "Day 1 is the tournament's start time (change it under Start time and check-in). Each later day starts 24 hours after the day before unless you pick a time."),
+          el("p", { class: "muted small" }, "Day 1 is the tournament's start time (change it under Start time" + (data.event.status === "registration" ? " and check-in" : "") + "). Each later day starts 24 hours after the day before unless you pick a time."),
           el("div", { class: "playoff-weeks" }, ...starts.map((ms, i) => {
             const d = i + 1;
             const label = el("span", {}, el("strong", {}, `Day ${d}`), el("span", { class: "muted small" }, ` · ${rounds.filter((r) => r.day === d).map((r) => r.label).join(", ") || "no rounds"}`));
@@ -1891,9 +2026,12 @@
     document.getElementById("start").addEventListener("click", () => {
       const missing = data.checkin ? data.teams.filter((t) => !t.checked_in_at).length : 0;
       const word = isSolo() ? (missing === 1 ? "player hasn't" : "players haven't") : (missing === 1 ? "team hasn't" : "teams haven't");
-      if (confirm(missing
+      const ev = data.event;
+      const begins = ev.starts_at > Date.now() ? ` ${ev.kind === "league" ? "Week 1 starts" : "Matches start"} ${formatDateTime(ev.starts_at)}.`
+        : ev.kind === "league" ? " Week 1 starts right away. To start it later, set a date under Week dates first." : " Matches are ready right away.";
+      if (confirm((missing
         ? `${missing} ${word} checked in and will be removed. Start with the ${data.teams.length - missing} that did? Nobody can join or leave after this.`
-        : `Close sign-ups and start? Teams can't join or leave after this.${(data.pending_teams || []).length ? ` ${data.pending_teams.length} pending sign-up${data.pending_teams.length === 1 ? " hasn't" : "s haven't"} been approved and won't play.` : ""}`))
+        : `Close sign-ups and start? Teams can't join or leave after this.${(data.pending_teams || []).length ? ` ${data.pending_teams.length} pending sign-up${data.pending_teams.length === 1 ? " hasn't" : "s haven't"} been approved and won't play.` : ""}`) + begins))
         act(() => api(`/events/${encodeURIComponent(eventId)}/start`, { method: "POST", body: {} }));
     });
     document.getElementById("delete").addEventListener("click", async () => {

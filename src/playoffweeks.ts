@@ -6,9 +6,9 @@
 
 import { doubleElimination, resolvePlayoffs, singleElimination, srcToText } from "./playoffs";
 import type { PlanMatch, PMatch } from "./playoffs";
+import { leagueWeekStart, parseWeekPicks } from "./weekdates";
+import type { WeekDates } from "./weekdates";
 
-const DAY = 24 * 60 * 60 * 1000;
-const WEEK = 7 * DAY;
 export const MAX_PLAYOFF_WEEKS = 30;
 
 type PlayoffSettings = {
@@ -158,18 +158,15 @@ export function weekOfMatch(rounds: PlayoffRound[], pkey: string): number | null
 
 /**
  * When playoff week 1 starts. Once the bracket is drawn it's stored (events.playoffs_at). Before
- * that it's the planned end of league play: the end of the last league week. lastWeek is the
- * highest week of the league-play matches. Null when the league hasn't started.
+ * that it's the planned end of league play (the end of the last league week), or the date the host
+ * picked if that's later. lastWeek is the highest week of the league-play matches. Null when the league hasn't started.
  */
 export function playoffStart(
-  e: { kind: string; status: string; starts_at: number | null; started_at: number | null; created_at: number; playoffs_at?: number | null },
+  e: WeekDates & { kind: string; status: string; playoffs_at?: number | null },
   lastWeek: number,
 ) {
   if (e.kind !== "league") return null;
   if (e.playoffs_at) return e.playoffs_at;
   if (e.status === "registration" || !lastWeek) return null;
-  const anchor = Math.max(e.starts_at ?? 0, e.started_at ?? e.created_at);
-  return anchor + lastWeek * WEEK;
+  return Math.max(leagueWeekStart(e, lastWeek + 1), parseWeekPicks(e.week_starts).playoffs?.["1"] ?? 0);
 }
-
-export { DAY as PLAYOFF_DAY, WEEK as PLAYOFF_WEEK };

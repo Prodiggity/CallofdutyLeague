@@ -124,8 +124,9 @@
             <p class="muted small" id="event-logo-help">Shown big on the event's card and on the event page. Wide banners (like 1500x500) and square logos both work. You can change it later in Host tools.</p>
           </div>
           <div class="field">
-            <label for="starts_at">Start date and time (optional)</label>
+            <label for="starts_at" id="starts-at-label">Start date and time (optional)</label>
             <input id="starts_at" name="starts_at" type="datetime-local">
+            <p class="muted small" id="starts-at-help"></p>
           </div>
           <div class="field" id="format-field">
             <label for="team_size">Format</label>
@@ -643,6 +644,11 @@
       }
       // Tournaments: single or double elimination; double has its own grand final length.
       $("t-format-field").hidden = league;
+      // The start date is when play begins, whenever the host presses start.
+      $("starts-at-label").textContent = league ? "Week 1 starts (optional)" : "Start date and time (optional)";
+      $("starts-at-help").textContent = league
+        ? "You can close sign-ups and start the league before this date: week 1 still begins on it. Without a date, week 1 begins when you start the league. You can change this and every other week's date later in Host tools > Week dates."
+        : "You can start the tournament early to draw the bracket: matches still begin at this time.";
       $("t-final-field").hidden = league || $("t_format").value !== "double";
       // Tournaments: check-in before the start. Teams that don't check in are dropped before the seeds are drawn.
       $("checkin-field").hidden = league;

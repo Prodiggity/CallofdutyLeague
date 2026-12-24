@@ -17,6 +17,7 @@ import type { EventRow, MatchRow } from "./events";
 import { eventAlert, teamAlert } from "./discord";
 import type { AppEnv, Env, User } from "./types";
 import { fail, readJson } from "./util";
+import { leagueWeekStart, playoffWeekStart } from "./weekdates";
 
 // Match times and no-shows, on the match page's "Match time" tab.
 //
@@ -48,28 +49,28 @@ export const NOSHOW_RULES = {
 
 /**
  * The week a league match is meant to be played. Week 1 starts when the league starts (the later
- * of its start date and when the host pressed Start); each week is 7 days. Playoff matches are
+ * of its start date and when the host pressed Start); each week is 7 days unless the host picked
+ * other dates (weekdates.ts). Playoff matches are
  * played in their playoff week (playoff week 1 starts at events.playoffs_at, see playoffweeks.ts);
  * if both teams only become known late, they get at least 2 days from then. Playoff brackets drawn
  * before playoff weeks existed give each match the 7 days after both teams are known.
  * Tournaments have no window.
  */
 export function playWindow(
-  event: Pick<EventRow, "kind" | "starts_at" | "started_at" | "created_at" | "playoffs_at">,
+  event: Pick<EventRow, "kind" | "starts_at" | "started_at" | "created_at" | "playoffs_at" | "week_starts">,
   match: Pick<MatchRow, "stage" | "week" | "round" | "ready_at">,
 ) {
   if (event.kind !== "league") return null;
   if (match.stage === "playoff") {
     if (match.week === null || !event.playoffs_at)
       return match.ready_at ? { start: match.ready_at, end: match.ready_at + WEEK } : null;
-    const start = event.playoffs_at + (match.week - 1) * WEEK;
-    const end = start + WEEK;
+    const start = playoffWeekStart(event, event.playoffs_at, match.week);
+    const end = playoffWeekStart(event, event.playoffs_at, match.week + 1);
     if (match.ready_at && match.ready_at > start) return { start: match.ready_at, end: Math.max(end, match.ready_at + 2 * DAY) };
     return { start, end };
   }
-  const anchor = Math.max(event.starts_at ?? 0, event.started_at ?? event.created_at);
-  const start = anchor + ((match.week ?? match.round) - 1) * WEEK;
-  return { start, end: start + WEEK };
+  const week = match.week ?? match.round;
+  return { start: leagueWeekStart(event, week), end: leagueWeekStart(event, week + 1) };
 }
 
 /** Times teams may pick: the match week, stretched to 7 days after a no-show report so a missed match can be replayed. */

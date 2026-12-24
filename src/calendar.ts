@@ -71,14 +71,14 @@ export async function scheduleFor(db: D1Database, userId: number, from: number, 
 
   type EventInfo = {
     id: number; name: string; kind: "league" | "tournament"; status: string; starts_at: number | null; started_at: number | null;
-    created_at: number; playoffs_at: number | null; checkin_minutes: number; team_id: number | null; hosting: number;
+    created_at: number; playoffs_at: number | null; week_starts: string | null; checkin_minutes: number; team_id: number | null; hosting: number;
     playoff_format: string; playoff_reset: number; tournament_days: string | null; max_teams: number;
   };
   const [entriesR, hostedR, scrimsR, castsR] = await Promise.all([
     // Events their teams are in. For tournaments with picked players, only if they were picked (same rule as profiles).
     db
       .prepare(
-        `SELECT e.id, e.name, e.kind, e.status, e.starts_at, e.started_at, e.created_at, e.playoffs_at, e.checkin_minutes, e.playoff_format, e.playoff_reset, e.tournament_days, e.max_teams, et.team_id, 0 AS hosting
+        `SELECT e.id, e.name, e.kind, e.status, e.starts_at, e.started_at, e.created_at, e.playoffs_at, e.week_starts, e.checkin_minutes, e.playoff_format, e.playoff_reset, e.tournament_days, e.max_teams, et.team_id, 0 AS hosting
            FROM event_teams et JOIN events e ON e.id = et.event_id
           WHERE (et.team_id IN (SELECT value FROM json_each(?1))
                  AND NOT EXISTS (SELECT 1 FROM event_players x WHERE x.event_id = e.id AND x.team_id = et.team_id))
@@ -89,7 +89,7 @@ export async function scheduleFor(db: D1Database, userId: number, from: number, 
     // Events they run.
     db
       .prepare(
-        `SELECT e.id, e.name, e.kind, e.status, e.starts_at, e.started_at, e.created_at, e.playoffs_at, e.checkin_minutes, e.playoff_format, e.playoff_reset, e.tournament_days, e.max_teams, NULL AS team_id, 1 AS hosting
+        `SELECT e.id, e.name, e.kind, e.status, e.starts_at, e.started_at, e.created_at, e.playoffs_at, e.week_starts, e.checkin_minutes, e.playoff_format, e.playoff_reset, e.tournament_days, e.max_teams, NULL AS team_id, 1 AS hosting
            FROM events e
           WHERE e.starts_at IS NOT NULL
             AND (e.organizer_id = ?1 OR EXISTS (SELECT 1 FROM event_admins a WHERE a.event_id = e.id AND a.user_id = ?1))`,
@@ -233,6 +233,9 @@ export async function scheduleFor(db: D1Database, userId: number, from: number, 
         const day = dayOfMatch(plan.rounds, m);
         const start = day ? plan.starts[day - 1] : null;
         if (day && start) items.push({ ...base, id: `match-${m.id}`, kind: "match", title: `vs ${opp} (Day ${day})`, start, end: start + HOUR });
+      } else if (m.ready_at === null && e.starts_at !== null && e.starts_at > Date.now()) {
+        // Started before its start time: the match waits for it.
+        items.push({ ...base, id: `match-${m.id}`, kind: "match", title: `vs ${opp}`, start: e.starts_at, end: e.starts_at + HOUR });
       } else if (m.ready_at !== null) {
         items.push({ ...base, id: `match-${m.id}`, kind: "match_ready", title: `vs ${opp} (ready to play)`, start: m.ready_at, end: m.ready_at + HOUR });
       }
