@@ -57,7 +57,7 @@ type TickerRow = Pick<
   MatchRow,
   "id" | "event_id" | "stage" | "label" | "week" | "round" | "status" | "score1" | "score2" | "winner_id" | "forfeit_team_id" | "sched_at" | "ready_at" | "noshow_at"
 > &
-  Pick<EventRow, "kind" | "starts_at" | "started_at" | "created_at" | "playoffs_at" | "logo_at" | "series_id"> & {
+  Pick<EventRow, "kind" | "starts_at" | "started_at" | "created_at" | "playoffs_at" | "week_starts" | "logo_at" | "series_id"> & {
     team1_id: number;
     team2_id: number;
     at: number;
@@ -71,7 +71,7 @@ type TickerRow = Pick<
 
 const COLS = `m.id, m.event_id, m.stage, m.label, m.week, m.round, m.status, m.score1, m.score2, m.winner_id,
                 m.team1_id, m.team2_id, m.forfeit_team_id, m.sched_at, m.ready_at, m.noshow_at,
-                e.name AS event_name, e.kind, e.starts_at, e.started_at, e.created_at, e.playoffs_at,
+                e.name AS event_name, e.kind, e.starts_at, e.started_at, e.created_at, e.playoffs_at, e.week_starts,
                 e.logo_at, e.series_id, sr.logo_at AS series_logo_at,
                 COALESCE(s1.username, t1.name) AS team1_name, COALESCE(s1.username, t1.tag) AS team1_tag,
                 COALESCE(s2.username, t2.name) AS team2_name, COALESCE(s2.username, t2.tag) AS team2_tag`;

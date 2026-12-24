@@ -368,7 +368,10 @@ matches.delete(
 /** The day a tournament match is played on (tournaments over several days), or null. */
 async function matchDay(db: D1Database, event: EventRow, match: MatchRow) {
   const cfg = event.kind === "tournament" ? parseDays(event.tournament_days) : null;
-  if (!cfg) return null;
+  if (!cfg) {
+    // One day, started before its start time: matches wait for it (day null = no day number to show).
+    return event.kind === "tournament" && event.starts_at !== null && event.starts_at > Date.now() ? { day: null, start: event.starts_at } : null;
+  }
   const n = (await db.prepare("SELECT COUNT(*) AS n FROM event_teams WHERE event_id = ?").bind(event.id).first<{ n: number }>())?.n ?? 0;
   const rounds = tournamentRounds(event, daysTeamCount(event, n), cfg);
   const day = dayOfMatch(rounds, match);

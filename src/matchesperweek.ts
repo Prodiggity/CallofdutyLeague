@@ -5,7 +5,6 @@
 // matches a week makes league play shorter. After the start the host picks the week the change
 // begins; earlier weeks stay as they are, and weeks that are over can't be changed.
 
-const WEEK = 7 * 24 * 3600_000;
 export const MAX_MATCHES_PER_WEEK = 10;
 
 interface LeagueMatch {
@@ -29,12 +28,6 @@ export function weekOfRound(round: number, rounds: number, event: { weeks: numbe
 /** Rounds a group plays: everyone once per round robin (an odd group has a team sitting out each round). */
 export function roundsFor(teams: number, legs: number) {
   return (teams % 2 ? teams : Math.max(1, teams - 1)) * Math.max(1, legs || 1);
-}
-
-/** The league week being played now (0 = week 1 hasn't started yet). */
-export function currentWeek(event: { starts_at: number | null; started_at: number | null; created_at: number }, now = Date.now()) {
-  const anchor = Math.max(event.starts_at ?? 0, event.started_at ?? event.created_at);
-  return now < anchor ? 0 : Math.floor((now - anchor) / WEEK) + 1;
 }
 
 /**

@@ -6,8 +6,8 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { isAdult } from "./age";
 import { REQUIRE_ACTIVISION_ID, bannedMessage, isBanned, requireUser, verificationProblem } from "./auth";
-import { expireNoShows, playWindow } from "./schedule";
-import { MAX_MATCHES_PER_WEEK, busiest, changeLegs, changeableWeeks, currentWeek, repack, roundsFor, weekOfRound } from "./matchesperweek";
+import { expireNoShows, pickWindow, playWindow } from "./schedule";
+import { MAX_MATCHES_PER_WEEK, busiest, changeLegs, changeableWeeks, repack, roundsFor, weekOfRound } from "./matchesperweek";
 import { CHECKIN_WINDOWS, checkinForStart, checkinState, checkinWindow, dropUnchecked } from "./checkin";
 import { alertSummary, eventAlert, teamAlert } from "./discord";
 import { clearStats } from "./stats";
@@ -17,6 +17,7 @@ import { dependents, doubleElimination, finalMatch, resolvePlayoffs, singleElimi
 import type { PMatch, PlanMatch, SeedInfo } from "./playoffs";
 import { checkPlayoffWeeks, playoffRounds, playoffStart, weekOfMatch } from "./playoffweeks";
 import type { PlayoffRound } from "./playoffweeks";
+import { changeWeekDates, currentWeek, parseWeekPicks, prunePicks, storePicks, weekSchedule } from "./weekdates";
 import { checkDays, dayOfMatch, dayStarts, daysSummary, parseDays, tournamentRounds } from "./tournamentdays";
 import { GAME_MODES } from "./rules";
 import { vetoSummary } from "./veto";
@@ -117,6 +118,8 @@ export interface EventRow {
   /** League playoffs: the playoff week of each bracket round (JSON, see playoffweeks.ts), and when playoff week 1 starts (set when the bracket is drawn). */
   playoff_weeks: string | null;
   playoffs_at: number | null;
+  /** Leagues: week start dates the host picked (JSON, see weekdates.ts). Null = every week is 7 days. */
+  week_starts: string | null;
   /** Tournaments played over several days: the day of each bracket round (JSON, see tournamentdays.ts). Null = one day. */
   tournament_days: string | null;
 }
@@ -711,8 +714,8 @@ events.get("/events/:id", async (c) => {
   const event = await getEvent(c, idParam(c, "id"));
   if (!event) return fail(c, 404, "Event not found.");
   const db = c.env.DB;
-  // Tournaments over several days: matches whose day has started become ready (the cron does this every minute too).
-  if (event.kind === "tournament" && event.tournament_days && event.status === "in_progress") await markReady(db, event);
+  // Matches whose day (or the tournament's start time) has come become ready (the cron does this every minute too).
+  if (event.kind === "tournament" && (event.tournament_days || event.starts_at) && event.status === "in_progress") await markReady(db, event);
 
   // The viewer's teams, plus their hidden 1v1 entry if they have one.
   const memberOf = user
@@ -799,6 +802,7 @@ events.get("/events/:id", async (c) => {
   }
   const soloId = user ? (await db.prepare("SELECT id FROM teams WHERE solo_user_id = ?").bind(user.id).first<{ id: number }>())?.id : undefined;
   const rules: TableRules = event.kind === "league" ? await leagueRules(db, event) : {};
+  const manages = await canManage(c, user, event);
 
   const seriesLogoAt = event.series_id
     ? (await db.prepare("SELECT logo_at FROM series WHERE id = ?").bind(event.series_id).first<{ logo_at: number | null }>())?.logo_at ?? null
@@ -823,6 +827,11 @@ events.get("/events/:id", async (c) => {
       event.kind === "league" && event.playoff_format !== "none"
         ? { start: playoffStart(event, lastLeagueWeek(matches)), rounds: playoffRounds(event) }
         : null,
+    // Leagues: when each week and playoff week starts. Before the start it's a plan, only for the host.
+    week_schedule:
+      event.kind !== "league" ? null
+      : event.status !== "registration" ? weekSchedule(event, lastLeagueWeek(matches), playoffWeekCount(event))
+      : manages ? weekSchedule(event, (await matchesPerWeekPlan(db, event, null, null)).last_week, playoffWeekCount(event)) : null,
     // Tournaments: the day each bracket round is played on, and when each day starts.
     tournament_days: event.kind === "tournament" ? daysSummary(event, daysTeamCount(event, teams.length)) : null,
     server_now: Date.now(),
@@ -845,7 +854,7 @@ events.get("/events/:id", async (c) => {
         : null,
     viewer: {
       logged_in: !!user,
-      can_manage: await canManage(c, user, event),
+      can_manage: manages,
       is_owner: isOwner(user, event),
       can_delete: isOwner(user, event) && (event.status === "registration" || !!user?.is_admin),
       // The host and event admins can read the match chats (site admins only see reported messages).
@@ -1386,6 +1395,118 @@ function notifyLeads(db: D1Database, eventId: number, message: string, link: str
 const leagueMatches = async (db: D1Database, eventId: number) =>
   (await db.prepare("SELECT * FROM matches WHERE event_id = ? AND is_bye = 0 AND COALESCE(stage, 'group') != 'playoff'").bind(eventId).all<MatchRow>()).results;
 
+/** How many playoff weeks a league's bracket rounds are spread over (0 without playoffs). */
+const playoffWeekCount = (event: EventRow) => (event.playoff_format === "none" ? 0 : Math.max(0, ...playoffRounds(event).map((r) => r.week)));
+
+/** Sign-ups reopened: week 1 goes by the start date again. */
+function withoutWeek1(json: string | null) {
+  const picks = parseWeekPicks(json);
+  if (picks.weeks) delete picks.weeks["1"];
+  return storePicks(picks);
+}
+
+// Leagues: the host picks when weeks start (Host tools > Week dates), before or after pressing Start. Only the
+// weeks that change are sent; the weeks after them follow (see weekdates.ts). After the start, agreed or
+// proposed times that no longer fit a match's week are cleared and the teams told. With preview: true
+// nothing is saved, it only says how many times would be cleared.
+events.post("/events/:id/week-dates", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!(await canManage(c, user, event))) return fail(c, 403, "Only the host or an event admin can change this.");
+  if (event.kind !== "league") return fail(c, 400, "Only leagues have weeks.");
+  if (event.status === "completed") return fail(c, 409, "This event is finished.");
+  const body = await readJson(c);
+  const db = c.env.DB;
+  const started = event.status !== "registration";
+  const matches = started ? (await db.prepare("SELECT * FROM matches WHERE event_id = ? AND is_bye = 0").bind(event.id).all<MatchRow>()).results : [];
+  const lastWeek = started ? lastLeagueWeek(matches) : (await matchesPerWeekPlan(db, event, null, null)).last_week;
+  const next = changeWeekDates(event, lastWeek, playoffWeekCount(event), body);
+  if (typeof next === "string") return fail(c, 400, next);
+
+  const outside = matches.filter((m) => {
+    if (m.status !== "pending" || m.report_team_id !== null || m.noshow_team_id !== null) return false;
+    const w = pickWindow(next, m), old = pickWindow(event, m);
+    if (!w || (old && old.start === w.start && old.end === w.end)) return false;
+    return [m.sched_at, m.sched_prop_at].some((at) => at !== null && (at < w.start || at >= w.end));
+  });
+  if (body.preview === true) return c.json({ times_cleared: outside.length });
+
+  const save = await db
+    .prepare("UPDATE events SET starts_at = ?, week_starts = ?, playoffs_at = ? WHERE id = ? AND status = ? AND phase IS ? AND week_starts IS ? AND starts_at IS ?")
+    .bind(next.starts_at, next.week_starts, next.playoffs_at, event.id, event.status, event.phase, event.week_starts, event.starts_at)
+    .run();
+  if (!save.meta.changes) return fail(c, 409, "This league changed a moment ago. Refresh and try again.");
+  if (!started) return c.json({ ok: true, times_cleared: 0 });
+
+  const now = Date.now();
+  const ids = JSON.stringify(outside.map((m) => m.id));
+  const link = `/event?id=${event.id}#schedule`;
+  const message = `The ${event.name} week dates changed. Check when your matches are played now.`;
+  await db.batch([
+    db
+      .prepare("UPDATE matches SET sched_at = NULL, sched_prop_at = NULL, sched_prop_team = NULL, updated_at = ? WHERE event_id = ? AND status = 'pending' AND id IN (SELECT value FROM json_each(?))")
+      .bind(now, event.id, ids),
+    notifyLeads(db, event.id, message, link),
+    db
+      .prepare(
+        `INSERT INTO notifications (user_id, event_id, message, link, created_at)
+         SELECT DISTINCT p.uid, ?1, 'The time for ' || t1.name || ' vs ' || t2.name || ' in ' || ?2 || ' was cleared, because the dates of its week changed. Agree a new time inside the new dates.', '/match?id=' || m.id, ?3
+           FROM matches m JOIN teams t1 ON t1.id = m.team1_id JOIN teams t2 ON t2.id = m.team2_id
+           JOIN (SELECT id, owner_id AS uid FROM teams UNION SELECT id, captain_id FROM teams UNION SELECT id, coach_id FROM teams) p
+             ON p.id IN (m.team1_id, m.team2_id) AND p.uid IS NOT NULL
+          WHERE m.event_id = ?1 AND m.id IN (SELECT value FROM json_each(?4))`,
+      )
+      .bind(event.id, event.name, now, ids),
+    eventAlert(db, "news_start", event.id, message, link, false),
+  ]);
+  return c.json({ ok: true, times_cleared: outside.length });
+});
+
+// Tournaments that were started ahead of time: the host sets when matches begin, until the first result.
+// (Before the start it's saved with check-in, see checkin.ts.) Matches that were already "ready" wait again.
+events.post("/events/:id/start-time", requireUser, async (c) => {
+  const user = c.get("user")!;
+  const event = await getEvent(c, idParam(c, "id"));
+  if (!event) return fail(c, 404, "Event not found.");
+  if (!(await canManage(c, user, event))) return fail(c, 403, "Only the host or an event admin can change this.");
+  if (event.kind !== "tournament") return fail(c, 400, "Only tournaments have a start time here.");
+  if (event.status !== "in_progress") return fail(c, 409, "This tournament isn't running.");
+  const at = Number((await readJson(c)).starts_at);
+  const now = Date.now();
+  if (!Number.isFinite(at) || at <= now) return fail(c, 400, "Pick a start time in the future.");
+  if (at > now + 2 * 365 * 24 * 3600_000) return fail(c, 400, "The start can't be more than 2 years from now.");
+  const db = c.env.DB;
+  if (await matchesWithResults(db, event.id)) return fail(c, 409, "A match already has a result or report, so the start time can't change now.");
+  const next = { ...event, starts_at: at };
+  const cfg = parseDays(event.tournament_days);
+  if (cfg) {
+    const rounds = tournamentRounds(next, await countEntries(db, event.id), cfg);
+    const starts = dayStarts(next, Math.max(1, ...rounds.map((r) => r.day)), cfg);
+    const bad = starts.findIndex((s, i) => i > 0 && s! <= starts[i - 1]!);
+    if (bad > 0) return fail(c, 400, `Day ${bad + 1} would start before Day ${bad}. Move it first, under Tournament days > Dates.`);
+  }
+  const link = `/event?id=${event.id}`;
+  const message = `The start time of ${event.name} changed. Your matches become ready at the new time.`;
+  await db.batch([
+    db.prepare("UPDATE events SET starts_at = ? WHERE id = ?").bind(at, event.id),
+    // Every match is on Day 1 or later, and Day 1 is still to come.
+    db.prepare("UPDATE matches SET ready_at = NULL WHERE event_id = ? AND status = 'pending'").bind(event.id),
+    notifyLeads(db, event.id, message, link),
+    db
+      .prepare(
+        `INSERT INTO notifications (user_id, event_id, message, link, created_at)
+         SELECT DISTINCT p.user_id, ?1, ?2, ?3, ?4 FROM event_players p WHERE p.event_id = ?1 AND p.user_id NOT IN (
+           SELECT uid FROM (SELECT t.owner_id AS uid FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?1
+             UNION SELECT t.captain_id FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?1
+             UNION SELECT t.coach_id FROM event_teams et JOIN teams t ON t.id = et.team_id WHERE et.event_id = ?1) WHERE uid IS NOT NULL)`,
+      )
+      .bind(event.id, message, link, now),
+    eventAlert(db, "news_start", event.id, `**${event.name}** now starts <t:${Math.floor(at / 1000)}:F>.`, link, false),
+  ]);
+  return c.json({ ok: true });
+});
+
 /** Works out Host tools > Matches per week: what it is now, which weeks can change, and what a new number would do. */
 async function matchesPerWeekPlan(db: D1Database, event: EventRow, perWeek: number | null, fromWeek: number | null) {
   if (event.status === "registration") {
@@ -1461,6 +1582,8 @@ events.post("/events/:id/matches-per-week", requireUser, async (c) => {
     return c.json({ ok: true, moved: 0, times_cleared: 0 });
   }
 
+  if (event.week_starts)
+    await db.prepare("UPDATE events SET week_starts = ? WHERE id = ?").bind(prunePicks(event.week_starts, plan.last_week), event.id).run();
   const now = Date.now();
   const cleared = new Set(plan.times.map((x) => x.match.id));
   const link = `/event?id=${event.id}#schedule`;
@@ -1568,6 +1691,8 @@ events.post("/events/:id/round-robins", requireUser, async (c) => {
   if (!claim.meta.changes) return fail(c, 409, "This league changed a moment ago. Refresh and try again.");
   if (event.status === "registration") return c.json({ ok: true, added: 0, removed: 0 });
 
+  if (event.week_starts)
+    await db.prepare("UPDATE events SET week_starts = ? WHERE id = ?").bind(prunePicks(event.week_starts, plan.last_week), event.id).run();
   const often = times === 1 ? "once" : times === 2 ? "twice" : `${times} times`;
   const message = `The ${event.name} schedule changed: teams in a group now play each other ${often}. ${
     plan.added.length ? "New matches were added after the ones you already had." : "The extra matches at the end were taken off."}`;
@@ -1775,10 +1900,15 @@ events.post("/events/:id/start", requireUser, async (c) => {
   ]);
   if (event.kind === "tournament" && event.playoff_format === "double")
     await insertPlayoffPlan(db, event.id, doubleElimination(seeded, [], !!event.playoff_reset)).run();
+  // Dates picked for weeks this schedule turned out not to have are dropped.
+  if (event.week_starts)
+    await db.prepare("UPDATE events SET week_starts = ? WHERE id = ?").bind(prunePicks(event.week_starts, Math.max(1, ...plan.map((m) => m.week ?? 1))), event.id).run();
   await markReady(db, { ...event, status: "in_progress", started_at: now });
+  // Started ahead of the start date: say when play begins (Discord shows it in each reader's time zone).
+  const begins = event.starts_at && event.starts_at > now ? ` ${event.kind === "league" ? "Week 1 starts" : "Matches start"} <t:${Math.floor(event.starts_at / 1000)}:F>.` : "";
   await eventAlert(
     db, "news_start", event.id,
-    `**${event.name}** has started with ${seeded.length} ${event.kind === "tournament" && event.team_size === 1 ? "players" : "teams"}${checked?.drop.length ? ` (${checked.drop.length} dropped for not checking in)` : ""}. ${event.kind === "league" ? "The schedule is up." : "The bracket is up."}`,
+    `**${event.name}** has started with ${seeded.length} ${event.kind === "tournament" && event.team_size === 1 ? "players" : "teams"}${checked?.drop.length ? ` (${checked.drop.length} dropped for not checking in)` : ""}. ${event.kind === "league" ? "The schedule is up." : "The bracket is up."}${begins}`,
     `/event?id=${event.id}`, false,
   ).run();
   return c.json({ ok: true, dropped: checked?.drop.length ?? 0 });
@@ -1853,8 +1983,8 @@ events.post("/events/:id/size", requireUser, async (c) => {
     if (open) return fail(c, 409, `Season ${open.series_season} of this series is already open for sign-ups, and only one season can be open at a time.`);
   }
   const reopen = await db
-    .prepare("UPDATE events SET status = 'registration', started_at = NULL, phase = NULL, playoffs_at = NULL WHERE id = ? AND status = 'in_progress'")
-    .bind(event.id)
+    .prepare("UPDATE events SET status = 'registration', started_at = NULL, phase = NULL, playoffs_at = NULL, week_starts = ? WHERE id = ? AND status = 'in_progress'")
+    .bind(withoutWeek1(event.week_starts), event.id)
     .run();
   if (!reopen.meta.changes) return fail(c, 409, "This event changed a moment ago. Refresh and try again.");
   const inEvent = "match_id IN (SELECT id FROM matches WHERE event_id = ?)";
@@ -2637,7 +2767,7 @@ async function resultAlerts(db: D1Database, event: EventRow, matchId: number) {
 export async function markReady(db: D1Database, event: EventRow) {
   if (event.status !== "in_progress") return;
   const now = Date.now();
-  // Tournaments over several days: a match on a later day waits until its day starts (Day 1 never waits).
+  // A match waits until its day starts. With one day, that's the tournament's start time, for a host who starts early.
   const waiting: number[] = [];
   let dayOf: ((m: Pick<MatchRow, "stage" | "pkey" | "round">) => number | null) | null = null;
   const cfg = event.kind === "tournament" ? parseDays(event.tournament_days) : null;
@@ -2653,11 +2783,10 @@ export async function markReady(db: D1Database, event: EventRow) {
       .bind(event.id)
       .all<Pick<MatchRow, "id" | "stage" | "pkey" | "round">>();
     for (const m of due.results) {
-      const d = dayOf(m);
-      const start = d && d > 1 ? starts[d - 1] : null;
+      const start = starts[(dayOf(m) ?? 1) - 1] ?? null;
       if (start !== null && start > now) waiting.push(m.id);
     }
-  }
+  } else if (event.kind === "tournament" && event.starts_at && event.starts_at > now) return;
   const r = await db
     .prepare(
       `UPDATE matches SET ready_at = ?1 WHERE event_id = ?2 AND status = 'pending' AND is_bye = 0
@@ -2697,17 +2826,18 @@ export async function markReady(db: D1Database, event: EventRow) {
 }
 
 /**
- * Every minute (cron): tournaments played over several days, where a match is waiting for its day
- * to start. Once the day starts its matches become ready and the players get the ready notification.
+ * Every minute (cron): tournaments where a match is waiting for its day, or for the tournament's
+ * start time, to come. Once it does its matches become ready and the players get the ready notification.
  */
 export async function tournamentDaysTick(env: AppEnv["Bindings"]) {
   const db = env.DB;
   const rows = await db
     .prepare(
-      `SELECT * FROM events e WHERE e.kind = 'tournament' AND e.status = 'in_progress' AND e.tournament_days IS NOT NULL
+      `SELECT * FROM events e WHERE e.kind = 'tournament' AND e.status = 'in_progress' AND (e.tournament_days IS NOT NULL OR e.starts_at <= ?)
           AND EXISTS (SELECT 1 FROM matches m WHERE m.event_id = e.id AND m.status = 'pending' AND m.is_bye = 0
                         AND m.team1_id IS NOT NULL AND m.team2_id IS NOT NULL AND m.ready_at IS NULL)`,
     )
+    .bind(Date.now())
     .all<EventRow>();
   for (const e of rows.results) await markReady(db, e).catch((err) => console.error("tournament days", e.id, err?.stack ?? err));
 }
