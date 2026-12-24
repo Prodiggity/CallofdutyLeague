@@ -71,60 +71,68 @@
     </section>
 
     <section data-panel="manage" hidden>
-      <div class="card">
-        <h2 id="next-title">Start the next season</h2>
-        <p class="muted">The new season copies the last season's settings (format, best of, groups, weeks, playoffs, check-in,
-          Discord channel and event admins) and opens for sign-ups with <strong>no teams in it</strong>. Every team signs up again,
-          and seeding, groups, standings and team stats start fresh. Teams that played last season get a notification that sign-ups are open.</p>
-        <p class="error" id="next-blocked"></p>
-        <form id="next-form" novalidate>
-          <div class="grid-2">
-            <div class="field">
-              <label for="next-name">Name</label>
-              <input id="next-name" name="name" maxlength="60">
+      <details class="card fold">
+        <summary><h2 id="next-title">Start the next season</h2></summary>
+        <div class="fold-body">
+          <p class="muted">The new season copies the last season's settings (format, best of, groups, weeks, playoffs, check-in,
+            Discord channel and event admins) and opens for sign-ups with <strong>no teams in it</strong>. Every team signs up again,
+            and seeding, groups, standings and team stats start fresh. Teams that played last season get a notification that sign-ups are open.</p>
+          <p class="error" id="next-blocked"></p>
+          <form id="next-form" novalidate>
+            <div class="grid-2">
+              <div class="field">
+                <label for="next-name">Name</label>
+                <input id="next-name" name="name" maxlength="60">
+              </div>
+              <div class="field">
+                <label for="next-start">Start date and time (optional)</label>
+                <input id="next-start" name="starts_at" type="datetime-local">
+                <p class="muted small" id="next-start-help"></p>
+              </div>
+              <div class="field">
+                <label for="next-max" id="next-max-label">Maximum teams</label>
+                <input id="next-max" name="max_teams" type="number" min="2">
+              </div>
             </div>
-            <div class="field">
-              <label for="next-start">Start date and time (optional)</label>
-              <input id="next-start" name="starts_at" type="datetime-local">
-              <p class="muted small" id="next-start-help"></p>
-            </div>
-            <div class="field">
-              <label for="next-max" id="next-max-label">Maximum teams</label>
-              <input id="next-max" name="max_teams" type="number" min="2">
-            </div>
-          </div>
-          <button type="submit" id="next-submit">Open sign-ups</button>
-          <p class="muted small" id="next-other"></p>
-          <p class="error" role="alert"></p>
-        </form>
-      </div>
-
-      <div class="card" id="minor-manage" hidden>
-        <h2>Minor tournaments</h2>
-        <p class="muted">Run a tournament inside the current league season. You choose whether only that season's teams can sign up. It shows on the Tournaments tab and its winner is listed with the season's champions.</p>
-        <a class="button" id="add-minor-2"></a>
-      </div>
-
-      <div class="card">
-        <h2>Series logo</h2>
-        <p class="muted small">Shown on this page, on the series list, and on every season that doesn't have its own logo. A season's own logo (set in its Host tools) is shown instead where it has one.</p>
-        <div class="logo-tools">
-          <span id="series-logo-pic"></span>
-          <button type="button" class="small secondary" id="upload-series-logo">Upload logo</button>
-          <button type="button" class="small secondary" id="remove-series-logo" hidden>Remove logo</button>
+            <button type="submit" id="next-submit">Open sign-ups</button>
+            <p class="muted small" id="next-other"></p>
+            <p class="error" role="alert"></p>
+          </form>
         </div>
-      </div>
+      </details>
 
-      <div class="card">
-        <h2>Series name</h2>
-        <form id="rename-form" class="row" novalidate>
-          <input name="name" maxlength="40" aria-label="Series name" style="flex:1 1 200px;width:auto">
-          <button type="submit" class="secondary">Rename</button>
-          <p class="error" role="alert" style="flex-basis:100%"></p>
-        </form>
-        <p class="muted small">Renaming the series doesn't rename seasons that already exist.</p>
-        <button type="button" class="danger" id="delete-series" hidden>Delete series</button>
-      </div>
+      <details class="card fold" id="minor-manage" hidden>
+        <summary><h2>Minor tournaments</h2></summary>
+        <div class="fold-body">
+          <p class="muted">Run a tournament inside the current league season. You choose whether only that season's teams can sign up. It shows on the Tournaments tab and its winner is listed with the season's champions.</p>
+          <a class="button" id="add-minor-2"></a>
+        </div>
+      </details>
+
+      <details class="card fold">
+        <summary><h2>Series logo</h2></summary>
+        <div class="fold-body">
+          <p class="muted small">Shown on this page, on the series list, and on every season that doesn't have its own logo. A season's own logo (set in its Host tools) is shown instead where it has one.</p>
+          <div class="logo-tools">
+            <span id="series-logo-pic"></span>
+            <button type="button" class="small secondary" id="upload-series-logo">Upload logo</button>
+            <button type="button" class="small secondary" id="remove-series-logo" hidden>Remove logo</button>
+          </div>
+        </div>
+      </details>
+
+      <details class="card fold">
+        <summary><h2>Series name</h2></summary>
+        <div class="fold-body">
+          <form id="rename-form" class="row" novalidate>
+            <input name="name" maxlength="40" aria-label="Series name" style="flex:1 1 200px;width:auto">
+            <button type="submit" class="secondary">Rename</button>
+            <p class="error" role="alert" style="flex-basis:100%"></p>
+          </form>
+          <p class="muted small">Renaming the series doesn't rename seasons that already exist.</p>
+          <button type="button" class="danger" id="delete-series" hidden>Delete series</button>
+        </div>
+      </details>
     </section>
   </main>
   <script src="/app.js"></script>
